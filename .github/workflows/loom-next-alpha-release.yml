@@ -110,6 +110,7 @@ jobs:
   sign:
     name: Sign release with dedicated Android release certificate
     needs: [gate, build]
+    environment: loom-next-release-signing
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

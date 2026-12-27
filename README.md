@@ -6,13 +6,13 @@ Native Android client for the independent [Loom network](https://github.com/0800
 
 ## First alpha
 
-The candidate version is **0.0.1-alpha** (`io.loom.next`). It is distinct from the original Loom Flutter application (`app.loom.messenger`) and the earlier internal metadata probe (`io.loom.next.bootstrap`). No existing installation is replaced.
+The candidate version is **0.0.1-alpha** (`io.loom.next`). It is distinct from the original Loom Flutter application (`app.loom.messenger`) and the earlier internal metadata probe (`io.loom.next.bootstrap`). No existing installation is replaced. Internal debug **Loom Preview** uses a separate package `io.loom.next.preview`, version `0.0.1-alpha-preview`, and the Android debug certificate; it is not the signed alpha or an upgrade path to it.
 
 | Feature | Candidate state |
 |---|---|
 | Signed node discovery and explicit identity pin | implemented; tested |
 | Account registration/recovery, approval and device enrollment | implemented; real Node JVM and Android Keystore coverage |
-| Native direct-text chat list, composer, search and message view | implemented; actual Android launcher end-to-end gate required |
+| Native direct-text chat list, composer, search and message view | implemented; actual Android launcher bidirectional direct-text gate passed at 230ca41; exact release-candidate gate remains required |
 | Existing Loom Direct v1 encryption | independent Java/Dart fixtures; real Node 0.10.18 and 0.10.19 tested |
 | Durable encrypted local outbox/inbox, peer pins, replay checks, receipts | implemented; device regression gate required |
 | MLS groups, multi-node federation, DTN, attachments, calls | not in this first direct-text candidate |

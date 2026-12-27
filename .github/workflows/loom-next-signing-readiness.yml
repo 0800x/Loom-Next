@@ -8,7 +8,8 @@ on:
 permissions: {}
 jobs:
   readiness:
-    name: Report release signing configuration presence
+    name: Report signing environment configuration presence
+    environment: loom-next-release-signing
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

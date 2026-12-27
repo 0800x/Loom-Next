@@ -31,21 +31,43 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew -p loom-android :node-transport:test :node-identity:test :device-auth:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace | tee native-build.log
+      - name: Verify unsigned release variant
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew -p loom-android :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --no-daemon --stacktrace | tee native-release-build.log
+          apk=loom-android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/aapt" dump badging "$apk" > native-release-metadata.txt
+          grep -F "package: name='io.loom.next'" native-release-metadata.txt
+          grep -F "versionName='0.0.1-alpha'" native-release-metadata.txt
+          if "$tools/apksigner" verify "$apk"; then echo 'Release candidate must be unsigned until dedicated signing gate'; exit 1; fi
       - name: Compute checksums
-        run: find loom-android/app/build/outputs/apk -name '*.apk' -print0 | xargs -0 sha256sum > SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p preview
+          cp loom-android/app/build/outputs/apk/debug/app-debug.apk preview/Loom-0.0.1-alpha-preview.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs preview/Loom-0.0.1-alpha-preview.apk > preview/APK-SIGNATURE.txt
+          "$tools/aapt" dump badging preview/Loom-0.0.1-alpha-preview.apk > preview/APK-METADATA.txt
+          grep -F "package: name='io.loom.next.preview'" preview/APK-METADATA.txt
+          grep -F "versionName='0.0.1-alpha-preview'" preview/APK-METADATA.txt
+          (cd preview && sha256sum Loom-0.0.1-alpha-preview.apk APK-SIGNATURE.txt APK-METADATA.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: loom-next-native-debug-${{ github.sha }}
-          path: |
-            loom-android/app/build/outputs/apk/debug/*.apk
-            SHA256SUMS
+          name: loom-next-preview-${{ github.sha }}
+          path: preview/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-check-logs
           path: |
             native-build.log
+            native-release-build.log
+            native-release-metadata.txt
             loom-android/app/build/reports/
             loom-android/node-transport/build/reports/
             loom-android/node-identity/build/reports/

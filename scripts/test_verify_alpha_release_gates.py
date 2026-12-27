@@ -30,13 +30,26 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 gate.verify_gate("loom-next-ci.yml",{"status":status,"conclusion":conclusion})
 
+    def test_native_must_also_verify_unsigned_official_variant(self):
+        run={"id":123,"run_attempt":1,"head_sha":"a"*40,"html_url":"https://github.com/actions/runs/123",
+             "status":"completed","conclusion":"success"}
+        job={"id":456,"name":"Native messenger tests and build","steps":[{"name":"Test, lint and build native messenger","status":"completed","conclusion":"success"},
+            {"name":"Compute checksums","status":"completed","conclusion":"success"}]}
+        with patch.object(gate,"successful_jobs",return_value=[job]):
+            with self.assertRaises(RuntimeError):gate.verify_gate("loom-next-ci.yml",run)
+            job["steps"].append({"name":"Verify unsigned release variant","status":"completed","conclusion":"success"})
+            self.assertEqual(gate.verify_gate("loom-next-ci.yml",run)["jobs"],[456])
+
     def test_emulator_custody_is_not_end_to_end_proof(self):
         run={"id":123,"run_attempt":1,"head_sha":"a"*40,"html_url":"https://github.com/actions/runs/123",
              "status":"completed","conclusion":"success"}
         job={"id":456,"name":"custody","steps":[{"name":"API 35 Android Keystore and restart-tolerant enrollment",
              "status":"completed","conclusion":"success"}]}
         cases = [("io.loom.next.session.KeystoreEnrollmentTest","actualAndroidKeystoreRoundTripAndTamper",True),
-                 ("io.loom.next.session.KeystoreEnrollmentTest","sameDeviceResumesAfterLostPublicationThenPersistsRefresh",True)]
+                 ("io.loom.next.session.KeystoreEnrollmentTest","sameDeviceResumesAfterLostPublicationThenPersistsRefresh",True),
+                 ("io.loom.next.session.KeystoreEnrollmentTest","incorrectUnconfirmedRestoreCanBeCorrectedWithoutReplacingConfirmedIdentity",True),
+                 ("io.loom.next.session.KeystoreEnrollmentTest","definitiveRegistrationRejectionPreservesIdentityAndExplicitDeviceRecovery",True),
+                 ("io.loom.next.session.EncryptedChatStoreTest","atomicQueueCursorReplayAndQuarantineSurviveReopen",True)]
         with patch.object(gate,"successful_jobs",return_value=[job]), patch.object(gate,"evidence_artifact",return_value=(789,cases)):
             with self.assertRaises(RuntimeError):
                 gate.verify_gate("loom-next-android-device.yml",run)

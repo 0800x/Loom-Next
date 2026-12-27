@@ -112,7 +112,7 @@ def verify_gate(filename, run):
         # Accept the verified development workflow's current step name or its renamed native counterpart.
         step_names = {s["name"] for s in required[0].get("steps", [])}
         step = "Test, lint and build experimental probe" if "Test, lint and build experimental probe" in step_names else "Test, lint and build native messenger"
-        assert_steps(required[0], [step, "Compute checksums"])
+        assert_steps(required[0], [step, "Verify unsigned release variant", "Compute checksums"])
         record["jobs"].append(required[0]["id"])
     elif GATES[filename] == "node":
         for version, revision in VERSIONS.items():
@@ -134,6 +134,9 @@ def verify_gate(filename, run):
         artifact, cases = evidence_artifact(run, job, "android-custody-instrumented-results")
         require_case(cases, "io.loom.next.session.KeystoreEnrollmentTest", "actualAndroidKeystoreRoundTripAndTamper")
         require_case(cases, "io.loom.next.session.KeystoreEnrollmentTest", "sameDeviceResumesAfterLostPublicationThenPersistsRefresh")
+        require_case(cases, "io.loom.next.session.KeystoreEnrollmentTest", "incorrectUnconfirmedRestoreCanBeCorrectedWithoutReplacingConfirmedIdentity")
+        require_case(cases, "io.loom.next.session.KeystoreEnrollmentTest", "definitiveRegistrationRejectionPreservesIdentityAndExplicitDeviceRecovery")
+        require_case(cases, "io.loom.next.session.EncryptedChatStoreTest", "atomicQueueCursorReplayAndQuarantineSurviveReopen")
         require_case(cases, DEVICE_CONTROLLER_CLASS, "nativeOnboardingAndBidirectionalDirectText")
         record["jobs"].append(job["id"])
         record["artifacts"].append(artifact)
