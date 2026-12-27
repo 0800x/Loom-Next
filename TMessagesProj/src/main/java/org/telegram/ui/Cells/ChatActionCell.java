@@ -541,10 +541,27 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     }
 
     public ChatActionCell(Context context, boolean canDrawInParent, Theme.ResourcesProvider resourcesProvider) {
+        this(context, canDrawInParent, resourcesProvider, false);
+    }
+
+    private final boolean loomDateOnly;
+
+    public static ChatActionCell forLoomDate(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new ChatActionCell(context, false, resourcesProvider, true);
+    }
+
+    private ChatActionCell(Context context, boolean canDrawInParent, Theme.ResourcesProvider resourcesProvider, boolean loomDateOnly) {
         super(context);
+        this.loomDateOnly = loomDateOnly;
         avatarStoryParams.drawSegments = false;
         this.canDrawInParent = canDrawInParent;
         this.themeDelegate = resourcesProvider;
+        if (loomDateOnly) {
+            // Date pill uses original custom-date text and pure layout/path only, no account/media/gift resources.
+            TAG = -1;
+            setFocusable(false);
+            return;
+        }
         imageReceiver = new ImageReceiver(this);
         imageReceiver.setRoundRadius(AndroidUtilities.roundMessageSize / 2);
         avatarDrawable = new AvatarDrawable();
@@ -607,6 +624,12 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     }
 
     private void updateTextInternal(boolean inLayout) {
+        if (loomDateOnly) {
+            if (getMeasuredWidth() > 0 && customText != null) createLayout(customText, getMeasuredWidth());
+            requestLayout();
+            invalidate();
+            return;
+        }
         if (getMeasuredWidth() != 0) {
             createLayout(customText, getMeasuredWidth());
             invalidate();
@@ -1254,6 +1277,7 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        if (loomDateOnly) return;
         rippleView.layout((int) giftButtonRect.left, (int) giftButtonRect.top, (int) giftButtonRect.right, (int) giftButtonRect.bottom);
         View diamond = walletActionLayout == null ? null : walletActionLayout.getDiamondSurface();
         if (diamond != null) diamond.layout(0, 0, dp(42), dp(42));
@@ -1263,6 +1287,7 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         attachedToWindow = false;
+        if (loomDateOnly) return;
         DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
         imageReceiver.onDetachedFromWindow();
         setStarsPaused(true);
@@ -1305,6 +1330,7 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         attachedToWindow = true;
+        if (loomDateOnly) return;
         imageReceiver.onAttachedToWindow();
         setStarsPaused(false);
 
@@ -1353,6 +1379,7 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (loomDateOnly) return false;
         MessageObject messageObject = currentMessageObject;
 
         float x = lastTouchX = event.getX() - sideMenuWidth / 2f;
@@ -1921,7 +1948,7 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
             titleLayout = new StaticLayout(title, paint, maxWidth, Layout.Alignment.ALIGN_CENTER, 1.0f, 0.0f, false);
         }
 
-        animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, canDrawInParent && (delegate != null && !delegate.canDrawOutboundsContent()), animatedEmojiStack, textLayout);
+        if (!loomDateOnly) animatedEmojiStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, canDrawInParent && (delegate != null && !delegate.canDrawOutboundsContent()), animatedEmojiStack, textLayout);
 
         textHeight = 0;
         textWidth = 0;
@@ -1972,6 +1999,12 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (loomDateOnly) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            if (customText != null && width > dp(30)) createLayout(customText, width);
+            setMeasuredDimension(width, textHeight + dp(14));
+            return;
+        }
         View diamond = walletActionLayout == null ? null : walletActionLayout.getDiamondSurface();
         if (diamond != null) {
             final int spec = MeasureSpec.makeMeasureSpec(dp(42), MeasureSpec.EXACTLY);
@@ -3129,6 +3162,20 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (loomDateOnly) {
+            if (textLayout == null) return;
+            // Original ChatActionCell date-pill path and themed service text; no synthetic date MessageObject.
+            backgroundLeft = getWidth();
+            backgroundRight = 0;
+            buildPillPath(backgroundPath, textLayout, getMeasuredWidth() / 2, dp(4), true);
+            Paint background = getThemedPaint(Theme.key_paint_chatActionBackground);
+            if (background != null) canvas.drawPath(backgroundPath, background);
+            canvas.save();
+            canvas.translate(textXLeft, textY);
+            textLayout.draw(canvas);
+            canvas.restore();
+            return;
+        }
         canvas.save();
         canvas.translate(sideMenuWidth / 2f, getPaddingTop());
 

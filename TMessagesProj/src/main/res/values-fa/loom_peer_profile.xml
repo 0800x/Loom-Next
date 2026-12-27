@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomPeerProfileTitle">نمایه</string>
+    <string name="LoomPeerAddress">نشانی لوم</string>
+    <string name="LoomPeerPinnedFingerprint">اثر انگشت هویت تأییدشده</string>
+    <string name="LoomPeerCopied">کپی شد</string>
+</resources>

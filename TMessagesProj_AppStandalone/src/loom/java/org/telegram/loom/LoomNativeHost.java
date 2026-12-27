@@ -47,6 +47,7 @@ import org.telegram.ui.LoginActivity;
 import org.telegram.ui.SettingsActivity;
 import org.telegram.ui.ChangeNameActivity;
 import org.telegram.ui.ContactsActivity;
+import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Adapters.DrawerLayoutAdapter;
 import org.telegram.ui.Components.RecyclerListView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -61,19 +62,26 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, LoomMessengerCoordinator.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final ActionBarLayout layout;
     private final DrawerLayoutContainer root;
     private final SharedPreferences pins;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Password arrays may be awaiting a worker or a user backup choice. The
+    // host owns them until every completion or Activity destruction.
+    private final java.util.Set<char[]> ownedPasswords=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<char[],Boolean>());
+    private synchronized void trackPassword(char[] password){ownedPasswords.add(password);}
+    private synchronized void wipePassword(char[] password){Arrays.fill(password,'\0');ownedPasswords.remove(password);}
+    private synchronized void wipeAllPasswords(){for(char[] password:ownedPasswords)Arrays.fill(password,'\0');ownedPasswords.clear();}
     private LoginActivity login;
     private AccountEnrollment.State renderedEnrollmentState;
     private DialogsActivity dialogs;
     private ChatActivity chat;
     private SettingsActivity settings;
     private ContactsActivity contacts;
+    private ProfileActivity peerProfile;
     private ChangeNameActivity nameEditor;
     private DrawerLayoutAdapter drawerAdapter;
     private String accountDisplayName="",accountAddress="";
@@ -132,7 +140,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
-        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;
+        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;peerProfile=null;
         root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         // Sign-out/recovery must not retain an earlier authenticated fragment under admission.
         layout.removeAllFragments();renderedEnrollmentState=null;login=LoginActivity.forLoom(this);replace(login);
@@ -231,25 +239,26 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(state==AccountEnrollment.State.RECOVERY_REQUIRED)login.loomStatus(text(R.string.loom_recovery_required));
     }
     @Override public void credentials(String username,String display,char[] password,boolean register){
+        if(destroyed){wipePassword(password);return;}trackPassword(password);
         final String normalized=username.trim().toLowerCase(Locale.ROOT);
         if(enrollment==null||!normalized.matches("[a-z0-9_][a-z0-9_.-]{2,31}")||password.length<10||
             (register&&(password.length<12||display.trim().isEmpty()||display.length()>80))){
-            Arrays.fill(password,'\0');login.loomBusy(false);login.loomStatus(text(R.string.loom_invalid_credentials));return;
+            wipePassword(password);login.loomBusy(false);login.loomStatus(text(R.string.loom_invalid_credentials));return;
         }
         login.loomBusy(true);
         submit(()->{
             try{
                 if(register){
                     enrollment.prepareRegistrationIdentity(normalized);
-                    activity.runOnUiThread(()->{if(alive())chooseBackup(normalized,display,password);else Arrays.fill(password,'\0');});
+                    activity.runOnUiThread(()->{if(alive())chooseBackup(normalized,display,password);else wipePassword(password);});
                 }else if(enrollment.canUseSavedIdentity(normalized)){
                     try{enrollment.loginWithSavedIdentity(normalized,password,DEVICE_NAME);refreshEnrollment();}
-                    finally{Arrays.fill(password,'\0');}
-                }else activity.runOnUiThread(()->{if(alive())phraseDialog(null,phrase->doLogin(normalized,password,phrase),()->cancelPassword(password));else Arrays.fill(password,'\0');});
-            }catch(Exception e){Arrays.fill(password,'\0');enrollmentFailed();}
+                    finally{wipePassword(password);}
+                }else activity.runOnUiThread(()->{if(alive())phraseDialog(null,phrase->doLogin(normalized,password,phrase),()->cancelPassword(password));else wipePassword(password);});
+            }catch(Exception e){wipePassword(password);enrollmentFailed();}
         });
     }
-    private void cancelPassword(char[] password){Arrays.fill(password,'\0');submit(()->{try{refreshEnrollment();}catch(Exception e){enrollmentFailed();}});}
+    private void cancelPassword(char[] password){wipePassword(password);submit(()->{try{refreshEnrollment();}catch(Exception e){enrollmentFailed();}});}
     private void chooseBackup(String username,String display,char[] password){
         if(!foreground){cancelPassword(password);return;}
         boolean[] chosen={false};
@@ -258,8 +267,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                 chosen[0]=true;
                 submit(()->{try{
                     List<String> words=enrollment.recoveryWords();
-                    activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password),()->doRegister(username,display,password,null,true));else Arrays.fill(password,'\0');});
-                }catch(Exception e){Arrays.fill(password,'\0');enrollmentFailed();}});
+                    activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password),()->doRegister(username,display,password,null,true));else wipePassword(password);});
+                }catch(Exception e){wipePassword(password);enrollmentFailed();}});
             })
             .setNegativeButton(R.string.loom_native_backup_later,(dialog,which)->{chosen[0]=true;doRegister(username,display,password,null,true);}).create();
         d.setOnDismissListener(dialog->{if(sensitiveDialog==d)sensitiveDialog=null;if(!chosen[0])cancelPassword(password);});
@@ -270,11 +279,11 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             if(deferred)enrollment.registerDeferred(username,display,password,DEVICE_NAME);
             else enrollment.register(username,display,password,DEVICE_NAME,phrase);
             refreshEnrollment();
-        }catch(Exception e){enrollmentFailed();}finally{Arrays.fill(password,'\0');}});
+        }catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
     }
     private void doLogin(String username,char[] password,String phrase){
         submit(()->{try{enrollment.login(username,password,DEVICE_NAME,phrase);refreshEnrollment();}
-            catch(Exception e){enrollmentFailed();}finally{Arrays.fill(password,'\0');}});
+            catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
     }
     private interface PhraseAction{void accept(String phrase);}
     private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled){phraseDialog(words,accepted,cancelled,null);}
@@ -453,6 +462,23 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void refresh(ChatActivity screen,String id){if(screen==chat&&coordinator!=null)coordinator.refreshMessages(id);}
     @Override public void sendText(ChatActivity screen,String id,String message){if(screen==chat&&coordinator!=null)coordinator.sendText(id,message);}
+    @Override public void openProfile(ChatActivity screen,String conversationId){
+        if(screen==chat&&coordinator!=null&&conversationId.equals(screen.loomConversationId())&&peerProfile==null)
+            coordinator.openPeerProfile(conversationId);
+    }
+    @Override public void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed){
+        if(chat!=null&&conversationId.equals(chat.loomConversationId()))chat.showLoomPeer(conversationId,displayName,address,profileAllowed);
+    }
+    @Override public void openPeerProfile(String conversationId,String displayName,String address,String fingerprint,boolean canMessage){
+        if(chat==null||!conversationId.equals(chat.loomConversationId())||coordinator==null||peerProfile!=null)return;
+        ProfileActivity next=ProfileActivity.forLoom(new ProfileActivity.LoomPeerProfile(conversationId,address,displayName,fingerprint,canMessage),this);
+        peerProfile=next;
+        if(!layout.presentFragment(next,false,true,false,false)){peerProfile=null;throw new IllegalStateException("Upstream ProfileActivity rejected");}
+    }
+    @Override public void message(ProfileActivity screen,String conversationId){
+        if(screen==peerProfile&&chat!=null&&conversationId.equals(chat.loomConversationId()))screen.finishFragment();
+    }
+    @Override public void closed(ProfileActivity screen){if(screen==peerProfile)peerProfile=null;}
     @Override public boolean supportsReplies(ChatActivity screen,String conversationId){return screen==chat&&coordinator!=null&&conversationId.equals(screen.loomConversationId());}
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
@@ -590,7 +616,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                     ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status);
             }
             ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
-            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply));
+            ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState));
         }}
         CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
         chat.showLoomMessages(id,title,rows,status,canSend);
@@ -603,7 +630,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();layout.removeAllFragments();}
+    @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 

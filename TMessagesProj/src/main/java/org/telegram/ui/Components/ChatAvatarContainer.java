@@ -82,6 +82,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     private Integer storiesForceState;
     private int avatarSizeInDp = 42;
     public BackupImageView avatarImageView;
+    private final boolean loomPresentation;
+    private ImageView loomAvatarView;
+    private String loomName = "", loomAddress = "";
+    private CharSequence loomStatus = "";
+    private boolean loomProfileAllowed;
+    private Runnable loomOpenProfile;
+
     private boolean avatarImageIsHidden;
     private SimpleTextView titleTextView;
     private AtomicReference<SimpleTextView> titleTextLargerCopyView = new AtomicReference<>();
@@ -177,8 +184,58 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public ChatAvatarContainer(Context context, BaseFragment baseFragment, boolean needTime, Theme.ResourcesProvider resourcesProvider) {
+        this(context, baseFragment, needTime, resourcesProvider, false);
+    }
+
+    /** The actual upstream chat header, using local verified peer presentation. */
+    public static ChatAvatarContainer forLoom(Context context, Theme.ResourcesProvider resourcesProvider, Runnable onOpenProfile) {
+        ChatAvatarContainer container = new ChatAvatarContainer(context, null, false, resourcesProvider, true);
+        container.loomOpenProfile = onOpenProfile;
+        return container;
+    }
+
+    private ChatAvatarContainer(Context context, BaseFragment baseFragment, boolean needTime,
+                                Theme.ResourcesProvider resourcesProvider, boolean loomPresentation) {
         super(context);
+        this.loomPresentation = loomPresentation;
         this.resourcesProvider = resourcesProvider;
+        if (loomPresentation) {
+            // Same original 42dp avatar geometry, real SimpleTextConnectedView
+            // typography and ActionBar theme keys; no Telegram ImageReceiver,
+            // SharedMediaPreloader, stories, premium or native typing machinery.
+            avatarDrawable = new AvatarDrawable(resourcesProvider);
+            loomAvatarView = new ImageView(context);
+            loomAvatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            loomAvatarView.setImageDrawable(avatarDrawable);
+            loomAvatarView.setVisibility(INVISIBLE);
+            loomAvatarView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(loomAvatarView);
+
+            titleTextView = new SimpleTextConnectedView(context, titleTextLargerCopyView);
+            titleTextView.setEllipsizeByGradient(true);
+            ThemeBind.textColor(titleTextView, Theme.key_actionBarDefaultTitle, resourcesProvider);
+            titleTextView.setTextSize(18);
+            titleTextView.setGravity(Gravity.LEFT);
+            titleTextView.setTypeface(AndroidUtilities.bold());
+            titleTextView.setLeftDrawableTopPadding(-dp(1.3f));
+            titleTextView.setCanHideRightDrawable(false);
+            titleTextView.setRightDrawableOutside(true);
+            titleTextView.setPadding(0, dp(6), 0, dp(12));
+            addView(titleTextView);
+
+            subtitleTextView = new SimpleTextConnectedView(context, subtitleTextLargerCopyView);
+            subtitleTextView.setEllipsizeByGradient(true);
+            ThemeBind.textColor(subtitleTextView, Theme.key_actionBarDefaultSubtitle, resourcesProvider);
+            subtitleTextView.setTag(Theme.key_actionBarDefaultSubtitle);
+            subtitleTextView.setTextSize(14);
+            subtitleTextView.setGravity(Gravity.LEFT);
+            subtitleTextView.setPadding(0, 0, dp(10), 0);
+            subtitleTextView.setVisibility(GONE);
+            addView(subtitleTextView);
+            emojiStatusDrawable = null;
+            botVerificationDrawable = null;
+            return;
+        }
         if (baseFragment instanceof ChatActivity) {
             parentFragment = (ChatActivity) baseFragment;
         }
@@ -381,6 +438,65 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         botVerificationDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(titleTextView, dp(17));
     }
 
+    public boolean isLoomPresentation() { return loomPresentation; }
+
+    /** An address is supplied only by the authenticated peer projection.
+     * With empty address the actual existing conversation title can render
+     * while trust is resolved, but it is never interactive. */
+    public void setLoomPeer(String displayName, String canonicalAddress, boolean profileAllowed) {
+        if (!loomPresentation || displayName == null || canonicalAddress == null
+                || displayName.length() > 160 || canonicalAddress.length() > 320
+                || profileAllowed && (displayName.isEmpty() || canonicalAddress.isEmpty())) {
+            throw new IllegalArgumentException("Invalid Loom header projection");
+        }
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Loom header snapshots must be applied on the main thread");
+        loomName = displayName;
+        loomAddress = canonicalAddress;
+        loomProfileAllowed = profileAllowed && loomOpenProfile != null;
+        bindLoomHeader();
+    }
+
+    /** Only actual supported connection/verification status or empty. */
+    public void setLoomStatus(CharSequence status) {
+        if (!loomPresentation) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Loom header status must be applied on the main thread");
+        loomStatus = status == null ? "" : status;
+        bindLoomHeader();
+    }
+
+    public void clearLoomPeer() {
+        if (!loomPresentation) return;
+        loomName = loomAddress = "";
+        loomStatus = "";
+        loomProfileAllowed = false;
+        bindLoomHeader();
+    }
+
+    private void bindLoomHeader() {
+        boolean hasTitle = !TextUtils.isEmpty(loomName);
+        titleTextView.setText(hasTitle ? loomName : loomStatus);
+        CharSequence subtitle = !hasTitle ? "" : TextUtils.isEmpty(loomStatus) ? loomAddress : loomStatus;
+        subtitleTextView.setText(subtitle);
+        subtitleTextView.setVisibility(TextUtils.isEmpty(subtitle) ? GONE : VISIBLE);
+        loomAvatarView.setVisibility(hasTitle ? VISIBLE : INVISIBLE);
+        if (hasTitle) {
+            // Purely visual color seed; never used as identity or RPC parameter.
+            avatarDrawable.setInfo((loomAddress.isEmpty() ? loomName : loomAddress).hashCode(), loomName, null);
+            loomAvatarView.invalidate();
+        } else {
+            loomAvatarView.setImageDrawable(null);
+        }
+        if (hasTitle) loomAvatarView.setImageDrawable(avatarDrawable);
+        setContentDescription(hasTitle ? loomName + (loomAddress.isEmpty() ? "" : ", " + loomAddress) : loomStatus);
+        setOnClickListener(loomProfileAllowed ? v -> openProfile(false) : null);
+        setClickable(loomProfileAllowed);
+        setFocusable(loomProfileAllowed);
+        requestLayout();
+        invalidate();
+    }
+
     public ButtonBounce bounce = new ButtonBounce(this);
     private Runnable onLongClick = () -> {
         pressed = false;
@@ -393,6 +509,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     private boolean pressed;
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
+        if (loomPresentation) return super.onTouchEvent(ev);
         if (ev.getAction() == MotionEvent.ACTION_DOWN && canSearch()) {
             pressed = true;
             bounce.setPressed(true);
@@ -480,6 +597,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public boolean openSetTimer() {
+        if (loomPresentation) return false;
         if (parentFragment.getParentActivity() == null) {
             return false;
         }
@@ -555,6 +673,10 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void openProfile(boolean byAvatar, boolean fromChatAnimation, boolean removeLast) {
+        if (loomPresentation) {
+            if (loomProfileAllowed && loomOpenProfile != null) loomOpenProfile.run();
+            return;
+        }
         if (byAvatar && (AndroidUtilities.isTablet() || AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y || !avatarImageView.getImageReceiver().hasNotThumb())) {
             byAvatar = false;
         }
@@ -663,6 +785,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     public void setOccupyStatusBar(boolean value) {
         occupyStatusBar = value;
+        if (loomPresentation) requestLayout();
     }
 
     public void setTitleColors(int title, int subtitle) {
@@ -677,6 +800,18 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         final int width = MeasureSpec.getSize(widthMeasureSpec);
+        if (loomPresentation) {
+            final int available = Math.max(0, width - dp((hasVisibleAvatar() ? 54 : 0) + 16));
+            final int avatarSize = Math.max(1, dp(avatarSizeInDp) - 2);
+            loomAvatarView.measure(MeasureSpec.makeMeasureSpec(avatarSize, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(avatarSize, MeasureSpec.EXACTLY));
+            titleTextView.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(dp(24 + 8), MeasureSpec.AT_MOST));
+            subtitleTextView.measure(MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.AT_MOST));
+            setMeasuredDimension(width, MeasureSpec.getSize(heightMeasureSpec));
+            return;
+        }
         final int availableWidth = width - dp((avatarImageView.getVisibility() == VISIBLE ? 54 : 0) + 16);
         avatarImageView.measure(MeasureSpec.makeMeasureSpec(dp(avatarSizeInDp) - 2, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(avatarSizeInDp) - 2, MeasureSpec.EXACTLY));
         titleTextView.measure(MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(24 + 8), MeasureSpec.AT_MOST));
@@ -780,6 +915,23 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         final int actionBarHeight = ActionBar.getCurrentActionBarHeight();
+        if (loomPresentation) {
+            // Exact original ActionBar child geometry; the real bar's generic
+            // child is laid out at y=0, so account for the status inset once.
+            int inset = occupyStatusBar ? Math.min(AndroidUtilities.statusBarHeight,
+                    Math.max(0, getMeasuredHeight() - actionBarHeight)) : 0;
+            int viewTop = (actionBarHeight - loomAvatarView.getMeasuredHeight() - 2) / 2 + inset;
+            int avatarLeft = 1 + leftPadding;
+            loomAvatarView.layout(avatarLeft, 1 + viewTop, avatarLeft + loomAvatarView.getMeasuredWidth(),
+                    1 + viewTop + loomAvatarView.getMeasuredHeight());
+            int l = leftPadding + (hasVisibleAvatar() ? dp(glassMode ? 49.66f : 55) : dp(glassMode ? 13 : 1)) + rightAvatarPadding;
+            int titleY = viewTop + (subtitleTextView.getVisibility() == GONE ? dp(11) : dp(1.66f)) - titleTextView.getPaddingTop();
+            titleTextView.layout(l, titleY, l + titleTextView.getMeasuredWidth(),
+                    titleY + titleTextView.getTextHeight() + titleTextView.getPaddingBottom());
+            int subY = viewTop + dp(glassMode ? 23.66f : 24);
+            subtitleTextView.layout(l, subY, l + subtitleTextView.getMeasuredWidth(), subY + subtitleTextView.getTextHeight());
+            return;
+        }
         final int viewTop = (actionBarHeight - avatarImageView.getMeasuredHeight() - 2) / 2 + (occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
         final int subtitleTop = viewTop + dp(glassMode ? 23.66f : 24);
 
@@ -954,6 +1106,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void setTitle(CharSequence value, boolean scam, boolean fake, boolean spam, boolean verified, boolean premium, TLRPC.EmojiStatus emojiStatus, boolean animated) {
+        if (loomPresentation) return;
         if (value != null) {
             value = Emoji.replaceEmoji(value, titleTextView.getPaint().getFontMetricsInt(), false);
         }
@@ -1015,6 +1168,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
 
     public void setSubtitle(CharSequence value) {
+        if (loomPresentation) return;
         if (lastSubtitle == null) {
             if (subtitleTextView != null) {
                 subtitleTextView.setText(value);
@@ -1050,12 +1204,14 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void onDestroy() {
+        if (loomPresentation) { loomOpenProfile = null; clearLoomPeer(); return; }
         if (sharedMediaPreloader != null) {
             sharedMediaPreloader.onDestroy(parentFragment);
         }
     }
 
     private void setTypingAnimation(boolean start) {
+        if (loomPresentation) return;
         if (subtitleTextView == null) return;
         if (start) {
             try {
@@ -1391,6 +1547,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void setChatAvatar(TLRPC.Chat chat) {
+        if (loomPresentation) return;
         avatarDrawable.setInfo(currentAccount, chat);
         if (avatarImageView != null) {
             avatarImageView.setForUserOrChat(chat, avatarDrawable);
@@ -1403,6 +1560,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void setUserAvatar(TLRPC.User user, boolean showSelf) {
+        if (loomPresentation) return;
         avatarDrawable.setInfo(currentAccount, user);
         if (UserObject.isReplyUser(user)) {
             avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_REPLIES);
@@ -1541,6 +1699,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomPresentation) return;
         if (parentFragment != null) {
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
@@ -1561,6 +1720,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (loomPresentation) return;
         if (parentFragment != null) {
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.didUpdateConnectionState);
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
@@ -1578,6 +1738,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (loomPresentation) return;
         if (id == NotificationCenter.didUpdateConnectionState) {
             int state = ConnectionsManager.getInstance(currentAccount).getConnectionState();
             if (currentConnectionState != state) {
@@ -1598,6 +1759,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     private void updateCurrentConnectionState() {
+        if (loomPresentation) return;
         String title = null;
         if (currentConnectionState == ConnectionsManager.ConnectionStateWaitingForNetwork) {
             title = getString(R.string.WaitingForNetwork);
@@ -1661,6 +1823,12 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (loomPresentation) {
+            info.setContentDescription(getContentDescription());
+            if (loomProfileAllowed) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_CLICK, getString(R.string.OpenProfile)));
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(titleTextView.getText());
         if (rightDrawableContentDescription != null) {
@@ -1710,6 +1878,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     /** also called on every theme update (Theme.Colorable) */
     @Override
     public void updateColors() {
+        if (loomPresentation) {
+            if (titleTextView != null) titleTextView.setTextColor(getThemedColor(Theme.key_actionBarDefaultTitle));
+            if (subtitleTextView != null) subtitleTextView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubtitle));
+            if (loomAvatarView != null) loomAvatarView.invalidate();
+            invalidate();
+            return;
+        }
         if (currentTypingDrawable != null) {
             currentTypingDrawable.setColor(getThemedColor(Theme.key_chat_status));
         }
@@ -1756,6 +1931,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public boolean hasVisibleAvatar() {
+        if (loomPresentation) return loomAvatarView != null && loomAvatarView.getVisibility() == VISIBLE;
         return avatarImageView != null && avatarImageView.getVisibility() == VISIBLE;
     }
 

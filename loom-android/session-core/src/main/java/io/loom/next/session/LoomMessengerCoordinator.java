@@ -71,6 +71,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
         default void showContacts(List<ContactRow> contacts,boolean loading,CharSequence error) {}
+        default void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed) {}
+        default void openPeerProfile(String conversationId,String displayName,String address,String fingerprint,boolean canMessage) {}
         default void accountPresentationChanged(String displayName,String address) {}
         default void openOwnProfileEditor(String displayName) {}
         default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
@@ -471,7 +473,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         if(mediaStore!=null){try{drafts=mediaStore.drafts();}catch(Exception ignored){}}
         List<ChatRow> chats=new ArrayList<>();
         List<MessageRow> visible=new ArrayList<>();
-        String id=selected;String title=null;boolean canSend=false;String reason=error;
+        String id=selected;String title=null,peerAddress=null;boolean canSend=false;String reason=error;
         Collections.sort(messages,(a,b)->{int t=Long.compare(a.optLong("time"),b.optLong("time"));return t!=0?t:Long.compare(a.optLong("order"),b.optLong("order"));});
         for(JSONObject c:conversations){
             String conversation=c.getString("id"),peer=c.getString("peer"),name=c.getString("title");
@@ -508,12 +510,12 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }
             if(!verified){for(JSONObject e:events)if(conversation.equals(e.getJSONObject("payload").optString("conversationId"))){preview=label(R.string.loom_chat_verify_peer);break;}}
             chats.add(new ChatRow(conversation,name,preview,latest,unread));
-            if(conversation.equals(id)){title=name;canSend=verified&&!blockedPeers.contains(peer);if(!verified)reason=label(R.string.loom_chat_verify_peer);else if(!canSend)reason=label(R.string.loom_chat_security_blocked);else if(reason==null&&store.hasQuarantine(conversation))reason=label(R.string.loom_chat_quarantined);}
+            if(conversation.equals(id)){title=name;peerAddress=peer;canSend=verified&&!blockedPeers.contains(peer);if(!verified)reason=label(R.string.loom_chat_verify_peer);else if(!canSend)reason=label(R.string.loom_chat_security_blocked);else if(reason==null&&store.hasQuarantine(conversation))reason=label(R.string.loom_chat_quarantined);}
         }
         Collections.sort(chats,(a,b)->Long.compare(b.epochMillis,a.epochMillis));
         Collections.sort(visible,(a,b)->Long.compare(a.epochMillis,b.epochMillis));
-        String currentTitle=title,currentReason=reason;boolean ready=canSend;
-        ui(()->{view.showChats(chats,false,error);if(id!=null)view.showConversation(id,currentTitle,visible,false,currentReason,ready);});
+        String currentTitle=title,currentReason=reason,currentPeer=peerAddress;boolean ready=canSend;
+        ui(()->{view.showChats(chats,false,error);if(id!=null){view.peerPresentationChanged(id,currentTitle,ready?currentPeer:"",ready);view.showConversation(id,currentTitle,visible,false,currentReason,ready);}});
         renderContacts(error);
     }
     private void renderContacts(String error)throws Exception{
@@ -529,6 +531,20 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             SimpleDateFormat format=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);format.setLenient(false);format.setTimeZone(TimeZone.getTimeZone("UTC"));
             Date date=format.parse(value);return date==null?0:date.getTime();
         }catch(Exception e){return 0;}
+    }
+    public void openPeerProfile(String conversationId){
+        if(conversationId==null||!conversationId.equals(selected))return;
+        submit(()->{
+            if(!conversationId.equals(selected))return;
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
+                store(context.session);
+                JSONObject conversation=store.conversation(conversationId);
+                if(conversation==null)throw new SecurityException("Unknown conversation");
+                ChatApi.Peer peer=trusted(api,conversation.getString("peer"));
+                store.conversation(conversationId,peer.address,peer.displayName);
+                ui(()->{if(conversationId.equals(selected))view.openPeerProfile(conversationId,peer.displayName,peer.address,peer.fingerprint,true);});
+            }catch(Exception e){safeRender(label(R.string.loom_chat_security_blocked));}
+        });
     }
     public void openProfileEditor(){
         submit(()->{

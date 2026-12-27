@@ -1853,7 +1853,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private final boolean loomPresentation;
     private String loomText = "", loomTimestamp = "";
     private CharSequence loomDeliveryStatus = "";
-    private boolean loomOutgoing;
+    private boolean loomOutgoing, loomPinnedTop, loomPinnedBottom;
+    private org.telegram.ui.ChatActivity.LoomDeliveryState loomDeliveryState = org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
+    private int loomBubbleType = MessageDrawable.TYPE_TEXT;
     private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
     private Drawable loomAttachmentIcon;
     private CharSequence loomAttachmentDisplay = "";
@@ -1886,6 +1888,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
         loomAttachment = attachment;
+        loomPinnedTop = loomPinnedBottom = false;
+        loomDeliveryState = org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
         loomReply = null;
         loomOpenReply = null;
         loomReplyRect.setEmpty();
@@ -1918,8 +1922,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 ? android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date(epochMillis))
                 : "";
         loomDeliveryStatus = outgoing && status != null ? status : "";
-        if (loomBubble == null || loomOutgoing != outgoing) {
-            loomBubble = new MessageDrawable(MessageDrawable.TYPE_TEXT, outgoing, false, resourcesProvider);
+        if (loomBubble == null || loomOutgoing != outgoing || loomBubbleType != MessageDrawable.TYPE_TEXT) {
+            loomBubbleType = MessageDrawable.TYPE_TEXT;
+            loomBubble = new MessageDrawable(loomBubbleType, outgoing, false, resourcesProvider);
         }
         loomOutgoing = outgoing;
         loomTextLayout = null;
@@ -1950,8 +1955,86 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
     }
 
+    /** Original upstream grouping and outgoing-status semantics, backed by verified Loom state. */
+    public void setLoomPresentationState(org.telegram.ui.ChatActivity.LoomDeliveryState deliveryState, boolean pinnedTop, boolean pinnedBottom) {
+        if (!loomPresentation || deliveryState == null) throw new IllegalStateException("Loom presentation only");
+        loomDeliveryState = loomOutgoing ? deliveryState : org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
+        loomPinnedTop = pinnedTop;
+        loomPinnedBottom = pinnedBottom;
+        // The normal ChatMessageCell uses the tail-less media bubble drawable for pinned-bottom text.
+        int type = pinnedBottom ? MessageDrawable.TYPE_MEDIA : MessageDrawable.TYPE_TEXT;
+        if (loomBubble == null || type != loomBubbleType) {
+            loomBubbleType = type;
+            loomBubble = new MessageDrawable(type, loomOutgoing, false, resourcesProvider);
+        }
+        requestLayout();
+        invalidate();
+    }
+
+    private boolean loomShowsDeliveryIcon() {
+        return loomOutgoing && loomDeliveryState != org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
+    }
+
+    private int loomDeliveryIconWidth() {
+        if (!loomShowsDeliveryIcon()) return 0;
+        return dp(loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.READ ? 22 : 18);
+    }
+
     private String loomMetaText() {
-        return loomTimestamp + (loomDeliveryStatus.length() == 0 ? "" : "  " + loomDeliveryStatus);
+        // Telegram's two checks mean read. Loom DELIVERED remains a single check + actual label,
+        // never falsely claiming read. Pending/error labels remain visible.
+        boolean showLabel = loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.NONE
+                || loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.QUEUED
+                || loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.SENDING
+                || loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.DELIVERED
+                || loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.FAILED;
+        return loomTimestamp + (!showLabel || loomDeliveryStatus.length() == 0 ? "" : "  " + loomDeliveryStatus);
+    }
+
+    private void drawLoomDelivery(Canvas canvas, int right, int bottom) {
+        if (!loomShowsDeliveryIcon()) return;
+        int y = bottom - dp(7);
+        switch (loomDeliveryState) {
+            case QUEUED:
+            case SENDING: {
+                MsgClockDrawable clock = Theme.chat_msgClockDrawable;
+                if (clock == null) return;
+                clock.setColor(getThemedColor(Theme.key_chat_outSentClock));
+                clock.setBounds(right - clock.getIntrinsicWidth(), y - clock.getIntrinsicHeight(), right, y);
+                clock.draw(canvas);
+                postInvalidateOnAnimation();
+                break;
+            }
+            case SENT:
+            case DELIVERED:
+            case READ: {
+                boolean read = loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.READ;
+                Drawable check = getThemedDrawable(read ? Theme.key_drawable_msgOutCheckRead : Theme.key_drawable_msgOutCheck);
+                if (check == null) return;
+                int checkRight = right - (read ? dp(4) : 0);
+                check.setBounds(checkRight - check.getIntrinsicWidth(), y - check.getIntrinsicHeight(), checkRight, y);
+                check.draw(canvas);
+                if (read) {
+                    Drawable half = getThemedDrawable(Theme.key_drawable_msgOutHalfCheck);
+                    if (half != null) {
+                        half.setBounds(right - half.getIntrinsicWidth(), y - half.getIntrinsicHeight(), right, y);
+                        half.draw(canvas);
+                    }
+                }
+                break;
+            }
+            case FAILED: {
+                int x = right - dp(14), top = y - dp(14);
+                canvas.drawRoundRect(x, top, right, y, dp(1), dp(1), Theme.chat_msgErrorPaint);
+                Drawable error = getThemedDrawable(Theme.key_drawable_msgError);
+                if (error != null) {
+                    setDrawableBounds(error, x + dp(6), top + dp(2));
+                    error.draw(canvas);
+                }
+                break;
+            }
+            default: break;
+        }
     }
 
     private void measureLoomText(int widthMeasureSpec) {
@@ -1966,7 +2049,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         String content = loomAttachment == null ? loomText : loomAttachmentDisplay + (loomText.isEmpty() ? "" : "\n" + loomText);
         CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
-        int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()))));
+        int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()) + loomDeliveryIconWidth())));
         loomReplyHeight = 0;
         loomReplyNameLayout = loomReplyPreviewLayout = null;
         if (loomReply != null) {
@@ -1999,18 +2082,20 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .setIncludePad(false).setLineSpacing(0, 1).build();
         loomBubbleWidth = textWidth + dp(36) + iconWidth;
-        setMeasuredDimension(width, loomReplyHeight + Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32)) + dp(34));
+        setMeasuredDimension(width, loomReplyHeight + Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32))
+                + dp(34 - (loomPinnedTop ? 1 : 0) - (loomPinnedBottom ? 1 : 0)));
     }
 
     private void drawLoomText(Canvas canvas) {
         if (loomTextLayout == null || loomBubble == null) return;
         // Actual upstream MessageDrawable: original theme colors, radii, geometry and tails.
-        int left = loomOutgoing ? getWidth() - loomBubbleWidth - dp(5) : dp(5);
-        int top = dp(2), right = left + loomBubbleWidth, bottom = getHeight() - dp(2);
-        loomBubble.setTop(0, getWidth(), getHeight(), false, false);
+        int edge = dp(5 + (loomPinnedBottom ? 6 : 0));
+        int left = loomOutgoing ? getWidth() - loomBubbleWidth - edge : edge;
+        int top = dp(loomPinnedTop ? 1 : 2), right = left + loomBubbleWidth, bottom = getHeight() - dp(loomPinnedBottom ? 1 : 2);
+        loomBubble.setTop(0, getWidth(), getHeight(), loomPinnedTop, loomPinnedBottom);
         loomBubble.setBounds(left, top, right, bottom);
         loomBubble.draw(canvas);
-        int textLeft = left + dp(loomOutgoing ? 13 : 20);
+        int textLeft = left + dp(loomOutgoing || loomPinnedBottom ? 13 : 20);
         int textTop = top + dp(9);
         if (loomReply != null && loomReplyLine != null && loomReplyNameLayout != null && loomReplyPreviewLayout != null) {
             // The upstream ReplyMessageLine's pure flat-color rendering, not account-backed check().
@@ -2035,8 +2120,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         canvas.translate(textLeft, textTop);
         loomTextLayout.draw(canvas);
         canvas.restore();
-        String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, loomBubbleWidth - dp(36), TextUtils.TruncateAt.END).toString();
-        canvas.drawText(meta, right - dp(loomOutgoing ? 18 : 10) - loomMetaPaint.measureText(meta), bottom - dp(8), loomMetaPaint);
+        int deliveryWidth = loomDeliveryIconWidth();
+        String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, Math.max(1, loomBubbleWidth - dp(36) - deliveryWidth), TextUtils.TruncateAt.END).toString();
+        int metaRight = right - dp(loomOutgoing ? (loomPinnedBottom ? 12 : 18) : 10);
+        canvas.drawText(meta, metaRight - deliveryWidth - loomMetaPaint.measureText(meta), bottom - dp(8), loomMetaPaint);
+        drawLoomDelivery(canvas, metaRight, bottom);
     }
 
     public ChatMessageCell(Context context, int currentAccount) {

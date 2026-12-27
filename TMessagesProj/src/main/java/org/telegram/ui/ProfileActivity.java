@@ -2501,6 +2501,166 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    /** Actual peer ProfileActivity, from a freshly pin-verified Loom peer. */
+    public static final class LoomPeerProfile {
+        public final String conversationId, address, displayName, fingerprint;
+        public final boolean canMessage;
+        public LoomPeerProfile(String conversationId, String address, String displayName,
+                               String fingerprint, boolean canMessage) {
+            if (conversationId == null || conversationId.isEmpty() || conversationId.length() > 256
+                    || address == null || address.isEmpty() || address.length() > 320
+                    || displayName == null || displayName.isEmpty() || displayName.length() > 160
+                    || fingerprint == null || fingerprint.isEmpty() || fingerprint.length() > 128) {
+                throw new IllegalArgumentException("Freshly verified Loom peer required");
+            }
+            this.conversationId = conversationId;
+            this.address = address;
+            this.displayName = displayName;
+            this.fingerprint = fingerprint;
+            this.canMessage = canMessage;
+        }
+    }
+
+    public interface LoomPeerSource {
+        void message(ProfileActivity screen, String conversationId);
+        default void closed(ProfileActivity screen) { }
+    }
+
+    private LoomPeerProfile loomPeerProfile;
+    private LoomPeerSource loomPeerSource;
+
+    public static ProfileActivity forLoom(LoomPeerProfile profile, LoomPeerSource source) {
+        if (profile == null || source == null) throw new IllegalArgumentException("Verified Loom source required");
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        ProfileActivity screen = new ProfileActivity(args);
+        screen.loomPeerProfile = profile;
+        screen.loomPeerSource = source;
+        return screen;
+    }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+
+    public RecyclerListView getLoomPeerList() { return isLoomTransport() ? listView : null; }
+
+    /** Updates only the same pinned identity. A mismatch fails closed. */
+    public boolean showLoomPeer(LoomPeerProfile profile) {
+        if (!isLoomTransport() || loomPeerSource == null || loomPeerProfile == null || profile == null) return false;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Profile snapshots must be applied on the main thread");
+        if (!loomPeerProfile.conversationId.equals(profile.conversationId)
+                || !loomPeerProfile.address.equals(profile.address)
+                || !loomPeerProfile.fingerprint.equals(profile.fingerprint)) {
+            loomPeerProfile = null;
+            if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            finishFragment();
+            return false;
+        }
+        loomPeerProfile = profile;
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+        return true;
+    }
+
+    private void copyLoomPublicValue(String value) {
+        if (getParentActivity() == null || value == null) return;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                getParentActivity().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Loom", value));
+            android.widget.Toast.makeText(getParentActivity(), getString(R.string.LoomPeerCopied), android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Original static local profile avatar/name rendering; no fake presence or remote photo. */
+    private final class LoomPeerHeader extends LinearLayout {
+        private final ImageView avatarView;
+        private final AvatarDrawable avatar;
+        private final SimpleTextView profileName;
+        private final TextView profileStatus;
+        LoomPeerHeader(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            setPadding(dp(18), dp(18), dp(18), dp(20));
+            setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            avatar = new AvatarDrawable(getResourceProvider());
+            avatarView = new ImageView(context);
+            avatarView.setImageDrawable(avatar);
+            avatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            avatarView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(avatarView, new LinearLayout.LayoutParams(dp(96), dp(96)));
+            profileName = new SimpleTextView(context);
+            profileName.setTextSize(22);
+            profileName.setTypeface(AndroidUtilities.bold());
+            profileName.setGravity(Gravity.CENTER);
+            profileName.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(36));
+            nameParams.topMargin = dp(8);
+            addView(profileName, nameParams);
+            profileStatus = new TextView(context);
+            profileStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            profileStatus.setGravity(Gravity.CENTER);
+            profileStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
+            profileStatus.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            statusParams.topMargin = dp(2);
+            addView(profileStatus, statusParams);
+        }
+        void bind(LoomPeerProfile profile) {
+            if (profile == null) {
+                profileName.setText("");
+                profileStatus.setText("");
+                avatarView.setImageDrawable(null);
+                setContentDescription(null);
+                return;
+            }
+            avatar.setInfo(profile.address.hashCode(), profile.displayName, null);
+            avatarView.setImageDrawable(avatar);
+            avatarView.invalidate();
+            profileName.setText(profile.displayName);
+            profileName.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            profileStatus.setText(profile.address);
+            profileStatus.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            setContentDescription(profile.displayName + ", " + profile.address);
+        }
+    }
+
+    private View createLoomPeerProfile(Context context) {
+        setHasOwnBackground(true);
+        FrameLayout root = new FrameLayout(context);
+        root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        fragmentView = root;
+        actionBar.setTitle(getString(R.string.LoomPeerProfileTitle));
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonContentDescription(getString(R.string.AccDescrGoBack));
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
+        });
+        // Genuine original ProfileActivity.ListAdapter and actual upstream row types.
+        listView = new RecyclerListView(context, getResourceProvider());
+        listView.setLayoutManager(layoutManager = new LinearLayoutManager(context));
+        listView.setVerticalScrollBarEnabled(false);
+        listAdapter = new ListAdapter(context);
+        listView.setAdapter(listAdapter);
+        listView.setOnItemClickListener((view, position) -> {
+            LoomPeerProfile profile = loomPeerProfile;
+            LoomPeerSource source = loomPeerSource;
+            if (profile == null || source == null) return;
+            int bound = listView.getChildAdapterPosition(view);
+            if (bound < 0 || !Integer.valueOf(bound).equals(view.getTag())) return;
+            if (bound == 2) copyLoomPublicValue(profile.address);
+            else if (bound == 3) copyLoomPublicValue(profile.fingerprint);
+            else if (bound == 4 && profile.canMessage) source.message(this, profile.conversationId);
+        });
+        root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        return fragmentView;
+    }
+
     public ProfileActivity(Bundle args) {
         this(args, null);
     }
@@ -2514,6 +2674,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomPeerProfile != null && loomPeerSource != null && super.onFragmentCreate();
         userId = arguments.getLong("user_id", 0);
         chatId = arguments.getLong("chat_id", 0);
         topicId = arguments.getLong("topic_id", 0);
@@ -2789,6 +2950,25 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomPeerSource source = loomPeerSource;
+            loomPeerSource = null;
+            loomPeerProfile = null;
+            if (listView != null) {
+                for (int i = 0; i < listView.getChildCount(); i++) {
+                    View child = listView.getChildAt(i);
+                    if (child instanceof LoomPeerHeader) ((LoomPeerHeader) child).bind(null);
+                    else if (child instanceof TextDetailCell) ((TextDetailCell) child).setTextAndValue("", "", false);
+                    child.setContentDescription(null);
+                }
+                listView.setAdapter(null);
+                listView.getRecycledViewPool().clear();
+            }
+            listAdapter = null;
+            super.onFragmentDestroy();
+            if (source != null) source.closed(this);
+            return;
+        }
         super.onFragmentDestroy();
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onDestroy();
@@ -2871,6 +3051,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public ActionBar createActionBar(Context context) {
+        if (isLoomTransport()) return super.createActionBar(context);
         BaseFragment lastFragment = parentLayout.getLastFragment();
         if (lastFragment instanceof ChatActivity && ((ChatActivity) lastFragment).themeDelegate != null && ((ChatActivity) lastFragment).themeDelegate.getCurrentTheme() != null && !((ChatActivity) lastFragment).themeDelegate.isGiftTheme()) {
             resourcesProvider = lastFragment.getResourceProvider();
@@ -2959,6 +3140,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void setParentLayout(INavigationLayout layout) {
         super.setParentLayout(layout);
+        if (isLoomTransport()) return;
 
         if (flagSecure != null) {
             flagSecure.detach();
@@ -2971,6 +3153,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomPeerProfile(context);
         Theme.createProfileResources(context);
         Theme.createChatResources(context, false);
         BaseFragment lastFragment = parentLayout.getLastFragment();
@@ -9895,6 +10078,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (isLoomTransport()) return;
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onConfigurationChanged(newConfig);
         }
@@ -9918,6 +10102,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
         } else if (id == NotificationCenter.updateInterfaces) {
@@ -10408,6 +10593,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean needDelayOpenAnimation() {
+        if (isLoomTransport()) return false;
         if (playProfileAnimation == 0) {
             return true;
         }
@@ -10416,6 +10602,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void mediaCountUpdated() {
+        if (isLoomTransport()) return;
         if (sharedMediaLayout != null && sharedMediaPreloader != null) {
             sharedMediaLayout.setNewMediaCounts(sharedMediaPreloader.getLastMediaCount());
         }
@@ -10430,6 +10617,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) return;
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
         }
@@ -10479,6 +10667,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onPause() {
         super.onPause();
+        if (isLoomTransport()) return;
         if (undoView != null) {
             undoView.hide(true, 0);
         }
@@ -10521,6 +10710,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (isLoomTransport()) return super.isSwipeBackEnabled(event);
         if (giftsView != null && event != null) {
             // a horizontal swipe round the avatar turns the gifts
             getGiftsViewOffset(giftsOffset);
@@ -10549,6 +10739,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean canBeginSlide() {
+        if (isLoomTransport()) return super.canBeginSlide();
         if (!sharedMediaLayout.isSwipeBackEnabled()) {
             return false;
         }
@@ -10561,6 +10752,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return super.onBackPressed(invoked);
         // the old onBackPressed() was no override anymore: the selection and the reordering ignored the back
         if (!super.onBackPressed(invoked)) {
             return false;
@@ -10618,6 +10810,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onBecomeFullyHidden() {
+        if (isLoomTransport()) { super.onBecomeFullyHidden(); return; }
         if (undoView != null) {
             undoView.hide(true, 0);
         }
@@ -10651,6 +10844,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onTransitionAnimationStart(boolean isOpen, boolean backward) {
         super.onTransitionAnimationStart(isOpen, backward);
+        if (isLoomTransport()) return;
         isFragmentOpened = isOpen;
 
         if (isOpen && actionsView != null) {
@@ -10697,6 +10891,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        if (isLoomTransport()) { super.onTransitionAnimationEnd(isOpen, backward); return; }
         if (isOpen && simpleActionBar != null) {
             simpleActionBar.setAlpha(1f);
         }
@@ -10849,6 +11044,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public AnimatorSet onCustomTransitionAnimation(final boolean isOpen, final Runnable callback) {
+        if (isLoomTransport()) return null;
         if (hasMainTabs) {
             return null;
         }
@@ -13402,6 +13598,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null) {
             imageUpdater.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
         }
@@ -13807,6 +14004,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null) {
             imageUpdater.onActivityResult(requestCode, resultCode, data);
         }
@@ -13814,6 +14012,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void saveSelfArgs(Bundle args) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null && imageUpdater.currentPicturePath != null) {
             args.putString("path", imageUpdater.currentPicturePath);
         }
@@ -13821,6 +14020,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void restoreSelfArgs(Bundle args) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null) {
             imageUpdater.currentPicturePath = args.getString("path");
         }
@@ -13953,6 +14153,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return Theme.getColor(key, contentResourcesProvider);
         }
 
+        private final static int VIEW_TYPE_LOOM_PEER_HEADER = 100;
         private final static int VIEW_TYPE_HEADER = 1,
                 VIEW_TYPE_TEXT_DETAIL = 2,
                 VIEW_TYPE_ABOUT_LINK = 3,
@@ -13993,6 +14194,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if (isLoomTransport()) {
+                View row;
+                if (viewType == VIEW_TYPE_LOOM_PEER_HEADER) row = new LoomPeerHeader(mContext);
+                else if (viewType == VIEW_TYPE_HEADER) row = new HeaderCell(mContext, 18, ProfileActivity.this.getResourceProvider());
+                else if (viewType == VIEW_TYPE_TEXT_DETAIL_MULTILINE) {
+                    TextDetailCell cell = new TextDetailCell(mContext, 18, ProfileActivity.this.getResourceProvider(), true, false);
+                    cell.setContentDescriptionValueFirst(true);
+                    row = cell;
+                } else if (viewType == VIEW_TYPE_TEXT) row = new TextCell(mContext, 18, false, false, ProfileActivity.this.getResourceProvider());
+                else throw new IllegalStateException("Unsupported Loom profile row");
+                row.setBackgroundColor(ProfileActivity.this.getThemedColor(Theme.key_windowBackgroundWhite));
+                row.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                return new RecyclerListView.Holder(row);
+            }
             View view;
             switch (viewType) {
                 case VIEW_TYPE_HEADER: {
@@ -14273,6 +14488,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public void onViewAttachedToWindow(RecyclerView.ViewHolder holder) {
+            if (isLoomTransport()) return;
             if (holder.itemView == sharedMediaLayout) {
                 sharedMediaLayoutAttached = true;
             }
@@ -14284,6 +14500,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public void onViewDetachedFromWindow(RecyclerView.ViewHolder holder) {
+            if (isLoomTransport()) return;
             if (holder.itemView == sharedMediaLayout) {
                 sharedMediaLayoutAttached = false;
             }
@@ -14291,6 +14508,26 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (isLoomTransport()) {
+                LoomPeerProfile profile = loomPeerProfile;
+                if (profile == null) return;
+                holder.itemView.setTag(position);
+                holder.itemView.setBackgroundColor(ProfileActivity.this.getThemedColor(Theme.key_windowBackgroundWhite));
+                if (position == 0) ((LoomPeerHeader) holder.itemView).bind(profile);
+                else if (position == 1) ((HeaderCell) holder.itemView).setText(getString(R.string.Info));
+                else if (position == 2 || position == 3) {
+                    boolean fingerprint = position == 3;
+                    String value = fingerprint ? profile.fingerprint : profile.address;
+                    String label = getString(fingerprint ? R.string.LoomPeerPinnedFingerprint : R.string.LoomPeerAddress);
+                    ((TextDetailCell) holder.itemView).setTextAndValue(value, label, true);
+                    holder.itemView.setContentDescription(label + ": " + value);
+                } else if (position == 4 && profile.canMessage) {
+                    String label = getString(R.string.SendMessage);
+                    ((TextCell) holder.itemView).setTextAndIcon(label, R.drawable.msg_discussion, false);
+                    holder.itemView.setContentDescription(label);
+                }
+                return;
+            }
             switch (holder.getItemViewType()) {
                 case VIEW_TYPE_HEADER:
                     HeaderCell headerCell = (HeaderCell) holder.itemView;
@@ -15174,6 +15411,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if (isLoomTransport()) {
+                int position = holder.getAdapterPosition();
+                return loomPeerProfile != null && (position == 2 || position == 3 || position == 4 && loomPeerProfile.canMessage);
+            }
             if (notificationRow != -1) {
                 int position = holder.getAdapterPosition();
                 return position == notificationRow || position == numberRow || position == privacyRow ||
@@ -15204,11 +15445,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public int getItemCount() {
+            if (isLoomTransport()) return loomPeerProfile == null ? 0 : loomPeerProfile.canMessage ? 5 : 4;
             return rowCount;
         }
 
         @Override
         public int getItemViewType(int position) {
+            if (isLoomTransport()) {
+                if (position == 0) return VIEW_TYPE_LOOM_PEER_HEADER;
+                if (position == 1) return VIEW_TYPE_HEADER;
+                if (position == 2 || position == 3) return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
+                if (position == 4 && loomPeerProfile != null && loomPeerProfile.canMessage) return VIEW_TYPE_TEXT;
+                throw new IllegalStateException("Unsupported Loom profile row");
+            }
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
@@ -16389,6 +16638,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        if (isLoomTransport()) return;
         writeButtonSetBackground();
         fullyVisible = true;
         createBirthdayEffect();
@@ -16648,6 +16898,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean isLightStatusBar() {
+        if (isLoomTransport()) return super.isLightStatusBar();
         int color;
         if (isPulledDown) {
             return false;
@@ -17736,6 +17987,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     public boolean isPeerNoForwards() {
+        if (isLoomTransport()) return false;
         return currentChat != null ?
             getMessagesController().isChatNoForwards(currentChat) :
             getMessagesController().isUserNoForwards(userInfo);
@@ -17744,7 +17996,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
     @Override
     public boolean drawEdgeNavigationBar() {
@@ -17814,11 +18066,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public GlassSourceRenderNode getGlassSource() {
+        if (isLoomTransport()) return null;
         return getBaseSimpleGlass().getGlassSource();
     }
 
     @Override
     public GlassSourceRenderNode getFrostedGlassSource() {
+        if (isLoomTransport()) return null;
         return getBaseSimpleGlass().getFrostedGlassSource();
     }
 
@@ -17850,6 +18104,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) {
+            super.onThemeColorsChanged();
+            if (fragmentView != null) fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+            if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            return;
+        }
         try {
             super.onThemeColorsChanged();
             actionBarBackgroundPaint.setColor(getThemedColor(Theme.key_listSelector));

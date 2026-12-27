@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomPeerProfileTitle">Profile</string>
+    <string name="LoomPeerAddress">Loom address</string>
+    <string name="LoomPeerPinnedFingerprint">Pinned identity fingerprint</string>
+    <string name="LoomPeerCopied">Copied</string>
+</resources>
