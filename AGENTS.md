@@ -1,0 +1,2 @@
+# Loom Next engineering
+Develop only on `develop`, preserving master and `upstream` history. Existing Loom is read-only. Derive wire contracts from pinned upstream source, implement independently under compatible license. No secrets, Telegram API credentials, plaintext fallback, or release claims without verification. Keep PROGRESS.md, SECURITY.md and TESTING.md current; release gate requires actual encrypted interoperability with Flutter on an isolated test node.

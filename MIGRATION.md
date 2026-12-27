@@ -1,0 +1,2 @@
+# Migration
+Preserve original source and history. No wholesale package rewrite at baseline. Independent app ID distinct from Flutter and Telegram; never run Telegram initialization/service connections in Loom. Audit each UI module's dependencies on AccountInstance, MessagesController, MessagesStorage, RPC and native JNI before reuse. Build isolated adapters and port selectors/chats incrementally after security contract is implemented. No user data migration or server changes at this stage.
