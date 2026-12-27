@@ -136,19 +136,10 @@ adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
 adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
-grep -F "INSTRUMENTATION_STATUS: class=org.telegram.ui.LoomTelegramEndToEndTest" "$evidence/instrumentation.txt"
-grep -F "INSTRUMENTATION_STATUS: test=genuineTelegramLauncherAndBidirectionalDirectText" "$evidence/instrumentation.txt"
-grep -Fx "INSTRUMENTATION_STATUS_CODE: 0" "$evidence/instrumentation.txt"
-grep -Fx "INSTRUMENTATION_CODE: -1" "$evidence/instrumentation.txt"
-grep -E 'OK \(1 test\)' "$evidence/instrumentation.txt"
-if grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]+|FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$evidence/instrumentation.txt"; then
-  echo 'Instrumentation failed or was skipped' >&2; exit 1
-fi
-# The test must explicitly report these checkpoints only after asserting genuine
-# Telegram activity+fragment types, disabled original credentials, and real Node roundtrip.
-for marker in LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart; do
-  grep -Fx "INSTRUMENTATION_STATUS: $marker=pass" "$evidence/instrumentation.txt"
-done
+# Parse raw runner status bundles, not the optional human-readable summary.
+# This requires the exact sole started/completed test, final code -1 and all
+# six explicit genuine E2E PASS markers. No test waiver.
+python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
 adb shell am force-stop "$PACKAGE"
 counters e2e
 echo 'Actual Telegram launcher, fragments, cold-start and isolated Node E2E passed.'

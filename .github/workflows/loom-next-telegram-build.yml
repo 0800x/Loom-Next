@@ -45,6 +45,7 @@ jobs:
           mkdir -p telegram-evidence
           python3 scripts/test_verify_telegram_apk.py
           python3 scripts/test_derive_arm64_preview.py
+          python3 scripts/test_verify_telegram_instrumentation.py
       - name: Merge genuine application manifest (before native build)
         shell: bash
         run: |
