@@ -14,8 +14,8 @@ public final class DeviceProofPayload {
     private DeviceProofPayload() {}
     public static byte[] canonical(String method, String target, byte[] body, long timestampMillis,
                                    String nonce, String deviceId, String credential) {
-        if (method == null || !method.matches("[A-Za-z]+") || target == null || !target.startsWith("/") ||
-                target.indexOf('#') >= 0 || target.matches("(?s).*[\\r\\n].*") || timestampMillis <= 0 ||
+        if (method == null || !method.matches("[A-Za-z]+") || target == null || !target.startsWith("/") || target.length()>4096 ||
+                target.indexOf('#') >= 0 || target.matches("(?s).*[\\r\\n].*") || timestampMillis < 1000000000000L || timestampMillis > 9999999999999L ||
                 nonce == null || !nonce.matches("[A-Za-z0-9_-]{32}") ||
                 deviceId == null || !deviceId.matches("(?i)dev_[0-9a-f-]{36}") ||
                 credential == null || credential.isEmpty() || credential.length() > 8192 ||

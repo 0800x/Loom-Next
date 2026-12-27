@@ -16,8 +16,9 @@ public final class DiscoveryVerifier {
     private DiscoveryVerifier() {}
     public static final class Verified {
         public final String authority, endpoint, nodeId, fingerprint;
-        private Verified(String authority, String endpoint, String nodeId, String fingerprint) {
-            this.authority=authority; this.endpoint=endpoint; this.nodeId=nodeId; this.fingerprint=fingerprint;
+        private final byte[] publicKey;
+        private Verified(String authority, String endpoint, String nodeId, String fingerprint, byte[] publicKey) {
+            this.authority=authority; this.endpoint=endpoint; this.nodeId=nodeId; this.fingerprint=fingerprint; this.publicKey=publicKey.clone();
         }
     }
     public static Verified verify(String origin, String endpoint, String protocol, String nodeId, String publicKey, String signature) {
@@ -50,7 +51,21 @@ public final class DiscoveryVerifier {
             if (i>0 && i%2==0) fingerprint.append(' ');
             fingerprint.append(String.format(Locale.ROOT,"%02X",digest[i]&255));
         }
-        return new Verified(domain, endpoint, nodeId, fingerprint.toString());
+        return new Verified(domain, endpoint, nodeId, fingerprint.toString(), key);
+    }
+    /** Require a fresh challenge from the same HTTPS node before account operations. */
+    public static void verifyChallenge(Verified node, String expectedChallenge, String actualNodeId, String actualChallenge, String signature) {
+        if(node==null || expectedChallenge==null || !expectedChallenge.matches("[A-Za-z0-9_-]{43}") ||
+                !node.nodeId.equals(actualNodeId) || !expectedChallenge.equals(actualChallenge) ||
+                signature==null || !signature.matches("[A-Za-z0-9+/]{86}=="))
+            throw new SecurityException("Invalid node challenge response");
+        byte[] sig=Base64.decode(signature);
+        if(sig.length!=64 || !signature.equals(Base64.toBase64String(sig))) throw new SecurityException("Malformed node challenge signature");
+        byte[] payload=("loom-node-challenge-v1\n"+expectedChallenge).getBytes(StandardCharsets.UTF_8);
+        Ed25519Signer verifier=new Ed25519Signer();
+        verifier.init(false,new Ed25519PublicKeyParameters(node.publicKey,0));
+        verifier.update(payload,0,payload.length);
+        if(!verifier.verifySignature(sig)) throw new SecurityException("Node challenge signature mismatch");
     }
     /** Existing pinned public identity must never be silently changed. */
     public static boolean matchesPin(Verified verified, String pin) {

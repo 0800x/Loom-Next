@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
+import java.security.SecureRandom;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -24,8 +25,12 @@ public final class AccountApi {
     private final DiscoveryVerifier.Verified node;
     private final Exchange exchange;
     private static final int MAX_BYTES=128*1024;
+    static final class Response {
+        final int status; final JSONObject body;
+        Response(int status,JSONObject body) { this.status=status; this.body=body; }
+    }
     interface Exchange {
-        JSONObject post(URI target, byte[] body, Map<String,String> headers, boolean allowCreated) throws IOException, JSONException;
+        Response post(URI target, byte[] body, Map<String,String> headers, boolean allowCreated) throws IOException, JSONException;
     }
     public AccountApi(DiscoveryVerifier.Verified node, String confirmedPin) {
         this(node,confirmedPin,AccountApi::httpsPost);
@@ -51,13 +56,40 @@ public final class AccountApi {
             expiresInSeconds=((Number)lifetime).intValue();
         }
     }
-    public Session register(String username,String displayName,String password,String deviceName,AccountIdentity identity) throws IOException, JSONException {
+    /** A 202 registration is a pending approval, never a successful session. */
+    public static final class Registration {
+        public final Session session;
+        public final String requestId, status;
+        private Registration(Session session,String requestId,String status) {
+            this.session=session; this.requestId=requestId; this.status=status;
+        }
+    }
+    private void verifyLiveNode() throws IOException,JSONException {
+        byte[] nonce=new byte[32]; new SecureRandom().nextBytes(nonce);
+        // Java test runtime cannot use Android's Base64 implementation; encode URL-safe manually.
+        String challenge=base64Url(nonce);
+        Response proof=exchange.post(path("/api/v1/server/challenge"),encode(new JSONObject().put("challenge",challenge)),Collections.emptyMap(),false);
+        if(proof.status!=200) throw new IOException("Node challenge failed");
+        DiscoveryVerifier.verifyChallenge(node,challenge,text(proof.body,"nodeId",256),text(proof.body,"challenge",512),text(proof.body,"signature",128));
+    }
+    private static String base64Url(byte[] bytes) {
+        char[] chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray();
+        StringBuilder out=new StringBuilder(); int accumulator=0,bits=0;
+        for(byte b:bytes) { accumulator=(accumulator<<8)|(b&255); bits+=8; while(bits>=6) { bits-=6; out.append(chars[(accumulator>>>bits)&63]); } }
+        if(bits>0) out.append(chars[(accumulator<<(6-bits))&63]);
+        return out.toString();
+    }
+    public Registration register(String username,String displayName,String password,String deviceName,AccountIdentity identity) throws IOException, JSONException {
         validateUsername(username);
         if(displayName==null || displayName.trim().isEmpty() || displayName.trim().length()>80 || password==null || password.length()<12 || password.length()>256 || deviceName==null || deviceName.trim().isEmpty() || deviceName.length()>80 || identity==null)
             throw new IllegalArgumentException("Invalid registration data");
         JSONObject publicIdentity=new JSONObject().put("identityId",identity.identityId).put("publicKey",identity.publicKey).put("fingerprint",identity.fingerprint);
         JSONObject request=new JSONObject().put("username",username).put("displayName",displayName.trim()).put("password",password).put("deviceName",deviceName.trim()).put("identity",publicIdentity).put("protocolVersion","Loom-Identity-v1");
-        return new Session(exchange.post(path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true),address(username),identity.identityId,false);
+        verifyLiveNode();
+        Response response=exchange.post(path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true);
+        if(response.status==202) return new Registration(null,text(response.body,"requestId",256),text(response.body,"status",80));
+        if(response.status!=200 && response.status!=201) throw new IOException("Registration failed");
+        return new Registration(new Session(response.body,address(username),identity.identityId,false),null,null);
     }
     public Session login(String username,String password) throws IOException, JSONException {
         if(username==null) throw new IllegalArgumentException("Invalid username");
@@ -65,13 +97,19 @@ public final class AccountApi {
         validateUsername(normalized);
         if(password==null || password.length()<10 || password.length()>512) throw new IllegalArgumentException("Invalid password");
         JSONObject request=new JSONObject().put("username",normalized).put("password",password);
-        return new Session(exchange.post(path("/api/v1/auth/login"),encode(request),Collections.emptyMap(),false),address(normalized),null,true);
+        verifyLiveNode();
+        Response response=exchange.post(path("/api/v1/auth/login"),encode(request),Collections.emptyMap(),false);
+        if(response.status!=200) throw new IOException("Login failed");
+        return new Session(response.body,address(normalized),null,true);
     }
     public Session refresh(Session previous,byte[] deviceSigningSeed) throws IOException, JSONException {
+        verifyLiveNode();
         URI target=path("/api/v1/auth/refresh");
         byte[] body=encode(new JSONObject().put("refreshToken",previous.refreshToken));
         Map<String,String> proof=DeviceProofSigner.headers(deviceSigningSeed,"POST",target,body,previous.deviceId,previous.refreshToken);
-        Session next=new Session(exchange.post(target,body,proof,false),previous.address,previous.identityId,false);
+        Response response=exchange.post(target,body,proof,false);
+        if(response.status!=200) throw new IOException("Session refresh failed");
+        Session next=new Session(response.body,previous.address,previous.identityId,false);
         if(!next.accountId.equals(previous.accountId) || !next.deviceId.equals(previous.deviceId)) throw new IOException("Unexpected refreshed session");
         return next;
     }
@@ -88,7 +126,7 @@ public final class AccountApi {
         if(s.isEmpty() || s.length()>max || !s.equals(s.trim()) || s.matches("(?s).*[\\r\\n].*")) throw new IOException("Invalid session response");
         return s;
     }
-    private static JSONObject httpsPost(URI uri,byte[] body,Map<String,String> headers,boolean allowCreated) throws IOException,JSONException {
+    private static Response httpsPost(URI uri,byte[] body,Map<String,String> headers,boolean allowCreated) throws IOException,JSONException {
         HttpsURLConnection c=(HttpsURLConnection)uri.toURL().openConnection();
         c.setConnectTimeout(8000); c.setReadTimeout(12000);
         c.setInstanceFollowRedirects(false); c.setUseCaches(false);
@@ -98,7 +136,7 @@ public final class AccountApi {
         try {
             try(OutputStream out=c.getOutputStream()) { out.write(body); }
             int status=c.getResponseCode();
-            if(status!=200 && !(allowCreated && status==201)) throw new IOException("Account request failed: HTTP "+status);
+            if(status!=200 && !(allowCreated && (status==201 || status==202))) throw new IOException("Account request failed: HTTP "+status);
             String type=c.getContentType();
             if(type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()) || c.getContentLength()>MAX_BYTES) throw new IOException("Invalid account response");
             ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -109,7 +147,7 @@ public final class AccountApi {
                     out.write(buffer,0,n);
                 }
             }
-            return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+            return new Response(status,new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)));
         } finally { c.disconnect(); }
     }
 }
