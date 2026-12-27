@@ -40083,7 +40083,7 @@ public class ChatActivity extends BaseFragment implements
         }
 
         @Override
-        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position, java.util.List<Object> payloads) {
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position, java.util.List payloads) {
             if (isLoomTransport() && !payloads.isEmpty() && payloads.stream().allMatch(p -> p == LOOM_AUDIO_PAYLOAD)
                     && position >= 0 && position < loomRenderedRows.size() && holder.itemView instanceof ChatMessageCell) {
                 LoomMessageRow row = loomRenderedRows.get(position).message;

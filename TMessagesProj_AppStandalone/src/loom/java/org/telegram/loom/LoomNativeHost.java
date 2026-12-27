@@ -506,7 +506,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(!layout.presentFragment(next,contacts!=null,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
         coordinator.openChat(id);
     }
-    @Override public void refresh(ChatActivity screen,String id){if(screen!=chat)return;if(isGroup(id)){if(groups!=null)groups.refresh(id);}else if(coordinator!=null)coordinator.refreshMessages(id);}
+    @Override public void refresh(ChatActivity screen,String id){if(screen!=chat)return;if(isGroup(id)){if(groups!=null&&!groupNeedsReopen&&groupRows.containsKey(id))groups.refresh(id);}else if(coordinator!=null)coordinator.refreshMessages(id);}
     @Override public void sendText(ChatActivity screen,String id,String message){if(screen!=chat)return;if(isGroup(id)){if(groups!=null)groups.send(id,message);}else if(coordinator!=null)coordinator.sendText(id,message);}
     @Override public void openProfile(ChatActivity screen,String conversationId){
         if(screen==chat&&coordinator!=null&&!isGroup(conversationId)&&conversationId.equals(screen.loomConversationId())&&peerProfile==null)
@@ -529,7 +529,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(!isGroup(conversationId)&&screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
     }
-    @Override public void closed(ChatActivity screen,String id){if(screen==chat){if(isGroup(id)&&groups!=null){groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
     @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
         return !isGroup(conversation)&&coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
     }
@@ -885,7 +885,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
-    @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groups.start();}if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void resume(){foreground=true;if(groups!=null)groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
     @Override public void destroy(){destroyed=true;foreground=false;if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}

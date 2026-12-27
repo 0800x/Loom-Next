@@ -72,7 +72,7 @@ public final class LoomTelegramGroupEndToEndTest {
                 visible(allOf(isAssignableFrom(GroupCreateUserCell.class),withContentDescription(peerName+", "+peer.address))).perform(click());
                 visible(allOf(isAssignableFrom(GroupCreateUserCell.class),withContentDescription(peerName+", "+peer.deviceFingerprint))).perform(click());
                 visible(withText(allOf(containsString(peer.identityFingerprint),containsString(peer.deviceFingerprint))));
-                dialogPositive(org.telegram.messenger.R.string.LoomGroupCompared).perform(click());
+                waitFor(allOf(withText(org.telegram.messenger.R.string.LoomGroupCompared),withTagValue(is((Object)android.content.DialogInterface.BUTTON_POSITIVE))),true).perform(click());
                 waitFor(withText(org.telegram.messenger.R.string.LoomGroupContinue),true).perform(click());
                 fragment(app,GroupCreateFinalActivity.class);
                 visible(withText(containsString(peer.deviceFingerprint)));
@@ -85,6 +85,10 @@ public final class LoomTelegramGroupEndToEndTest {
                 waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
                 peer.awaitIncoming(group,first,nativeAddress);
                 peer.send(group,second);
+                visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
+                app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+                app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+                fragment(app,ChatActivity.class);
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
                 app.recreate();fragment(app,DialogsActivity.class);
                 visible(new org.hamcrest.TypeSafeMatcher<android.view.View>(){

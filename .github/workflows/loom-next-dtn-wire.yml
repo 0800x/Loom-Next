@@ -1,0 +1,52 @@
+name: Loom Next original DTN wire interoperability
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/dtn-core/**'
+      - 'loom-android/settings.gradle'
+      - '.github/workflows/loom-next-dtn-wire.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-dtn-wire:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pin: '0cc390fb33183b5c303e112efc2277dc07cd3a54'
+            node: '0.10.18'
+          - pin: 'f8e6fe326bc33d8ec6da04e8b7a6225cd6849825'
+            node: '0.10.19'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-dtn-reference
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Strict wire fixtures and mutual cryptographic link
+        run: ./gradlew -p loom-android/dtn-harness :dtn-core:test --no-daemon --stacktrace
+      - name: Both directions with unchanged pinned original Dart bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp="$(./gradlew -q -p loom-android/dtn-harness :dtn-core:printTestRuntimeClasspath --no-daemon)"
+          python3 loom-android/dtn-core/tools/verify-original-dtn.py --original original-dtn-reference --classpath "$cp"
+      - name: Test-only evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dtn-wire-junit-${{ matrix.node }}-${{ github.sha }}
+          path: loom-android/dtn-core/build/test-results/test/*.xml

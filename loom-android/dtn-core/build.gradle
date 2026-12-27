@@ -1,0 +1,12 @@
+plugins { id 'java-library' }
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+dependencies {
+    implementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+}
+tasks.withType(Test).configureEach { useJUnit() }
+tasks.register('printTestRuntimeClasspath') {
+    dependsOn tasks.named('testClasses')
+    doLast { println sourceSets.test.runtimeClasspath.asPath }
+}
