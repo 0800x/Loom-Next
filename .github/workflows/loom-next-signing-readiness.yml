@@ -1,0 +1,41 @@
+name: Loom Next signing readiness
+on:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/loom-next-signing-readiness.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  readiness:
+    name: Report release signing configuration presence
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check expected configuration names only
+        shell: bash
+        env:
+          HAS_KEYSTORE: ${{ secrets.LOOM_ANDROID_KEYSTORE_B64 != '' }}
+          HAS_KS_PASSWORD: ${{ secrets.LOOM_ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ALIAS: ${{ secrets.LOOM_ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.LOOM_ANDROID_KEY_PASSWORD != '' }}
+          HAS_CERT_PIN: ${{ vars.LOOM_ANDROID_CERT_SHA256 != '' }}
+        run: |
+          set -euo pipefail
+          ready=true
+          check() {
+            if [[ "$2" == true ]]; then
+              echo "$1: configured"
+            else
+              echo "$1: missing"
+              ready=false
+            fi
+          }
+          check LOOM_ANDROID_KEYSTORE_B64 "$HAS_KEYSTORE"
+          check LOOM_ANDROID_KEYSTORE_PASSWORD "$HAS_KS_PASSWORD"
+          check LOOM_ANDROID_KEY_ALIAS "$HAS_ALIAS"
+          check LOOM_ANDROID_KEY_PASSWORD "$HAS_KEY_PASSWORD"
+          check LOOM_ANDROID_CERT_SHA256 "$HAS_CERT_PIN"
+          echo "Release signing prerequisites present: $ready"
+          # This read-only audit deliberately never receives secret values or
+          # accesses the repository. Presence is not verification of key validity.
