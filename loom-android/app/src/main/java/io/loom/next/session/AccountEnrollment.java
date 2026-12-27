@@ -35,7 +35,7 @@ public final class AccountEnrollment {
         byte[] bytes=vault.load();if(bytes==null)return null;
         try{
             JSONObject record=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
-            if(!origin.equals(record.getString("origin")) || !nodeId.equals(record.getString("nodeId")))
+            if(record.getInt("version")!=1 || !origin.equals(record.getString("origin")) || !nodeId.equals(record.getString("nodeId")))
                 throw new SecurityException("Stored account belongs to another node");
             return record;
         }finally{Arrays.fill(bytes,(byte)0);}
@@ -128,19 +128,90 @@ public final class AccountEnrollment {
             }finally{if(secret!=null)Arrays.fill(secret,(byte)0);if(prior!=null)Arrays.fill(prior,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
         }
     }
+    /** Read local state without changing the saved account. */
+    public State state() throws IOException,GeneralSecurityException,JSONException {
+        synchronized(LOCK){JSONObject r=read();return r==null?null:State.valueOf(r.getString("state"));}
+    }
+    public String username() throws IOException,GeneralSecurityException,JSONException {
+        synchronized(LOCK){JSONObject r=read();return r==null?null:r.getString("username");}
+    }
+    /** Explicitly invoked on the protected recovery screen; no new entropy is generated. */
+    public List<String> recoveryWords() throws IOException,GeneralSecurityException,JSONException {
+        synchronized(LOCK){
+            JSONObject r=read();if(r==null || !State.PREPARED.name().equals(r.getString("state")))throw new IllegalStateException("No prepared identity");
+            byte[] local=entropy(r);try{return RecoveryPhrase.encode(local);}finally{Arrays.fill(local,(byte)0);}
+        }
+    }
+    /** Restore the same saved bundle, checking the cryptographic fields against its seeds. */
+    private DeviceBundle reconstruct(JSONObject r,byte[] identity,byte[] signing,byte[] agreement) throws JSONException {
+        JSONObject old=r.getJSONObject("deviceBundle");
+        DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,r.getString("deviceId"),old.getString("deviceName"),r.getLong("bundleCreatedAtMillis"));
+        if(!old.getString("fingerprint").equals(bundle.fingerprint) || !old.getString("deviceSignature").equals(bundle.deviceSignature) || !old.getString("identitySignature").equals(bundle.identitySignature))
+            throw new SecurityException("Stored device bundle failed reconstruction");
+        return bundle;
+    }
+    private static byte[] seed(JSONObject r,String field)throws JSONException{
+        byte[] b=Base64.decode(r.getString(field),Base64.DEFAULT);
+        if(b.length!=32){Arrays.fill(b,(byte)0);throw new SecurityException("Invalid stored device secret");}
+        return b;
+    }
+    /** Reconcile an interrupted identical publication; never generate another device. */
+    public Result resumePublication()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject r=read();
+            if(r==null || !State.DEVICE_KEYS_SAVED.name().equals(r.getString("state")))throw new IllegalStateException("No interrupted enrollment");
+            byte[] identity=null, signing=null, agreement=null;
+            try{
+                identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");
+                AccountApi.Session session=api.restoreSession(r);
+                DeviceBundle bundle=reconstruct(r,identity,signing,agreement);
+                // If the original access token has expired, refresh succeeds only when the
+                // node actually received the original bundle. An unpublished/expired session
+                // requires explicit recovery rather than silently creating a new device.
+                if(r.getLong("accessExpiresAt")<=System.currentTimeMillis()+30000L){
+                    session=api.refresh(session,api.restoredPublication(session,bundle),signing);
+                    storeSession(r,session);save(r);
+                }
+                api.publishInitialBundle(session,bundle,signing);
+                r.put("state",State.ENROLLED.name());save(r);return new Result(State.ENROLLED,null);
+            }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
+        }
+    }
+    /** Return a valid session only for an enrolled account. Rotation is serialized and
+      * the replacement receipt is atomically persisted before being returned. If a
+      * rotating refresh response is lost, the server has no idempotency key; fail closed. */
+    public AccountApi.Session session()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject r=read();if(r==null || !State.ENROLLED.name().equals(r.getString("state")))throw new IllegalStateException("Account not enrolled");
+            AccountApi.Session previous=api.restoreSession(r);
+            if(r.getLong("accessExpiresAt")>System.currentTimeMillis()+30000L)return previous;
+            byte[] identity=null, signing=null, agreement=null;
+            try{
+                identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");
+                DeviceBundle bundle=reconstruct(r,identity,signing,agreement);
+                AccountApi.Session next=api.refresh(previous,api.restoredPublication(previous,bundle),signing);
+                storeSession(r,next);save(r);return next;
+            }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
+        }
+    }
+    private static void storeSession(JSONObject r,AccountApi.Session session)throws JSONException{
+        r.put("identityId",session.identityId).put("accountId",session.accountId).put("deviceId",session.deviceId).put("address",session.address)
+                .put("accessToken",session.accessToken).put("refreshToken",session.refreshToken)
+                .put("accessExpiresAt",System.currentTimeMillis()+1000L*session.expiresInSeconds);
+    }
     private Result enroll(JSONObject record,AccountApi.Session session,byte[] identity,String deviceName)
             throws IOException,GeneralSecurityException,JSONException{
         byte[] signing=DeviceBundle.generateSecret(),agreement=DeviceBundle.generateSecret();
         try{
-            DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,session.deviceId,deviceName,System.currentTimeMillis());
-            record.put("state",State.DEVICE_KEYS_SAVED.name()).put("identityId",session.identityId).put("accountId",session.accountId)
-                    .put("deviceId",session.deviceId).put("address",session.address).put("accessToken",session.accessToken).put("refreshToken",session.refreshToken)
-                    .put("accessExpiresAt",System.currentTimeMillis()+1000L*session.expiresInSeconds)
+            long created=System.currentTimeMillis();
+            DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,session.deviceId,deviceName,created);
+            storeSession(record,session);
+            record.put("state",State.DEVICE_KEYS_SAVED.name()).put("bundleCreatedAtMillis",created)
                     .put("deviceSigningSeed",encode(signing)).put("deviceAgreementSeed",encode(agreement))
                     .put("deviceBundle",new JSONObject(new String(bundle.wireBytes(),StandardCharsets.UTF_8)));
             // A crash/network failure keeps the same keys and receipt recoverable; no silent regen.
             save(record);
-            api.publishInitialBundle(session,bundle);
+            api.publishInitialBundle(session,bundle,signing);
             record.put("state",State.ENROLLED.name());save(record);
             return new Result(State.ENROLLED,null);
         }finally{Arrays.fill(signing,(byte)0);Arrays.fill(agreement,(byte)0);}

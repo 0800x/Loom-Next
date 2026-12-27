@@ -55,7 +55,7 @@ public class AccountApiTest {
             }
             if("PUT".equals(method)) {
                 assertEquals("/api/v1/devices/dev_00000000-0000-0000-0000-000000000001/key-bundle",uri.getPath());
-                assertEquals("Bearer access-example",h.get("Authorization"));
+                assertEquals("Bearer access-example",h.get("Authorization")); assertEquals(6,h.size()); assertNotNull(h.get("X-Loom-Request-Signature"));
                 assertEquals(identityId,new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("identityId"));
                 return new AccountApi.Response(204,new JSONObject());
             }
@@ -67,7 +67,10 @@ public class AccountApiTest {
         AccountApi.Session session=client.login(" Alice ","test-password-long");
         assertThrows(SecurityException.class,()->client.refresh(session,null,signing));
         DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,session.deviceId,"Loom Android",1760000000123L);
-        AccountApi.PublishedDevice enrolled=client.publishInitialBundle(session,bundle);
+        assertThrows(SecurityException.class,()->client.publishInitialBundle(session,bundle,agreement));
+        AccountApi.PublishedDevice enrolled=client.publishInitialBundle(session,bundle,signing);
+        // Same immutable key bundle can be retried after a lost response; each request is signed.
+        client.publishInitialBundle(session,bundle,signing);
         assertThrows(SecurityException.class,()->client.refresh(session,enrolled,agreement));
         assertEquals("replacement",client.refresh(session,enrolled,signing).accessToken);
     }

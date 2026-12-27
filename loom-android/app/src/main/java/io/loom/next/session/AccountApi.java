@@ -68,7 +68,7 @@ public final class AccountApi {
             this.session=session; this.requestId=requestId; this.status=status;
         }
     }
-    private void verifyLiveNode() throws IOException,JSONException {
+    public void verifyLiveNode() throws IOException,JSONException {
         byte[] nonce=new byte[32]; new SecureRandom().nextBytes(nonce);
         // Java test runtime cannot use Android's Base64 implementation; encode URL-safe manually.
         String challenge=base64Url(nonce);
@@ -131,14 +131,31 @@ public final class AccountApi {
             this.nodeId=nodeId;identityId=b.identityId;deviceId=b.deviceId;signingPublicKey=b.signingPublicKey;
         }
     }
-    public PublishedDevice publishInitialBundle(Session session,DeviceBundle bundle) throws IOException,JSONException {
-        if(session==null || bundle==null || !node.nodeId.equals(session.nodeId) || !bundle.identityId.equals(session.identityId) || !bundle.deviceId.equals(session.deviceId))
+    public PublishedDevice publishInitialBundle(Session session,DeviceBundle bundle,byte[] signingSeed) throws IOException,JSONException {
+        if(session==null || bundle==null || !node.nodeId.equals(session.nodeId) || !bundle.identityId.equals(session.identityId) || !bundle.deviceId.equals(session.deviceId) || !AccountIdentity.fromEntropy(signingSeed).publicKey.equals(bundle.signingPublicKey))
             throw new SecurityException("Device bundle does not match the account session");
         verifyLiveNode();
-        Response response=exchange.request("PUT",path("/api/v1/devices/"+bundle.deviceId+"/key-bundle"),bundle.wireBytes(),
-            Collections.singletonMap("Authorization","Bearer "+session.accessToken),false);
+        URI target=path("/api/v1/devices/"+bundle.deviceId+"/key-bundle");
+        byte[] body=bundle.wireBytes();
+        // Always sign, even on first publication: the server permits unsigned bootstrap
+        // only until a key exists. An identical signed retry reconciles a lost response.
+        Map<String,String> headers=new java.util.HashMap<>(DeviceProofSigner.headers(signingSeed,"PUT",target,body,session.deviceId,session.accessToken));
+        headers.put("Authorization","Bearer "+session.accessToken);
+        Response response=exchange.request("PUT",target,body,headers,false);
         if(response.status!=200 && response.status!=204) throw new IOException("Device enrollment failed");
         return new PublishedDevice(node.nodeId,bundle);
+    }
+    // Only AccountEnrollment may restore this capability from an authenticated encrypted
+    // account record and its independently reconstructed, matching device bundle.
+    PublishedDevice restoredPublication(Session session,DeviceBundle bundle) {
+        if(!node.nodeId.equals(session.nodeId) || !session.deviceId.equals(bundle.deviceId) || !session.identityId.equals(bundle.identityId))
+            throw new SecurityException("Stored publication is not bound to the session");
+        return new PublishedDevice(node.nodeId,bundle);
+    }
+    Session restoreSession(JSONObject record) throws JSONException,IOException {
+        String username=record.getString("username");validateUsername(username);
+        JSONObject obj=new JSONObject(record.toString()).put("accessTokenExpiresInSeconds",1);
+        return new Session(obj,address(username),record.getString("identityId"),true,node.nodeId);
     }
     public Session refresh(Session previous,PublishedDevice device,byte[] deviceSigningSeed) throws IOException, JSONException {
         if(previous==null || device==null || !node.nodeId.equals(previous.nodeId) || !node.nodeId.equals(device.nodeId) || !previous.identityId.equals(device.identityId) ||
