@@ -2634,6 +2634,10 @@ public class ChatActivity extends BaseFragment implements
         default void openProfile(ChatActivity screen, String conversationId) {}
         default boolean supportsCalls(ChatActivity screen,String conversationId){return false;}
         default void requestCall(ChatActivity screen,String conversationId){}
+        default boolean supportsControls(ChatActivity screen, String conversationId) { return false; }
+        default void editText(ChatActivity screen, String conversationId, String messageId, String newText) {}
+        default void deleteForEveryone(ChatActivity screen, String conversationId, String messageId) {}
+        default void react(ChatActivity screen, String conversationId, String messageId, String emoji) {}
         default boolean supportsForward(ChatActivity screen, String conversationId) { return false; }
         default void requestForward(ChatActivity screen, String sourceConversationId, String sourceRowId) {}
         default boolean supportsReplies(ChatActivity screen, String conversationId) { return false; }
@@ -2866,6 +2870,42 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    /** Actual immutable Direct fold projection; no fabricated sender, optimistic count or client control ID. */
+    public static final class LoomReactionRow {
+        public final String emoji;
+        public final int count;
+        public final boolean selected;
+        public LoomReactionRow(String emoji, int count, boolean selected) {
+            if (TextUtils.isEmpty(emoji) || emoji.length() > 24 || count < 1 || count > 2)
+                throw new IllegalArgumentException("Invalid direct reaction");
+            for (int i = 0; i < emoji.length();) {
+                int cp = emoji.codePointAt(i); i += Character.charCount(cp);
+                if (Character.isISOControl(cp) || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '<' || cp == '>')
+                    throw new IllegalArgumentException("Invalid reaction text");
+            }
+            this.emoji = emoji; this.count = count; this.selected = selected;
+        }
+        public String displayEmoji() { return loomSingleLine(emoji,24); }
+        public boolean safeToSelect() { return !displayEmoji().isEmpty() && displayEmoji().equals(emoji); }
+    }
+    public static final class LoomControlRow {
+        public final boolean edited, deleted, canEdit, canDelete, canReact;
+        public final java.util.List<LoomReactionRow> reactions;
+        public LoomControlRow(boolean edited, boolean deleted, boolean canEdit, boolean canDelete, boolean canReact, java.util.List<LoomReactionRow> reactions) {
+            if (reactions == null || reactions.size() > 2) throw new IllegalArgumentException("Invalid direct fold");
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            int total = 0, selected = 0;
+            for (LoomReactionRow row : reactions) {
+                if (row == null || !seen.add(row.emoji) || (total += row.count) > 2 || row.selected && ++selected > 1)
+                    throw new IllegalArgumentException("Invalid direct reaction fold");
+            }
+            this.deleted = deleted; this.edited = !deleted && edited;
+            this.canEdit = !deleted && canEdit; this.canDelete = !deleted && canDelete; this.canReact = !deleted && canReact;
+            this.reactions = deleted ? java.util.Collections.emptyList() : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(reactions));
+        }
+    }
+    public enum LoomControlAction { EDIT, DELETE, REACT }
+
     public static final class LoomMessageRow {
         public final String id, text;
         public final long epochMillis;
@@ -2875,6 +2915,7 @@ public class ChatActivity extends BaseFragment implements
         public final LoomReplyRow reply;
         public final LoomDeliveryState deliveryState;
         public final LoomAudioRow audio;
+        public final LoomControlRow control;
         /** Group author is a verified Loom address, never a Telegram ID or remotely invented display user. */
         public final boolean group;
         public final String senderAddress, senderDisplayName;
@@ -2901,36 +2942,48 @@ public class ChatActivity extends BaseFragment implements
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
                               boolean forwarded, boolean canForward) {
-            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0, forwarded, canForward);
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, forwarded, canForward, null);
+        }
+        public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
+                              LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
+                              boolean forwarded, boolean canForward, LoomControlRow control) {
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0, forwarded, canForward, control);
         }
         /** Group text only. Sequence from authenticated MLS event/outbox, not a made-up timestamp. */
         public static LoomMessageRow forGroup(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                               LoomDeliveryState deliveryState, String senderAddress, String senderDisplayName, long groupSequence) {
             return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, null, false, null, deliveryState, null,
-                    true, senderAddress, senderDisplayName, groupSequence, false, false);
+                    true, senderAddress, senderDisplayName, groupSequence, false, false, null);
         }
         private LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
-                               boolean group, String senderAddress, String senderDisplayName, long groupSequence, boolean forwarded, boolean canForward) {
+                               boolean group, String senderAddress, String senderDisplayName, long groupSequence, boolean forwarded, boolean canForward, LoomControlRow control) {
             if (id == null || id.isEmpty() || text == null || deliveryState == null) throw new IllegalArgumentException("Invalid real Loom message");
-            this.id = id; this.text = text; this.epochMillis = epochMillis > 0 && epochMillis / 1000L <= Integer.MAX_VALUE ? epochMillis : 0; this.outgoing = outgoing;
+            this.control = group ? null : control;
+            boolean deleted = this.control != null && this.control.deleted;
+            this.id = id; this.text = deleted ? "" : text; this.epochMillis = epochMillis > 0 && epochMillis / 1000L <= Integer.MAX_VALUE ? epochMillis : 0; this.outgoing = outgoing;
             this.group = group;
             this.senderAddress = group ? safeLoomAuthorAddress(senderAddress) : null;
             this.senderDisplayName = this.senderAddress != null ? safeLoomAuthorName(senderDisplayName) : null;
             this.groupSequence = group && groupSequence > 0 ? groupSequence : 0;
             this.deliveryStatus = deliveryStatus == null ? "" : deliveryStatus.toString();
-            this.attachment = attachment; this.canReply = canReply; this.reply = reply;
-            this.forwarded = forwarded;
+            this.attachment = deleted ? null : attachment; this.canReply = !deleted && canReply; this.reply = deleted ? null : reply;
+            this.forwarded = !deleted && forwarded;
             // Direct-only text, actual confirmed source; never forward pending media/control/MLS via this UI.
-            this.canForward = canForward && !group && attachment == null && audio == null && !text.trim().isEmpty()
+            this.canForward = !deleted && canForward && !group && attachment == null && audio == null && !text.trim().isEmpty()
                     && (!outgoing || deliveryState == LoomDeliveryState.SENT || deliveryState == LoomDeliveryState.DELIVERED || deliveryState == LoomDeliveryState.READ);
             this.deliveryState = outgoing ? deliveryState : LoomDeliveryState.NONE;
-            this.audio = audio;
-            if (audio != null && attachment != null && (attachment.kind == LoomAttachmentKind.PHOTO || attachment.kind == LoomAttachmentKind.VIDEO))
+            this.audio = deleted ? null : audio;
+            if (!deleted && audio != null && attachment != null && (attachment.kind == LoomAttachmentKind.PHOTO || attachment.kind == LoomAttachmentKind.VIDEO))
                 throw new IllegalArgumentException("Audio cannot be a photo");
         }
         LoomMessageRow withAudio(LoomAudioRow value) {
-            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence, forwarded, canForward);
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence, forwarded, canForward, control);
+        }
+        LoomMessageRow asDeletedMedia() {
+            if (group || control != null && control.deleted) return this;
+            return new LoomMessageRow(id, "", epochMillis, outgoing, "", null, false, null, deliveryState, null, false, false,
+                    new LoomControlRow(false, true, false, false, false, java.util.Collections.emptyList()));
         }
     }
 
@@ -2997,6 +3050,9 @@ public class ChatActivity extends BaseFragment implements
     private long nextLoomStableRowId = 1;
     private org.telegram.ui.Components.ItemOptions loomMessageOptions;
     private Dialog loomReceivedPhotoDialog;
+    private String loomReceivedPhotoRowId;
+    // Authenticated deletion is monotonic for this chat lifetime; late async previews cannot revive media.
+    private final java.util.HashSet<String> loomDeletedMediaRows = new java.util.HashSet<>();
     private TextView loomChatStatusView;
 
     // Stable presentation IDs exist only within this RecyclerView; never used as API/message IDs.
@@ -3097,7 +3153,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean loomCanOpenVideo(LoomMessageRow row) {
-        return row != null && row.attachment != null && row.attachment.kind == LoomAttachmentKind.VIDEO && row.attachment.video != null
+        return row != null && !row.group && !loomDeletedMediaRows.contains(row.id) && row.attachment != null && row.attachment.kind == LoomAttachmentKind.VIDEO && row.attachment.video != null
                 && row.attachment.canDownload() && loomChatSource != null && loomChatSource.supportsVideos(this, loomConversationId());
     }
     private void openLoomReceivedVideo(String messageId) {
@@ -3105,7 +3161,7 @@ public class ChatActivity extends BaseFragment implements
         if (loomCanOpenVideo(row)) loomChatSource.requestVideoPreview(this, loomConversationId(), row.id);
     }
     private boolean loomCanOpenPhoto(LoomMessageRow row) {
-        return row != null && row.attachment != null && row.attachment.kind == LoomAttachmentKind.PHOTO
+        return row != null && !row.group && !loomDeletedMediaRows.contains(row.id) && row.attachment != null && row.attachment.kind == LoomAttachmentKind.PHOTO
                 && row.attachment.canDownload() && loomChatSource != null
                 && loomChatSource.supportsPhotos(this, loomConversationId());
     }
@@ -3113,7 +3169,28 @@ public class ChatActivity extends BaseFragment implements
     private void dismissLoomReceivedPhoto() {
         Dialog dialog = loomReceivedPhotoDialog;
         loomReceivedPhotoDialog = null;
+        loomReceivedPhotoRowId = null;
         if (dialog != null) dialog.dismiss();
+    }
+
+    /** The host calls only for an authenticated materialized deletion in the currently active Direct conversation. */
+    public void dismissLoomDeletedMedia(String conversationId, String rowId) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Media revocation must be applied on the main thread");
+        if (!isLoomTransport() || loomChatSource == null || TextUtils.isEmpty(rowId)
+                || !java.util.Objects.equals(conversationId, loomConversationId())) return;
+        LoomMessageRow row = findLoomMessageRow(rowId);
+        if (row == null || row.group) return;
+        // Block late photo/video preview requests even if the corresponding view was not open yet.
+        loomDeletedMediaRows.add(rowId);
+        if (rowId.equals(loomReceivedPhotoRowId)) dismissLoomReceivedPhoto();
+        // An authoritative revoke can precede its full row snapshot. Redact the current presentation immediately.
+        LoomMessageRow deleted = row.asDeletedMedia();
+        if (deleted != row) {
+            loomChatRows.set(loomChatRows.indexOf(row), deleted);
+            rebuildLoomRenderedRows();
+            if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();
+        }
     }
 
     private void openLoomReceivedPhoto(String messageId) {
@@ -3126,13 +3203,118 @@ public class ChatActivity extends BaseFragment implements
         Activity activity = getParentActivity();
         if (activity == null || !AndroidUtilities.isSafeToShow(activity)) return;
         dismissLoomReceivedPhoto();
+        final Dialog[] exactDialog = new Dialog[1];
         Dialog dialog = PhotoViewer.createLoomBitmapPreview(activity, getResourceProvider(), row.attachment.preview,
                 row.attachment.displayName, "", null, null, () -> {
                     LoomMessageRow current = findLoomMessageRow(messageId);
                     if (loomCanOpenPhoto(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
-                }, () -> { if (loomReceivedPhotoDialog != null && !loomReceivedPhotoDialog.isShowing()) loomReceivedPhotoDialog = null; });
+                }, () -> {
+                    if (loomReceivedPhotoDialog == exactDialog[0] && messageId.equals(loomReceivedPhotoRowId)) {
+                        loomReceivedPhotoDialog = null;
+                        loomReceivedPhotoRowId = null;
+                    }
+                });
+        exactDialog[0] = dialog;
         loomReceivedPhotoDialog = dialog;
-        try { dialog.show(); } catch (RuntimeException unavailableWindow) { loomReceivedPhotoDialog = null; }
+        loomReceivedPhotoRowId = messageId;
+        try { dialog.show(); } catch (RuntimeException unavailableWindow) {
+            if (loomReceivedPhotoDialog == dialog) dismissLoomReceivedPhoto();
+        }
+    }
+
+    private String loomControlPendingRow, loomEditRow;
+    private LoomControlAction loomControlPendingAction;
+    private AlertDialog loomDeleteConfirmation;
+
+    private boolean loomControlEligible(LoomMessageRow row) {
+        return row != null && !row.group && row.control != null && !row.control.deleted
+                && (!row.outgoing || row.deliveryState == LoomDeliveryState.SENT || row.deliveryState == LoomDeliveryState.DELIVERED || row.deliveryState == LoomDeliveryState.READ)
+                && loomChatSource != null && loomChatCanSend && loomChatSource.supportsControls(this,loomConversationId());
+    }
+    private boolean loomCanEdit(LoomMessageRow row) {
+        return loomControlEligible(row) && row.outgoing && row.control.canEdit && row.attachment == null && row.audio == null && !row.text.trim().isEmpty()
+                && loomControlPendingAction == null && loomEditRow == null && loomAttachmentDraft == null && loomReplyDraft == null && loomVoiceDraft == null
+                && chatActivityEnterView != null && !chatActivityEnterView.isLoomSendPending();
+    }
+    private boolean loomCanDelete(LoomMessageRow row) {
+        return loomControlEligible(row) && row.outgoing && row.control.canDelete && loomControlPendingAction == null && loomEditRow == null;
+    }
+    private boolean loomCanReact(LoomMessageRow row) {
+        return loomControlEligible(row) && row.control.canReact && loomControlPendingAction == null && loomEditRow == null;
+    }
+    private void selectLoomEdit(String rowId) {
+        LoomMessageRow row = findLoomMessageRow(rowId);
+        if (!loomCanEdit(row)) return;
+        loomEditRow = row.id;
+        if (!chatActivityEnterView.beginLoomEdit(row.id,row.text,text -> submitLoomEdit(row.id,text),this::cancelLoomEdit)) {
+            loomEditRow = null; return;
+        }
+        chatActivityEnterView.focusLoomComposer();
+    }
+    private void cancelLoomEdit() {
+        if (loomEditRow == null || loomControlPendingAction == LoomControlAction.EDIT) return;
+        loomEditRow = null;
+        if (chatActivityEnterView != null) chatActivityEnterView.cancelLoomEdit();
+    }
+    private void submitLoomEdit(String rowId,String text) {
+        LoomMessageRow row = findLoomMessageRow(rowId);
+        if (!java.util.Objects.equals(loomEditRow,rowId) || !loomControlEligible(row) || !row.outgoing || !row.control.canEdit
+                || row.attachment != null || row.audio != null || text == null || text.trim().isEmpty() || text.length() > 32000
+                || loomControlPendingAction != null) {
+            if (chatActivityEnterView != null) chatActivityEnterView.finishLoomEdit(false);
+            return;
+        }
+        loomControlPendingRow = rowId; loomControlPendingAction = LoomControlAction.EDIT;
+        loomChatStatus = LocaleController.getString(R.string.LoomControlPending); updateLoomChatState();
+        try { loomChatSource.editText(this,loomConversationId(),rowId,text); }
+        catch (RuntimeException error) { finishLoomControl(loomConversationId(),rowId,LoomControlAction.EDIT,false,LocaleController.getString(R.string.LoomControlFailed)); }
+    }
+    private void dismissLoomDeleteConfirmation() {
+        AlertDialog dialog = loomDeleteConfirmation; loomDeleteConfirmation = null;
+        if (dialog != null) dialog.dismiss();
+    }
+    private void confirmLoomDelete(String rowId) {
+        LoomMessageRow row = findLoomMessageRow(rowId);
+        if (!loomCanDelete(row) || getParentActivity() == null || !AndroidUtilities.isSafeToShow(getParentActivity())) return;
+        dismissLoomDeleteConfirmation();
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(),getResourceProvider());
+        builder.setTitle(LocaleController.getString(R.string.LoomDeleteForEveryone));
+        builder.setMessage(LocaleController.getString(R.string.LoomDeleteForEveryoneConfirm));
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel),null);
+        builder.setPositiveButton(LocaleController.getString(R.string.Delete),(dialog,which) -> {
+            LoomMessageRow current = findLoomMessageRow(rowId);
+            if (!loomCanDelete(current)) return;
+            loomControlPendingRow = rowId; loomControlPendingAction = LoomControlAction.DELETE;
+            loomChatStatus = LocaleController.getString(R.string.LoomControlPending); updateLoomChatState();
+            try { loomChatSource.deleteForEveryone(this,loomConversationId(),rowId); }
+            catch (RuntimeException error) { finishLoomControl(loomConversationId(),rowId,LoomControlAction.DELETE,false,LocaleController.getString(R.string.LoomControlFailed)); }
+        });
+        loomDeleteConfirmation = builder.create(); showDialog(loomDeleteConfirmation);
+    }
+    private void selectLoomReaction(String rowId,String emoji) {
+        LoomMessageRow row = findLoomMessageRow(rowId);
+        if (!loomCanReact(row) || TextUtils.isEmpty(emoji)) return;
+        // Only quick choices or an actually displayed verified folded reaction; backend authoritatively toggles.
+        boolean allowed = org.telegram.ui.Components.ReactionsContainerLayout.isLoomQuickReaction(emoji);
+        if (!allowed) for (LoomReactionRow reaction : row.control.reactions)
+            if (reaction.safeToSelect() && reaction.emoji.equals(emoji)) { allowed = true; break; }
+        if (!allowed) return;
+        loomControlPendingRow = rowId; loomControlPendingAction = LoomControlAction.REACT;
+        loomChatStatus = LocaleController.getString(R.string.LoomControlPending); updateLoomChatState();
+        try { loomChatSource.react(this,loomConversationId(),rowId,emoji); }
+        catch (RuntimeException error) { finishLoomControl(loomConversationId(),rowId,LoomControlAction.REACT,false,LocaleController.getString(R.string.LoomControlFailed)); }
+    }
+    public boolean finishLoomControl(String conversationId,String rowId,LoomControlAction action,boolean accepted,CharSequence status) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Control outcome must be main-thread");
+        if (!isLoomTransport() || loomChatSource == null || !java.util.Objects.equals(conversationId,loomConversationId())
+                || loomControlPendingAction == null || loomControlPendingAction != action || !java.util.Objects.equals(rowId,loomControlPendingRow)) return false;
+        loomControlPendingAction = null; loomControlPendingRow = null;
+        if (action == LoomControlAction.EDIT && java.util.Objects.equals(rowId,loomEditRow)) {
+            if (accepted) loomEditRow = null;
+            if (chatActivityEnterView != null) chatActivityEnterView.finishLoomEdit(accepted);
+        }
+        loomChatStatus = status; updateLoomChatState();
+        return true;
     }
 
     private boolean loomCanForward(LoomMessageRow row) {
@@ -3145,7 +3327,7 @@ public class ChatActivity extends BaseFragment implements
     }
     private boolean loomCanReplyTo(LoomMessageRow row) {
         return row != null && row.canReply && loomChatSource != null && loomChatCanSend
-                && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null && loomVoiceDraft == null
+                && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null && loomVoiceDraft == null && loomEditRow == null
                 && chatActivityEnterView != null && !chatActivityEnterView.isLoomSendPending();
     }
 
@@ -3178,7 +3360,8 @@ public class ChatActivity extends BaseFragment implements
 
     private boolean openLoomMessageOptions(ChatMessageCell cell, String opaqueId) {
         LoomMessageRow row = findLoomMessageRow(opaqueId);
-        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row) && !loomCanOpenVideo(row) && !loomCanExportAudio(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
+        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row) && !loomCanOpenVideo(row) && !loomCanExportAudio(row)
+                && !loomCanEdit(row) && !loomCanDelete(row) && !loomCanReact(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
                 || getParentActivity() == null || !AndroidUtilities.isSafeToShow(getParentActivity())) return false;
         dismissLoomMessageOptions();
         // Actual upstream popup and ActionBarMenuSubItem rendering through ItemOptions.
@@ -3187,6 +3370,14 @@ public class ChatActivity extends BaseFragment implements
                 .setGravity(row.outgoing ? Gravity.RIGHT : Gravity.LEFT)
                 .setBlur(false).setDrawScrim(false).setDimAlpha(0).setMinWidth(200)
                 .setLongPressSelectionEnabled(false);
+        if (loomCanReact(row)) {
+            options.setMinWidth(272);
+            String selected = null;
+            for (LoomReactionRow reaction : row.control.reactions) if (reaction.selected) selected = reaction.emoji;
+            options.addView(org.telegram.ui.Components.ReactionsContainerLayout.createLoomQuickStrip(getContext(),getResourceProvider(),selected,
+                    emoji -> { dismissLoomMessageOptions(); selectLoomReaction(opaqueId,emoji); }));
+        }
+        if (loomCanEdit(row)) options.add(R.drawable.msg_edit,LocaleController.getString(R.string.Edit),() -> selectLoomEdit(opaqueId));
         if (loomCanReplyTo(row))
             options.add(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), () -> selectLoomReply(opaqueId));
         if (loomCanForward(row))
@@ -3198,6 +3389,7 @@ public class ChatActivity extends BaseFragment implements
                 LoomMessageRow current = findLoomMessageRow(opaqueId);
                 if (loomCanOpenPhoto(current) || loomCanOpenVideo(current) || loomCanExportAudio(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
             });
+        if (loomCanDelete(row)) options.add(R.drawable.msg_delete,LocaleController.getString(R.string.LoomDeleteForEveryone),true,() -> confirmLoomDelete(opaqueId));
         loomMessageOptions = options;
         options.setOnDismiss(() -> { if (loomMessageOptions == options) loomMessageOptions = null; });
         try {
@@ -3302,7 +3494,19 @@ public class ChatActivity extends BaseFragment implements
             int top = first == null ? 0 : first.getTop();
             loomChatRows.clear();
             // The coordinator owns chronological MLS sequence and pending-tail order. Never sort these rows by epoch.
-            loomChatRows.addAll(rows);
+            // Snapshot applies the same revocation even if the host callback arrives later.
+            // A stale local preview snapshot cannot resurrect authenticated deleted content.
+            for (LoomMessageRow row : rows) {
+                if (!row.group && row.control != null && row.control.deleted) {
+                    loomDeletedMediaRows.add(row.id);
+                    if (row.id.equals(loomReceivedPhotoRowId)) dismissLoomReceivedPhoto();
+                }
+                loomChatRows.add(!row.group && loomDeletedMediaRows.contains(row.id) ? row.asDeletedMedia() : row);
+            }
+            if (loomEditRow != null && loomControlPendingAction != LoomControlAction.EDIT) {
+                LoomMessageRow edit = findLoomMessageRow(loomEditRow);
+                if (edit == null || edit.control == null || edit.control.deleted || !edit.control.canEdit) cancelLoomEdit();
+            }
             rebuildLoomRenderedRows();
             if (loomReplyDraft != null && loomPendingReplyTarget == null) {
                 LoomMessageRow target = findLoomMessageRow(loomReplyDraft.targetId);
@@ -4397,6 +4601,7 @@ public class ChatActivity extends BaseFragment implements
                 avatarContainer = null;
             }
             dismissLoomMessageOptions();
+            dismissLoomDeleteConfirmation(); loomEditRow = loomControlPendingRow = null; loomControlPendingAction = null;
             dismissLoomReceivedPhoto();
             loomAttachmentDraft = null;
             loomVoiceDraft = null;
@@ -4406,6 +4611,7 @@ public class ChatActivity extends BaseFragment implements
             loomRenderedRows.clear();
             loomStableRowIds.clear();
             loomStableDateIds.clear();
+            loomDeletedMediaRows.clear();
             loomSideControls = null;
             loomSideControlsColor = null;
             if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();
@@ -32590,7 +32796,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onPause() {
-        if (isLoomTransport()) { dismissLoomMessageOptions(); dismissLoomReceivedPhoto(); super.onPause(); return; }
+        if (isLoomTransport()) { dismissLoomMessageOptions(); dismissLoomDeleteConfirmation(); dismissLoomReceivedPhoto(); super.onPause(); return; }
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
@@ -37355,7 +37561,12 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (isLoomTransport()) return super.onBackPressed(invoked);
+        if (isLoomTransport()) {
+            if (loomEditRow != null && loomControlPendingAction != LoomControlAction.EDIT) {
+                if (invoked) cancelLoomEdit(); return false;
+            }
+            return super.onBackPressed(invoked);
+        }
         if (chatActivityEnterView != null && (invoked ? chatActivityEnterView.closeVoiceLangMenu() : chatActivityEnterView.hasVoiceLangMenu())) return false; // [LANG-MENU-BACK]
         // the chat's menu is opened over the topics panel: it closes first
         if (actionBar != null && actionBar.getOpenMenuOverlay() != null) {
@@ -40271,12 +40482,15 @@ public class ChatActivity extends BaseFragment implements
                 } : null);
                 cell.setLoomPresentationState(row.deliveryState, rendered.pinnedTop, rendered.pinnedBottom);
                 cell.setLoomForwarded(row.forwarded);
+                cell.setLoomControl(row.control, loomControlEligible(row) && row.control.canReact
+                        ? emoji -> selectLoomReaction(row.id,emoji) : null);
                 cell.setLoomGroupSender(row, !rendered.pinnedTop);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
                 cell.setOnLongClickListener(null);
                 cell.setLongClickable(false);
-                if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row) || loomCanOpenVideo(row) || loomCanExportAudio(row)) {
+                if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row) || loomCanOpenVideo(row) || loomCanExportAudio(row)
+                        || loomCanEdit(row) || loomCanDelete(row) || loomCanReact(row)) {
                     cell.setOnLongClickListener(v -> openLoomMessageOptions(cell, row.id));
                     cell.setFocusable(true);
                 }

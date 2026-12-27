@@ -64,6 +64,13 @@ public class ChatReplyContainer extends FrameLayout {
         layout.name.setText(sender);
         layout.obj.setText(preview);
     }
+    /** Original edit field panel icon, no Telegram message object. */
+    public void setLoomEditText(CharSequence title, CharSequence preview) {
+        if (!loomLocal) throw new IllegalStateException("Loom edit presentation only");
+        Layout layout = current();
+        layout.icon.setImageResource(R.drawable.msg_edit);
+        layout.name.setText(title); layout.obj.setText(preview);
+    }
 
     public Layout current() {
         return layouts[0];

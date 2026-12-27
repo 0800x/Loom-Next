@@ -69,16 +69,21 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         public final String targetId,sender,preview;
         public ReplyRow(String targetId,String sender,String preview){this.targetId=targetId;this.sender=sender;this.preview=preview;}
     }
+    public enum ControlAction { REACT, EDIT, DELETE }
+    public static final class ReactionRow {public final String emoji;public final int count;public final boolean mine;ReactionRow(String emoji,int count,boolean mine){this.emoji=emoji;this.count=count;this.mine=mine;}}
     public static final class MessageRow {
         public final String id,text;public final long epochMillis;public final boolean outgoing;public final Status status;public final AttachmentRow attachment;
-        public final boolean canReply,forwarded,canForward;public final ReplyRow reply;
+        public final boolean canReply,forwarded,canForward,edited,deleted,canReact,canEdit,canDelete;public final ReplyRow reply;public final List<ReactionRow> reactions;
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status){this(id,text,epochMillis,outgoing,status,null);}
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment){this(id,text,epochMillis,outgoing,status,attachment,false,null);}
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply){
             this(id,text,epochMillis,outgoing,status,attachment,canReply,reply,false,false);
         }
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply,boolean forwarded,boolean canForward){
-            this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;this.canReply=canReply;this.reply=reply;this.forwarded=forwarded;this.canForward=canForward;
+            this(id,text,epochMillis,outgoing,status,attachment,canReply,reply,forwarded,canForward,false,false,false,false,false,Collections.emptyList());
+        }
+        MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply,boolean forwarded,boolean canForward,boolean edited,boolean deleted,boolean canReact,boolean canEdit,boolean canDelete,List<ReactionRow> reactions){
+            this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;this.canReply=canReply;this.reply=reply;this.forwarded=forwarded;this.canForward=canForward;this.edited=edited;this.deleted=deleted;this.canReact=canReact;this.canEdit=canEdit;this.canDelete=canDelete;this.reactions=Collections.unmodifiableList(new ArrayList<>(reactions));
         }
     }
     public static final class ForwardTarget {
@@ -93,6 +98,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void clearSensitiveState();
         default void showForwardTargets(String sourceConversation,String sourceRow,List<ForwardTarget> targets,CharSequence error) {}
         default void forwardFinished(String sourceConversation,String sourceRow,String targetConversation,boolean queued,CharSequence error) {}
+        default void controlFinished(String conversation,String rowId,ControlAction action,boolean accepted,CharSequence error) {}
+        default void directMessageDeleted(String conversation,String rowId) {}
         default void showContacts(List<ContactRow> contacts,boolean loading,CharSequence error) {}
         default void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed) {}
         default void openPeerProfile(String conversationId,String displayName,String address,String fingerprint,boolean canMessage) {}
@@ -116,6 +123,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final Port view;
     private final LoomFileTransfers files;
     private final VoiceMessagePlayer voicePlayer;
+    private volatile String videoRequestedRow;
+    private final java.util.HashSet<String> deletionNotified=new java.util.HashSet<>();
     private final java.util.concurrent.atomic.AtomicLong videoAcceptedToken=new java.util.concurrent.atomic.AtomicLong();
     private final java.util.LinkedHashMap<String,Bitmap> videoCovers=new java.util.LinkedHashMap<>(4,0.75f,true);
     private final java.util.concurrent.atomic.AtomicLong videoLoadToken=new java.util.concurrent.atomic.AtomicLong();
@@ -221,7 +230,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     }
     private boolean local(String address){try{return address!=null&&address.equals(address(address));}catch(Exception e){return false;}}
     public boolean attachmentsAllowed(){return files.available();}
-    public void refreshChats(){cancelVideoLoad();stopVoicePlayback();selected=null;submit(()->{videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
+    public void refreshChats(){cancelVideoLoad();stopVoicePlayback();selected=null;submit(()->{deletionNotified.clear();videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
     public void refreshContacts(){cancelVideoLoad();stopVoicePlayback();contactsOpen=true;selected=null;submit(()->{musicInfo.clear();videoCovers.clear();try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
     public void closeContacts(){contactsOpen=false;}
     public void refreshMessages(String conversationId){if(!java.util.Objects.equals(selected,conversationId)){cancelVideoLoad();stopVoicePlayback();submit(()->{musicInfo.clear();videoCovers.clear();});}selected=conversationId;synchronize();}
@@ -278,7 +287,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     if("message.delivered".equals(kind)&&!"recipient-device".equals(p.optString("deliveryEvidence"))){store.discardEvent(eventId);continue;}
                     store.receipt(eventId,p.getString("clientId"),p.getString("messageId"),"message.read".equals(kind));continue;
                 }
-                if(!"TEXT".equals(p.optString("type"))||!DirectMessageCodec.PROTOCOL_VERSION.equals(p.optString("protocolVersion"))){store.quarantine(eventId,"unsupported-message");continue;}
+                String type=p.optString("type");if(!"TEXT".equals(type)&&!"SYSTEM".equals(type)||!DirectMessageCodec.PROTOCOL_VERSION.equals(p.optString("protocolVersion"))){store.quarantine(eventId,"unsupported-message");continue;}
                 String conversation=p.getString("conversationId"), sender=p.getString("senderAddress");
                 JSONObject c=store.conversation(conversation);
                 if(c==null)continue; // next list sync may discover recipient-side conversation ID
@@ -287,14 +296,14 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 ChatApi.Peer peer=peers.get(peerAddress);
                 if(peer==null){peer=trusted(api,peerAddress);peers.put(peerAddress,peer);}
                 ChatApi.Event event=ChatApi.Event.restore(kind,p,row.getLong("order"),eventId);
-                String text=api.decryptText(event,own,peer,context.agreementSeed);
+                String text="SYSTEM".equals(type)?api.decryptControl(event,own,peer,context.agreementSeed):api.decryptText(event,own,peer,context.agreementSeed);
                 String ciphertext=p.getString("ciphertext");
                 DirectMessageCodec.Header header=DirectMessageCodec.inspect(ciphertext);
                 long order=p.getLong("serverOrder");if(order<1)throw new SecurityException("Invalid message order");
                 String clientId=p.getString("clientId"),messageId=p.getString("id");
                 if(clientId.isEmpty()||clientId.length()>256||messageId.isEmpty()||messageId.length()>256)throw new SecurityException("Invalid message identifier");
-                store.receive(eventId,conversation,header.senderIdentityId,clientId,messageId,ciphertext,header.signature,
-                     text,sender.equals(context.session.address),order,timestamp(p.getString("createdAt")),header.replyToMessageId);
+                store.receiveTyped(eventId,conversation,header.senderIdentityId,clientId,messageId,ciphertext,header.signature,
+                     text,sender.equals(context.session.address),order,timestamp(p.getString("createdAt")),header.replyToMessageId,type);
             }catch(SecurityException|IllegalArgumentException|org.json.JSONException invalid){
                 // Cryptographic failures are never rendered or acknowledged. Keep the
                 // original staged encrypted event for audit, don't spin on it forever.
@@ -309,25 +318,26 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             if(++count>10)break;
             String id=m.getString("clientId"),conversation=m.getString("conversation");
             JSONObject c=store.conversation(conversation);
-            if(c==null){store.failQueued(id);continue;}
+            if(c==null){failQueuedRow(m);continue;}
             ChatApi.Peer peer;
             try{peer=trusted(api,c.getString("peer"));}
-            catch(SecurityException blocked){store.failQueued(id);continue;}
-            catch(ChatApi.HttpError lookup){if(lookup.status==404){blockedPeers.add(c.getString("peer"));store.failQueued(id);continue;}throw lookup;}
+            catch(SecurityException blocked){failQueuedRow(m);continue;}
+            catch(ChatApi.HttpError lookup){if(lookup.status==404){blockedPeers.add(c.getString("peer"));failQueuedRow(m);continue;}throw lookup;}
             ChatApi.Peer freshOwn=own(api,context);
             if(!ChatApi.deviceSet(freshOwn,peer).equals(m.getString("deviceSet"))){
                 // Do not deliver old ciphertext after active devices change; do not
                 // re-encrypt under the same idempotence key. User sees explicit failure.
-                store.failQueued(id);continue;
+                failQueuedRow(m);continue;
             }
             String reply=m.isNull("replyId")?null:m.getString("replyId");
-            ChatApi.PendingMessage pending=ChatApi.PendingMessage.restore(conversation,id,m.getString("ciphertext"),reply);
+            ChatApi.PendingMessage pending=ChatApi.PendingMessage.restore(new JSONObject().put("conversationId",conversation).put("clientId",id).put("ciphertext",m.getString("ciphertext")).put("replyToMessageId",reply==null?JSONObject.NULL:reply).put("deviceSet",m.getString("deviceSet")).put("type",m.optString("type","TEXT")));
             try{
-                ChatApi.SendReceipt receipt=api.send(pending);
+                ChatApi.SendReceipt receipt=api.send(pending);receipt.requireExactAccepted(pending,context.session);
                 store.sent(id,receipt.messageId,receipt.serverOrder,timestamp(receipt.createdAt));
-            }catch(ChatApi.HttpError error){if(error.status==400||error.status==403||error.status==404||error.status==409)store.failQueued(id);else throw error;}
+            }catch(ChatApi.HttpError error){if(error.status==400||error.status==403||error.status==404||error.status==409)failQueuedRow(m);else throw error;}
         }
     }
+    private void failQueuedRow(JSONObject m)throws Exception{store.failQueued(m.getString("clientId"));if(!DirectControlFold.system(m))return;try{io.loom.next.auth.DirectControl control=io.loom.next.auth.DirectControl.parse(m.getString("text"));String conversation=m.getString("conversation"),rowId=null;for(JSONObject row:store.messages())if(conversation.equals(row.getString("conversation"))&&control.target.equals(row.getString("clientId"))){if(rowId!=null)return;rowId=row.getString("id");}if(rowId!=null){String target=rowId;ui(()->view.controlFinished(conversation,target,ControlAction.valueOf(control.op.name()),false,label(R.string.loom_control_failed)));}}catch(SecurityException ignored){}}
     public void openSearch(String query){
         submit(()->{
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
@@ -351,7 +361,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void openChat(String conversationId){
         boolean changed=!java.util.Objects.equals(selected,conversationId);if(changed){cancelVideoLoad();stopVoicePlayback();}selected=conversationId;
         submit(()->{
-            if(changed){videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
+            if(changed){deletionNotified.clear();videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
                 store(context.session);JSONObject c=store.conversation(conversationId);
                 if(c==null)throw new SecurityException("Unknown conversation");
@@ -420,10 +430,26 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void prepareVideo(String conversation,Uri source,String requestId){if(closed||!active)return;files.reserveVideo(requestId);submit(()->{try{if(!files.videoRequested(requestId))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)throw new SecurityException("Video conversation unavailable");files.prepareVideo(binding,conversation,requestId,source);}catch(Exception e){files.cancelVideo(requestId);ui(()->view.videoSelected(conversation,requestId,null));}});}
     public void cancelPreparedVideo(String requestId){files.cancelVideo(requestId);}
     public void sendPreparedVideo(String conversation,String requestId,String caption){if(!active||closed){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));return;}submit(()->{try{store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)throw new SecurityException("Video conversation unavailable");files.stagePreparedVideo(binding,conversation,requestId,caption);}catch(Exception e){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));}});}
-    public void cancelVideoLoad(){videoAcceptedToken.set(0);long token=videoLoadToken.getAndSet(0);if(token>0)files.cancelVideoLoad(token);}
-    public void requestVideo(String conversation,String rowId,long token,boolean draft){if(closed||!active||token<=0||!conversation.equals(selected))return;cancelVideoLoad();stopVoicePlayback();videoLoadToken.set(token);files.reserveVideoLoad(token);submit(()->{try{if(videoLoadToken.get()!=token||!conversation.equals(selected))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Video conversation unavailable");if(draft){files.loadDraftVideo(binding,conversation,rowId,token);return;}JSONObject message=store.message(rowId);if(message==null||!conversation.equals(message.getString("conversation")))throw new SecurityException("Unknown verified video");String content=message.getString("text");try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(content,node.authority)){if(descriptor.kind()!=VerifiedFileAttachment.Kind.VIDEO)throw new SecurityException("Video required");}files.loadMessageVideo(binding,conversation,rowId,content,token);}catch(Exception e){main.post(()->{if(!closed&&active&&conversation.equals(selected)&&videoLoadToken.compareAndSet(token,0))view.videoLoaded(conversation,rowId,token,null,null);});}});}
+    public void cancelVideoLoad(){videoRequestedRow=null;videoAcceptedToken.set(0);long token=videoLoadToken.getAndSet(0);if(token>0)files.cancelVideoLoad(token);}
+    public void requestVideo(String conversation,String rowId,long token,boolean draft){if(closed||!active||token<=0||!conversation.equals(selected))return;cancelVideoLoad();stopVoicePlayback();videoLoadToken.set(token);videoRequestedRow=rowId;files.reserveVideoLoad(token);submit(()->{try{if(videoLoadToken.get()!=token||!conversation.equals(selected))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Video conversation unavailable");if(draft){files.loadDraftVideo(binding,conversation,rowId,token);return;}JSONObject message=store.message(rowId);if(message==null||!conversation.equals(message.getString("conversation"))||store.isDeleted(conversation,rowId))throw new SecurityException("Unknown verified video");String content=message.getString("text");try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(content,node.authority)){if(descriptor.kind()!=VerifiedFileAttachment.Kind.VIDEO)throw new SecurityException("Video required");}files.loadMessageVideo(binding,conversation,rowId,content,token);}catch(Exception e){main.post(()->{if(!closed&&active&&conversation.equals(selected)&&videoLoadToken.compareAndSet(token,0))view.videoLoaded(conversation,rowId,token,null,null);});}});}
     /** Selector projection is local only; fresh pinned directory validation is
      * mandatory in the separate explicitly confirmed send operation. */
+    public void reactToMessage(String conversation,String rowId,String emoji){sendControl(conversation,rowId,ControlAction.REACT,emoji);}
+    public void editMessage(String conversation,String rowId,String newText){sendControl(conversation,rowId,ControlAction.EDIT,newText);}
+    public void deleteMessageForEveryone(String conversation,String rowId){sendControl(conversation,rowId,ControlAction.DELETE,"");}
+    private void sendControl(String conversation,String rowId,ControlAction action,String value){
+        if(closed||!active||!conversation.equals(selected)){ui(()->view.controlFinished(conversation,rowId,action,false,label(R.string.loom_control_failed)));return;}
+        submit(()->{boolean queued=false;try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
+            store(context.session);JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Control conversation unavailable");
+            io.loom.next.auth.DirectControl.Op op=io.loom.next.auth.DirectControl.Op.valueOf(action.name());EncryptedChatStore.ReplyTarget target=store.requireControlTarget(conversation,rowId,op);io.loom.next.auth.DirectControl control;
+            if(action==ControlAction.REACT){if(value==null||value.isEmpty())throw new SecurityException("Choose a reaction");DirectControlFold.State state=store.controlFolds(conversation).get(rowId);control=io.loom.next.auth.DirectControl.react(target.clientId,state!=null&&value.equals(state.reactionOf(context.session.identityId))?"":value);}
+            else if(action==ControlAction.EDIT){if(LoomContentProjection.forwardableText(target.rawText)==null)throw new SecurityException("Only text edits supported");control=io.loom.next.auth.DirectControl.edit(target.clientId,DirectMessageCodec.trimDart(value));}
+            else control=io.loom.next.auth.DirectControl.delete(target.clientId);
+            ChatApi.Peer own=own(api,context),peer=trusted(api,c.getString("peer"));String document=control.encode();ChatApi.PendingMessage pending=api.prepareControl(conversation,own,peer,control,java.util.UUID.randomUUID().toString());if(pending.deviceSet==null)throw new SecurityException("Missing control recipient snapshot");DirectMessageCodec.Header h=DirectMessageCodec.inspect(pending.ciphertext);String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);if(!document.equals(canonical))throw new SecurityException("Control content changed");
+            store.queueControl(conversation,pending.clientId,pending.ciphertext,h.signature,canonical,pending.deviceSet,System.currentTimeMillis());queued=true;ui(()->view.controlFinished(conversation,rowId,action,true,null));render(null);flush(api,own,context);render(null);
+        }catch(Exception e){String reason=label(e instanceof EncryptedChatStore.StorageFull?R.string.loom_chat_storage_full:R.string.loom_control_failed);if(!queued)ui(()->view.controlFinished(conversation,rowId,action,false,reason));safeRender(reason);}});
+    }
+    private List<ReactionRow> reactions(DirectControlFold.State state,String own){if(state==null||state.deleted)return Collections.emptyList();java.util.Map<String,Integer> counts=new java.util.LinkedHashMap<>();for(String emoji:state.reactions().values())counts.put(emoji,counts.getOrDefault(emoji,0)+1);List<ReactionRow> rows=new ArrayList<>();for(java.util.Map.Entry<String,Integer> entry:counts.entrySet())rows.add(new ReactionRow(entry.getKey(),entry.getValue(),entry.getKey().equals(state.reactionOf(own))));return rows;}
     public void forwardTargets(String sourceConversation,String sourceRow){
         if(!active||closed||sourceConversation==null||!sourceConversation.equals(selected))return;
         submit(()->{
@@ -497,7 +523,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             try{
                 if(!conversation.equals(selected)||photoPreviews.containsKey(messageId)||!photoLoading.add(messageId))return;
                 store(enrollment.localSessionForCustody());JSONObject message=store.message(messageId),c=store.conversation(conversation);
-                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
+                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.isDeleted(conversation,messageId)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
                     throw new SecurityException("Unknown verified photo");
                 String content=message.getString("text");
                 try(VerifiedFileAttachment pic=VerifiedFileAttachment.parseMedia(content,node.authority)){
@@ -543,7 +569,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             try{
                 if(!conversation.equals(selected)||voicePlayer.generation(conversation,messageId)!=token)return;
                 store(enrollment.localSessionForCustody());JSONObject message=store.message(messageId),c=store.conversation(conversation);
-                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
+                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.isDeleted(conversation,messageId)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
                     throw new SecurityException("Unknown verified voice");
                 String content=message.getString("text");
                 try(VerifiedFileAttachment voice=VerifiedFileAttachment.parseMedia(content,node.authority)){
@@ -645,7 +671,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         submit(()->{
             try{
                 JSONObject message=store==null?null:store.message(messageId);
-                if(message==null||!conversation.equals(message.getString("conversation")))
+                if(message==null||!conversation.equals(message.getString("conversation"))||store.isDeleted(conversation,messageId))
                     throw new SecurityException("Unknown authenticated file");
                 String content=message.getString("text");
                 try(VerifiedFileAttachment ignored=VerifiedFileAttachment.parseMedia(content,node.authority)){}
@@ -694,15 +720,15 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         for(JSONObject c:conversations){
             String conversation=c.getString("id"),peer=c.getString("peer"),name=c.getString("title");
             long latest=0,read=store.readOrder(conversation);String preview="";int unread=0;
-            boolean verified=store.pinFor(peer)!=null;
+            boolean verified=store.pinFor(peer)!=null;java.util.Map<String,DirectControlFold.State> folds=store.controlFolds(conversation);
             for(JSONObject m:messages){
-                if(!conversation.equals(m.getString("conversation")))continue;
+                if(!conversation.equals(m.getString("conversation"))||!DirectControlFold.normal(m))continue;
                 long time=m.getLong("time");boolean outgoing=m.getBoolean("outgoing");
-                String raw=m.getString("text"),mid=m.getString("id");
+                String raw=m.getString("text"),mid=m.getString("id");DirectControlFold.State fold=folds.get(mid);boolean deleted=fold!=null&&fold.deleted,edited=fold!=null&&fold.edited&&!deleted;
                 String projected=LoomContentProjection.display(raw,label(R.string.loom_content_attachment),label(R.string.loom_content_location),label(R.string.loom_content_unsupported));
                 if(projected==null)continue; // original Flutter controls are not chat bubbles
                 AttachmentRow attachment=null;
-                if(raw.startsWith(VerifiedFileAttachment.PREFIX)){
+                if(!deleted&&raw.startsWith(VerifiedFileAttachment.PREFIX)){
                     try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(raw,node.authority)){
                         AttachmentState state=exportStates.get(mid);
                         if(state==null)state=AttachmentState.AVAILABLE;
@@ -713,11 +739,12 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                         projected=file.caption();
                     }catch(IllegalArgumentException|SecurityException ignored){}
                 }
+                if(deleted){projected=label(R.string.loom_control_deleted);attachment=null;if(conversation.equals(id)&&deletionNotified.add(mid)){if(voicePlayer.generation(conversation,mid)>0)stopVoicePlayback();if(mid.equals(videoRequestedRow))cancelVideoLoad();photoPreviews.remove(mid);videoCovers.remove(mid);musicInfo.remove(mid);ui(()->view.directMessageDeleted(conversation,mid));}}else if(edited)projected=fold.editedText;
                 if(time>=latest){latest=time;preview=attachment==null?projected:label(R.string.loom_content_attachment)+" "+attachment.displayName;}
-                if(!outgoing&&m.getLong("order")>read)unread++;
+                if(!deleted&&!outgoing&&m.getLong("order")>read)unread++;
                 if(conversation.equals(id)){
-                    boolean canReply=verified&&!blockedPeers.contains(peer)&&store.canReply(conversation,mid);
-                    visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment,canReply,replyProjection(conversation,m),LoomContentProjection.isForwardedText(raw),canReply&&attachment==null&&LoomContentProjection.forwardableText(raw)!=null));
+                    boolean canReply=!deleted&&!edited&&verified&&!blockedPeers.contains(peer)&&store.canReply(conversation,mid);boolean canReact=!deleted&&verified&&!blockedPeers.contains(peer)&&store.canControl(conversation,mid,io.loom.next.auth.DirectControl.Op.REACT);boolean canDelete=canReact&&outgoing&&store.canControl(conversation,mid,io.loom.next.auth.DirectControl.Op.DELETE);boolean canEdit=canDelete&&attachment==null&&LoomContentProjection.forwardableText(raw)!=null;
+                    visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment,canReply,deleted?null:replyProjection(conversation,m),!deleted&&LoomContentProjection.isForwardedText(raw),canReply&&attachment==null&&LoomContentProjection.forwardableText(raw)!=null,edited,deleted,canReact,canEdit,canDelete,reactions(fold,store.ownIdentityForControl())));
                 }
             }
             for(MediaDraftStore.Draft draft:drafts){

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomMessageEdited">ویرایش‌شده</string>
+    <string name="LoomMessageDeleted">پیام حذف شد</string>
+    <string name="LoomReaction">واکنش</string>
+    <string name="LoomReactionSelected">واکنش شما</string>
+    <string name="LoomDeleteForEveryone">حذف برای همه</string>
+    <string name="LoomDeleteForEveryoneConfirm">این پیام برای هر دو طرف حذف شود؟ نسخه‌هایی که قبلاً دیده یا ذخیره شده‌اند پاک نمی‌شوند.</string>
+    <string name="LoomControlPending">در حال آماده‌سازی تغییر پیام…</string>
+    <string name="LoomControlFailed">انجام تغییر پیام ممکن نشد.</string>
+</resources>

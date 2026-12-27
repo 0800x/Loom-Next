@@ -127,7 +127,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private String selectedVideoRequest,selectedVideoCaption="",deferredVideoConversation;private Uri deferredVideoUri;
     private ChatActivity.LoomVideoInfo selectedVideoInfo;
     private boolean videoPreparing;
-    private long videoViewerGeneration;
+    private long videoViewerGeneration;private String activeVideoConversation,activeVideoRow;
     private org.telegram.ui.PhotoViewer.LoomVideoViewer videoViewer;
     private io.loom.next.session.VideoPlaybackSession videoPlayer,undrainedVideoPlayer;
     private String audioPlayingConversation,audioPlayingId;private ChatActivity.LoomAudioState audioPlayingState=ChatActivity.LoomAudioState.STOPPED;private float audioPlayingProgress;
@@ -559,6 +559,16 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(screen==peerProfile&&chat!=null&&conversationId.equals(chat.loomConversationId()))screen.finishFragment();
     }
     @Override public void closed(ProfileActivity screen){if(screen==peerProfile)peerProfile=null;}
+    @Override public boolean supportsControls(ChatActivity screen,String conversationId){return foreground&&!destroyed&&screen==chat&&coordinator!=null&&!isGroup(conversationId)&&conversationId.equals(screen.loomConversationId());}
+    @Override public void editText(ChatActivity screen,String conversation,String row,String newText){if(supportsControls(screen,conversation))coordinator.editMessage(conversation,row,newText);else screen.finishLoomControl(conversation,row,ChatActivity.LoomControlAction.EDIT,false,text(io.loom.next.session.core.R.string.loom_control_failed));}
+    @Override public void deleteForEveryone(ChatActivity screen,String conversation,String row){if(supportsControls(screen,conversation))coordinator.deleteMessageForEveryone(conversation,row);else screen.finishLoomControl(conversation,row,ChatActivity.LoomControlAction.DELETE,false,text(io.loom.next.session.core.R.string.loom_control_failed));}
+    @Override public void react(ChatActivity screen,String conversation,String row,String emoji){if(supportsControls(screen,conversation))coordinator.reactToMessage(conversation,row,emoji);else screen.finishLoomControl(conversation,row,ChatActivity.LoomControlAction.REACT,false,text(io.loom.next.session.core.R.string.loom_control_failed));}
+    @Override public void controlFinished(String conversation,String row,LoomMessengerCoordinator.ControlAction action,boolean accepted,CharSequence error){if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.finishLoomControl(conversation,row,ChatActivity.LoomControlAction.valueOf(action.name()),accepted,error);}
+    @Override public void directMessageDeleted(String conversation,String row){
+        if(Objects.equals(activeVideoConversation,conversation)&&Objects.equals(activeVideoRow,row))closeVideoViewer();
+        if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.dismissLoomDeletedMedia(conversation,row);
+        LoomMessengerCoordinator.AttachmentRow old=latestAttachments.remove(row);if(old!=null&&old.musicInfo!=null&&old.musicInfo.artwork!=null)musicArtwork.remove(old.musicInfo.artwork);
+    }
     @Override public boolean supportsForward(ChatActivity screen,String conversationId){return foreground&&!destroyed&&screen==chat&&coordinator!=null&&!isGroup(conversationId)&&conversationId.equals(screen.loomConversationId());}
     @Override public void requestForward(ChatActivity screen,String conversationId,String sourceRowId){
         if(!supportsForward(screen,conversationId)||forwardSelector!=null||sourceRowId==null)return;
@@ -607,6 +617,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public boolean supportsMusic(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation)&&foreground;}
     @Override public boolean supportsVideos(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation)&&foreground;}
     private void closeVideoViewer(){
+        activeVideoConversation=null;activeVideoRow=null;
         videoViewerGeneration++;if(coordinator!=null)coordinator.cancelVideoLoad();
         io.loom.next.session.VideoPlaybackSession oldPlayer=videoPlayer;videoPlayer=null;if(oldPlayer!=null&&!oldPlayer.closeAndDrain())undrainedVideoPlayer=oldPlayer;if(undrainedVideoPlayer!=null&&undrainedVideoPlayer.closeAndDrain())undrainedVideoPlayer=null;
         org.telegram.ui.PhotoViewer.LoomVideoViewer oldViewer=videoViewer;videoViewer=null;if(oldViewer!=null)oldViewer.close();
@@ -627,12 +638,12 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void requestVideoDraftPreview(ChatActivity screen,String conversation){if(supportsVideos(screen,conversation)&&fileAllowed&&!fileBusy&&selectedKind==ChatActivity.LoomAttachmentKind.VIDEO&&selectedVideoRequest!=null&&conversation.equals(selectedFileConversation))openVideo(screen,conversation,selectedVideoRequest,true);}
     @Override public void requestVideoPreview(ChatActivity screen,String conversation,String messageId){if(!supportsVideos(screen,conversation)||messageId==null)return;if(messageId.startsWith("draft:")){downloadAttachment(screen,conversation,messageId);return;}LoomMessengerCoordinator.AttachmentRow row=latestAttachments.get(messageId);if(row==null||row.kind!=LoomMessengerCoordinator.AttachmentKind.VIDEO)return;openVideo(screen,conversation,messageId,false);}
     private void openVideo(ChatActivity screen,String conversation,String rowId,boolean draft){
-        if(!supportsVideos(screen,conversation)||coordinator==null||voiceDraft.active(conversation))return;closeVideoViewer();if(undrainedVideoPlayer!=null){fileMessage(io.loom.next.session.core.R.string.loom_file_failed);return;}long token=videoViewerGeneration;coordinator.requestVideo(conversation,rowId,token,draft);
+        if(!supportsVideos(screen,conversation)||coordinator==null||voiceDraft.active(conversation))return;closeVideoViewer();if(undrainedVideoPlayer!=null){fileMessage(io.loom.next.session.core.R.string.loom_file_failed);return;}activeVideoConversation=conversation;activeVideoRow=rowId;long token=videoViewerGeneration;coordinator.requestVideo(conversation,rowId,token,draft);
     }
     @Override public void videoLoaded(String conversation,String rowId,long token,LoomMessengerCoordinator.AttachmentRow video,io.loom.next.session.VideoPreparation.Loaded loaded){
-        if(token!=videoViewerGeneration||chat==null||!supportsVideos(chat,conversation)||!fileAllowed){if(loaded!=null)loaded.close();return;}
+        if(token!=videoViewerGeneration||!Objects.equals(activeVideoConversation,conversation)||!Objects.equals(activeVideoRow,rowId)||chat==null||!supportsVideos(chat,conversation)||!fileAllowed){if(loaded!=null)loaded.close();return;}
         if(video==null||loaded==null){if(loaded!=null)loaded.close();fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
-        boolean draft=rowId.equals(selectedVideoRequest)&&conversation.equals(selectedFileConversation);ChatActivity screen=chat;
+        boolean draft=rowId.equals(selectedVideoRequest)&&conversation.equals(selectedFileConversation);if(!draft&&!latestAttachments.containsKey(rowId)){loaded.close();return;}ChatActivity screen=chat;
         ChatActivity.LoomVideoInfo info=new ChatActivity.LoomVideoInfo(video.width,video.height,video.durationMillis,video.preview);
         try{
             videoPlayer=new io.loom.next.session.VideoPlaybackSession(loaded,(state,position,duration,seek)->{if(token==videoViewerGeneration&&videoViewer!=null)videoViewer.showState(new org.telegram.ui.PhotoViewer.LoomVideoPlayback(org.telegram.ui.PhotoViewer.LoomVideoState.valueOf(state.name()),position,duration,seek,""));});
@@ -643,9 +654,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                     @Override public void surfaceChanged(android.view.Surface surface){if(token==videoViewerGeneration&&videoPlayer!=null)videoPlayer.surfaceChanged(surface);}
                     @Override public void togglePlayback(){if(token!=videoViewerGeneration||videoPlayer==null||!foreground)return;if(videoPlayer.state()==io.loom.next.session.VideoPlaybackSession.State.FAILED){closeVideoViewer();openVideo(screen,conversation,rowId,draft);}else videoPlayer.toggle();}
                     @Override public void seekTo(float progress){if(token==videoViewerGeneration&&videoPlayer!=null&&foreground)videoPlayer.seek(progress);}
-                    @Override public void closed(){if(token==videoViewerGeneration){io.loom.next.session.VideoPlaybackSession old=videoPlayer;videoPlayer=null;videoViewer=null;if(old!=null&&!old.closeAndDrain())undrainedVideoPlayer=old;}}
+                    @Override public void closed(){if(token==videoViewerGeneration){activeVideoConversation=null;activeVideoRow=null;io.loom.next.session.VideoPlaybackSession old=videoPlayer;videoPlayer=null;videoViewer=null;if(old!=null&&!old.closeAndDrain())undrainedVideoPlayer=old;}}
                 });
-            videoViewer.getDialog().show();videoPlayer.startPreparation();
+            activeVideoConversation=conversation;activeVideoRow=rowId;videoViewer.getDialog().show();videoPlayer.startPreparation();
         }catch(Exception|OutOfMemoryError failure){loaded.close();closeVideoViewer();fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
     }
     private void closeMusicPicker(){
@@ -1235,7 +1246,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             }
             ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
             ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;
-            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState,audio,m.forwarded,m.canForward));
+            List<ChatActivity.LoomReactionRow> reactions=new ArrayList<>();for(LoomMessengerCoordinator.ReactionRow reaction:m.reactions)reactions.add(new ChatActivity.LoomReactionRow(reaction.emoji,reaction.count,reaction.mine));
+            ChatActivity.LoomControlRow control=new ChatActivity.LoomControlRow(m.edited,m.deleted,m.canEdit,m.canDelete,m.canReact,reactions);
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState,audio,m.forwarded,m.canForward,control));
         }}
         CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
         chat.showLoomMessages(id,title,rows,status,canSend);

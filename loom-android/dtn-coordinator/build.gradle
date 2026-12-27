@@ -8,6 +8,7 @@ android {
 }
 dependencies {
     api project(':dtn-custody')
+    implementation project(':dtn-legacy')
     api project(':dtn-aware')
     implementation project(':dtn-direct')
     implementation project(':dtn-ble')

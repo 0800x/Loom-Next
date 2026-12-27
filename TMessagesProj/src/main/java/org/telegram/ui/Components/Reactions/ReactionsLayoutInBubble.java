@@ -144,6 +144,58 @@ public class ReactionsLayoutInBubble {
         return 0;
     }
 
+    /** Original 26dp pill and 4dp wrap gap/theme colors, with no synthetic TLRPC or ImageReceiver. */
+    public static final class LoomStaticReactionLayout {
+        private final java.util.ArrayList<org.telegram.ui.ChatActivity.LoomReactionRow> rows = new java.util.ArrayList<>();
+        private final java.util.ArrayList<RectF> rects = new java.util.ArrayList<>();
+        private final Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint emojiPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG), countPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Theme.ResourcesProvider provider;
+        private float drawLeft,drawTop;
+        private int measuredWidth,measuredHeight;
+        private boolean outgoing;
+        public LoomStaticReactionLayout(Theme.ResourcesProvider provider) {
+            this.provider=provider; emojiPaint.setTextSize(dp(18)); countPaint.setTextSize(dp(13)); countPaint.setTypeface(AndroidUtilities.bold());
+        }
+        public void setRows(java.util.List<org.telegram.ui.ChatActivity.LoomReactionRow> value,boolean outgoing) {
+            rows.clear(); if(value!=null) rows.addAll(value); rects.clear(); measuredWidth=measuredHeight=0; this.outgoing=outgoing;
+        }
+        private String visible(org.telegram.ui.ChatActivity.LoomReactionRow row) {
+            String value=row.displayEmoji(); return value.isEmpty()?LocaleController.getString(R.string.LoomReaction):value;
+        }
+        public int measure(int available) {
+            rects.clear(); measuredWidth=measuredHeight=0; available=Math.max(1,available); int x=0,y=0;
+            for(org.telegram.ui.ChatActivity.LoomReactionRow row:rows) {
+                int width=Math.min(available,Math.max(dp(32),(int)Math.ceil(emojiPaint.measureText(visible(row))+countPaint.measureText(Integer.toString(row.count)))+dp(18)));
+                if(x!=0&&x+width>available){x=0;y+=dp(30);}
+                rects.add(new RectF(x,y,x+width,y+dp(26))); measuredWidth=Math.max(measuredWidth,x+width);measuredHeight=y+dp(26);x+=width+dp(4);
+            }
+            return measuredWidth;
+        }
+        public int getHeight(){return measuredHeight;}
+        public void draw(Canvas canvas,float left,float top) {
+            drawLeft=left;drawTop=top;canvas.save();canvas.translate(left,top);
+            for(int i=0;i<rects.size();i++){
+                org.telegram.ui.ChatActivity.LoomReactionRow row=rows.get(i);RectF rect=rects.get(i);
+                int color=Theme.getColor(outgoing?Theme.key_chat_outReactionButtonBackground:Theme.key_chat_inReactionButtonBackground,provider);
+                int text=Theme.getColor(row.selected?(outgoing?Theme.key_chat_outReactionButtonTextSelected:Theme.key_chat_inReactionButtonTextSelected)
+                    :(outgoing?Theme.key_chat_outReactionButtonText:Theme.key_chat_inReactionButtonText),provider);
+                background.setColor(row.selected?color:ColorUtils.setAlphaComponent(color,(int)(Color.alpha(color)*.156f)));
+                canvas.drawRoundRect(rect,dp(13),dp(13),background);
+                String count=Integer.toString(row.count);countPaint.setColor(text);emojiPaint.setColor(text);
+                float countWidth=countPaint.measureText(count);
+                CharSequence emoji=TextUtils.ellipsize(visible(row),emojiPaint,Math.max(1,(int)(rect.width()-dp(18)-countWidth)),TextUtils.TruncateAt.END);
+                Paint.FontMetrics fm=emojiPaint.getFontMetrics();canvas.drawText(emoji.toString(),rect.left+dp(8),rect.centerY()-(fm.ascent+fm.descent)/2f,emojiPaint);
+                fm=countPaint.getFontMetrics();canvas.drawText(count,rect.right-dp(6)-countWidth,rect.centerY()-(fm.ascent+fm.descent)/2f,countPaint);
+            }
+            canvas.restore();
+        }
+        public String hit(float x,float y) {
+            for(int i=0;i<rects.size();i++)if(rects.get(i).contains(x-drawLeft,y-drawTop)&&rows.get(i).safeToSelect())return rows.get(i).emoji;
+            return null;
+        }
+    }
+
     public boolean tags;
     public ReactionsLayoutInBubble(View parentView) {
         this.parentView = parentView;

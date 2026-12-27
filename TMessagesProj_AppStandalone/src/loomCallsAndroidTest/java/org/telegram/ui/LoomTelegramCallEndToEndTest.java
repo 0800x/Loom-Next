@@ -19,11 +19,11 @@ import androidx.test.espresso.ViewAction;
 import androidx.test.espresso.ViewInteraction;
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
-import io.loom.next.auth.RecoveryPhrase;
 import io.loom.next.auth.VerifiedDevice;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.rtc.DirectRtcPeer;
 import io.loom.next.session.AccountApi;
+import io.loom.next.session.NativePublicEnrollmentFixture;
 import io.loom.next.session.ChatApi;
 import io.loom.next.session.CallVerification;
 import io.loom.next.session.DirectCallSignalApi;
@@ -84,16 +84,7 @@ public final class LoomTelegramCallEndToEndTest {
         do{AtomicReference<Class<?>> current=new AtomicReference<>();app.onActivity(a->{if(a.actionBarLayout!=null&&!a.actionBarLayout.getFragmentStack().isEmpty())current.set(a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1).getClass());});if(expected.equals(current.get()))return;Thread.sleep(150);}while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Actual upstream fragment unavailable: "+expected.getSimpleName());
     }
-    private static String recoveryWords()throws Exception{
-        AtomicReference<String> content=new AtomicReference<>();
-        visible(withText(startsWith("1. "))).perform(new ViewAction(){
-            public org.hamcrest.Matcher<View> getConstraints(){return isAssignableFrom(TextView.class);}
-            public String getDescription(){return "Read ephemeral recovery display (not logged)";}
-            public void perform(UiController ui,View view){content.set(((TextView)view).getText().toString());}
-        });
-        Matcher words=Pattern.compile("[0-9]+\\.\\s+([a-z]+)").matcher(content.get());StringBuilder phrase=new StringBuilder();int count=0;
-        while(words.find()){if(count++>0)phrase.append(' ');phrase.append(words.group(1));}assertEquals(24,count);return phrase.toString();
-    }
+    private static void stage(String name){Bundle b=new Bundle();b.putString("LoomStage",name);InstrumentationRegistry.getInstrumentation().sendStatus(1,b);}
     private static VoIPFragment.LoomCallSnapshot actualSnapshot(ActivityScenario<LaunchActivity> app){
         AtomicReference<VoIPFragment.LoomCallSnapshot> value=new AtomicReference<>();app.onActivity(a->{VoIPFragment screen=VoIPFragment.getLoomInstance();if(screen!=null){assertNotNull(screen.getLoomWindow());assertTrue(screen.getLoomWindow().isAttachedToWindow());value.set(screen.getLoomCallSnapshot());}});return value.get();
     }
@@ -146,28 +137,27 @@ public final class LoomTelegramCallEndToEndTest {
             AccountApi.PublishedDevice publication=account.publishInitialBundle(initial,DeviceBundle.create(remoteEntropy,remoteSign,remoteAgree,initial.deviceId,"CI peer",System.currentTimeMillis()),remoteSign);
             AccountApi.Session remoteSession=account.refresh(initial,publication,remoteSign);String nativeAddress="@"+nativeName+":"+n.authority;
             try(ChatApi peerChat=new ChatApi(n,n.nodeId,remoteSession,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
-                fragment(app,LoginActivity.class);fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
+                fragment(app,LoginActivity.class);stage("call-launcher");fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
                 visible(withText(containsString(n.fingerprint)));visible(allOf(withId(android.R.id.button1),withText(R.string.trust_node))).perform(click());
                 visible(withText(R.string.loom_create_account)).perform(click());fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"CI Loom caller");fill(R.string.loom_password,PASSWORD);visible(withContentDescription(R.string.loom_create_account)).perform(click());
-                visible(allOf(withId(android.R.id.button1),withText(R.string.loom_native_backup_now))).perform(click());
-                byte[] entropy=RecoveryPhrase.decode(recoveryWords());AccountIdentity expected;try{expected=AccountIdentity.fromEntropy(entropy);}finally{Arrays.fill(entropy,(byte)0);}
-                visible(allOf(withId(android.R.id.button3),withText(R.string.loom_native_backup_later))).perform(click());fragment(app,DialogsActivity.class);
+                visible(allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later))).perform(click());fragment(app,DialogsActivity.class);
+                NativePublicEnrollmentFixture known=NativePublicEnrollmentFixture.read(context,n);assertEquals(nativeAddress,known.address);stage("call-native-enrolled");
                 visible(allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());fragment(app,ContactsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());fill(org.telegram.messenger.R.string.LoomContactSearchHint,remoteSession.address);
                 visible(allOf(isAssignableFrom(org.telegram.ui.Cells.TextCell.class),withContentDescription(context.getString(org.telegram.messenger.R.string.LoomContactLookupTitle,remoteSession.address)))).perform(click());
                 visible(withText(containsString(remoteKey.fingerprint)));visible(allOf(withId(android.R.id.button1),withText(R.string.loom_chat_pin_peer))).perform(click());fragment(app,ChatActivity.class);
-                ChatApi.Peer nativePeer=peerChat.resolvePeer(nativeAddress),own=peerChat.resolvePeer(remoteSession.address);nativePeer.requirePin(expected.identityId,expected.publicKey);VerifiedDevice local=own.requireDevice(remoteSession.deviceId);
+                ChatApi.Peer nativePeer=peerChat.resolvePeer(nativeAddress),own=peerChat.resolvePeer(remoteSession.address);nativePeer.requirePin(known.identityId,known.rootPublicKey);assertEquals(known.deviceFingerprint,nativePeer.requireDevice(known.deviceId).fingerprint);VerifiedDevice local=own.requireDevice(remoteSession.deviceId);stage("call-explicit-peer-pin");
                 try(DirectCallSignalApi signalApi=new DirectCallSignalApi(n,n.nodeId,remoteSession,local,remoteSign);DirectCallSignalApi.Socket socket=signalApi.connect()){
                     // User initiated actual original chat header action, not backend test invocation.
                     visible(withContentDescription(org.telegram.messenger.R.string.Call)).perform(click());
                     visible(withText(io.loom.next.session.core.R.string.loom_call_network_review));
                     for(String url:APPROVED)visible(withText(containsString(url)));
                     // No outgoing signal may exist until the exact endpoint list is explicitly approved.
-                    assertNull(socket.poll(350));
+                    assertNull(socket.poll(350));stage("call-network-review");
                     visible(allOf(withTagValue(is(Integer.valueOf(DialogInterface.BUTTON_POSITIVE))),withText(io.loom.next.session.core.R.string.loom_call_network_approve))).perform(click());
-                    DirectCallSignalApi.Incoming offer=awaitSignal(socket,DirectCallSignalApi.Kind.OFFER,null);DirectCallSignalApi.Binding binding=signalApi.bind(offer.conversationId,nativePeer,expected.identityId,expected.publicKey);
-                    try(Remote remote=new Remote(signalApi,socket,binding,offer.callId)){
-                        remote.open(context);remote.answer(offer);VoIPFragment.LoomCallSnapshot s=connected(app,remote);assertEquals(remoteSession.address,s.peerAddress);assertFalse(s.incoming);assertFalse(s.microphone);assertFalse(remote.peer.captureActive());
+                    DirectCallSignalApi.Incoming offer=awaitSignal(socket,DirectCallSignalApi.Kind.OFFER,null);DirectCallSignalApi.Binding binding=signalApi.bind(offer.conversationId,nativePeer,known.identityId,known.rootPublicKey);
+                    try(Remote remote=new Remote(signalApi,socket,binding,offer.callId)){stage("call-actual-offer");
+                        remote.open(context);remote.answer(offer);VoIPFragment.LoomCallSnapshot s=connected(app,remote);assertEquals(remoteSession.address,s.peerAddress);assertFalse(s.incoming);assertFalse(s.microphone);assertFalse(remote.peer.captureActive());stage("call-verified-dtls");
                         app.onActivity(a->{View root=VoIPFragment.getLoomInstance().getLoomWindow();View camera=root.findViewWithTag("loom-call-camera"),speaker=root.findViewWithTag("loom-call-speaker");assertTrue(camera==null||!camera.isShown());assertTrue(speaker==null||!speaker.isShown());});
                         // Test-only OS grant does NOT itself start capture. Only the actual
                         // explicit original call-window microphone button may enable it.
@@ -175,21 +165,21 @@ public final class LoomTelegramCallEndToEndTest {
                         assertFalse(actualSnapshot(app).microphone);tapToggle(app,"loom-call-microphone");
                         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);boolean heard=false;
                         while(System.nanoTime()<deadline){remote.pump();VoIPFragment.LoomCallSnapshot state=actualSnapshot(app);if(state!=null&&state.microphone&&get(remote.peer.stats()).audioPacketsReceived>0){heard=true;break;}}
-                        assertTrue("Actual authorized mic must yield native audio RTP at remote peer",heard);
+                        assertTrue("Actual authorized mic must yield native audio RTP at remote peer",heard);stage("call-explicit-mic-rtp");
                         tapToggle(app,"loom-call-microphone");deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
                         while(System.nanoTime()<deadline&&actualSnapshot(app).microphone)Thread.sleep(100);assertFalse(actualSnapshot(app).microphone);
-                        tapToggle(app,"loom-call-end");signalApi.verify(binding,awaitSignal(socket,DirectCallSignalApi.Kind.END,offer.callId),offer.callId);dismissWait(app);fragment(app,ChatActivity.class);
+                        tapToggle(app,"loom-call-end");signalApi.verify(binding,awaitSignal(socket,DirectCallSignalApi.Kind.END,offer.callId),offer.callId);dismissWait(app);fragment(app,ChatActivity.class);stage("call-outgoing-drained");
                     }
                     String rejectId=DirectCallSignalApi.newCallId();try(Remote caller=new Remote(signalApi,socket,binding,rejectId)){
                         caller.open(context);caller.offer();caller.pump();VoIPFragment.LoomCallSnapshot incoming=awaitCall(app,VoIPFragment.LoomCallPhase.INCOMING);assertTrue(incoming.incoming);assertFalse(incoming.microphone);assertNull(incoming.verificationDigits);
-                        tapIncoming(app,false);signalApi.verify(binding,awaitSignal(socket,DirectCallSignalApi.Kind.REJECT,rejectId),rejectId);dismissWait(app);
+                        tapIncoming(app,false);signalApi.verify(binding,awaitSignal(socket,DirectCallSignalApi.Kind.REJECT,rejectId),rejectId);dismissWait(app);stage("call-incoming-rejected");
                     }
                     String incomingId=DirectCallSignalApi.newCallId();try(Remote caller=new Remote(signalApi,socket,binding,incomingId)){
                         caller.open(context);caller.offer();caller.pump();VoIPFragment.LoomCallSnapshot incoming=awaitCall(app,VoIPFragment.LoomCallPhase.INCOMING);assertTrue(incoming.incoming);assertFalse(incoming.microphone);
-                        tapIncoming(app,true);connected(app,caller);
+                        tapIncoming(app,true);connected(app,caller);stage("call-incoming-accepted");
                         // Actual foreground exit, not a direct coordinator method call.
                         app.moveToState(Lifecycle.State.CREATED);signalApi.verify(binding,awaitSignal(socket,DirectCallSignalApi.Kind.END,incomingId),incomingId);
-                        app.moveToState(Lifecycle.State.RESUMED);dismissWait(app);assertNull(actualSnapshot(app));
+                        app.moveToState(Lifecycle.State.RESUMED);dismissWait(app);assertNull(actualSnapshot(app));stage("call-background-drained");
                     }
                     Bundle markers=new Bundle();for(String marker:new String[]{"LoomCallGateLauncher","LoomCallGateExplicitPeerPin","LoomCallGateExplicitIceApproval","LoomCallGateActualVoIPWindow","LoomCallGateVerifiedDtls","LoomCallGateExplicitMicRtp","LoomCallGateIncomingAcceptReject","LoomCallGateForegroundDrain"})markers.putString(marker,"pass");
                     InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);

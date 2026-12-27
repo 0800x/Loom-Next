@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomMessageEdited">Edited</string>
+    <string name="LoomMessageDeleted">Message deleted</string>
+    <string name="LoomReaction">Reaction</string>
+    <string name="LoomReactionSelected">Your reaction</string>
+    <string name="LoomDeleteForEveryone">Delete for everyone</string>
+    <string name="LoomDeleteForEveryoneConfirm">Delete this message for both participants? This does not erase copies already seen or saved.</string>
+    <string name="LoomControlPending">Preparing message change…</string>
+    <string name="LoomControlFailed">The message change could not be completed.</string>
+</resources>

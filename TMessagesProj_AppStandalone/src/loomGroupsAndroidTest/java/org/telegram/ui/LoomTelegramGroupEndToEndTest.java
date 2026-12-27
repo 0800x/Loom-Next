@@ -130,6 +130,7 @@ public final class LoomTelegramGroupEndToEndTest {
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Authenticated local roster did not remove the exact member");
     }
+    private static void stage(String name){Bundle b=new Bundle();b.putString("LoomStage",name);InstrumentationRegistry.getInstrumentation().sendStatus(1,b);}
     @Test public void genuineGroupCreateAndBidirectionalMlsText()throws Exception{
         Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode");
         assertEquals("https://127.0.0.1:17483",endpoint);
@@ -145,7 +146,7 @@ public final class LoomTelegramGroupEndToEndTest {
             String nativeName=unique("groupnative"),peerName="CI MLS Peer",nativeAddress="@"+nativeName+":"+n.authority,title="CI actual MLS group",first="گروه واقعی 🌱",second="پاسخ گروه واقعی ✅";
             try(GroupPeerFixture peer=new GroupPeerFixture(context,n,unique("grouppeer"),peerName);
                 ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
-                app.onActivity(a->assertEquals(LaunchActivity.class,a.getClass()));
+                app.onActivity(a->assertEquals(LaunchActivity.class,a.getClass()));stage("group-launcher");
                 fragment(app,LoginActivity.class);
                 fill(R.string.loom_node_address,endpoint);visible(withContentDescription(R.string.loom_continue)).perform(click());
                 visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
@@ -154,7 +155,7 @@ public final class LoomTelegramGroupEndToEndTest {
                 visible(withContentDescription(R.string.loom_create_account)).perform(click());
                 waitFor(allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later)),true).perform(click());
                 fragment(app,DialogsActivity.class);
-                peer.confirmNative(nativeAddress);
+                peer.confirmNative(nativeAddress);stage("group-native-enrolled");
                 visible(allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 fragment(app,ContactsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());
@@ -165,30 +166,30 @@ public final class LoomTelegramGroupEndToEndTest {
                 androidx.test.espresso.Espresso.pressBack();fragment(app,DialogsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu)).perform(click());
                 visible(allOf(withText(org.telegram.messenger.R.string.NewGroup),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerActionCell.class)))).perform(click());
-                fragment(app,GroupCreateActivity.class);
+                fragment(app,GroupCreateActivity.class);stage("group-real-selector");
                 app.onActivity(a->{GroupCreateActivity g=(GroupCreateActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);assertNotNull(g.getLoomMemberList());assertNull(g.getLoomSelection());});
                 visible(allOf(isAssignableFrom(GroupCreateUserCell.class),withContentDescription(peerName+", "+peer.address))).perform(click());
                 visible(allOf(isAssignableFrom(GroupCreateUserCell.class),withContentDescription(peerName+", "+peer.deviceFingerprint))).perform(click());
                 visible(withText(allOf(containsString(peer.identityFingerprint),containsString(peer.deviceFingerprint))));
                 waitFor(allOf(withText(org.telegram.messenger.R.string.LoomGroupCompared),withTagValue(is((Object)android.content.DialogInterface.BUTTON_POSITIVE))),true).perform(click());
                 waitFor(withText(org.telegram.messenger.R.string.LoomGroupContinue),true).perform(click());
-                fragment(app,GroupCreateFinalActivity.class);
+                fragment(app,GroupCreateFinalActivity.class);stage("group-real-final");
                 visible(withText(containsString(peer.deviceFingerprint)));
                 fill(org.telegram.messenger.R.string.LoomGroupTitle,title);
                 waitFor(withText(org.telegram.messenger.R.string.LoomGroupCreate),true).perform(click());
                 fragment(app,ChatActivity.class);
                 app.onActivity(a->{BaseFragment top=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivity c=(ChatActivity)top;assertTrue(c.loomConversationId().startsWith("mls:"));assertNotNull(c.getLoomMessageList());assertEquals(ChatActivityEnterView.class,c.getLoomComposer().getClass());});
-                LoomGroupCoordinator.GroupRef group=peer.awaitWelcome();
+                LoomGroupCoordinator.GroupRef group=peer.awaitWelcome();stage("group-actual-welcome");
                 waitFor(allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(ChatActivityEnterView.class))),true).perform(replaceText(first),closeSoftKeyboard());
                 waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
-                peer.awaitIncoming(group,first,nativeAddress);
+                peer.awaitIncoming(group,first,nativeAddress);stage("group-remote-text");
                 peer.send(group,second);
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
-                app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+                stage("group-native-text");app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
                 app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
                 fragment(app,ChatActivity.class);
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
-                app.recreate();fragment(app,DialogsActivity.class);
+                stage("group-background-resumed");app.recreate();fragment(app,DialogsActivity.class);
                 visible(new org.hamcrest.TypeSafeMatcher<android.view.View>(){
                     @Override protected boolean matchesSafely(android.view.View view){
                         if(!(view instanceof DialogCell))return false;
@@ -200,7 +201,7 @@ public final class LoomTelegramGroupEndToEndTest {
                 }).perform(click());fragment(app,ChatActivity.class);
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(first))));
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
-                rosterRemoval(app,context,title,nativeAddress,peer,group);
+                stage("group-recreated");rosterRemoval(app,context,title,nativeAddress,peer,group);stage("group-roster-removal");
                 Bundle markers=new Bundle();
                 for(String marker:new String[]{"LoomGroupGateLauncher","LoomGroupGateExplicitDevicePin","LoomGroupGateSelector","LoomGroupGateFinal","LoomGroupGateActualMlsWelcome","LoomGroupGateBidirectionalText","LoomGroupGateRestart","LoomGroupGateTypedChat","LoomGroupGateActualRoster","LoomGroupGateCancelRemovalUnchanged","LoomGroupGateExplicitRemoval","LoomGroupGateRemovedDeviceCannotSend"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);

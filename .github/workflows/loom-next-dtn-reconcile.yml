@@ -4,6 +4,8 @@ on:
   push:
     branches: [develop]
     paths:
+      - 'loom-android/dtn-coordinator/**'
+      - 'loom-android/dtn-custody/**'
       - 'loom-android/session-core/**'
       - 'loom-android/device-auth/**'
       - 'loom-android/dtn-legacy/**'
@@ -50,7 +52,8 @@ jobs:
           set -euo pipefail
           bash scripts/verify-dtn-reconcile-host.sh original-loom | tee dtn-reconcile-host.log
           grep -F 'OK (8 tests)' dtn-reconcile-host.log
-          grep -F 'OK (1 test)' dtn-reconcile-host.log
+          grep -Fx 'DTN_RECONCILIATION_REAL_NODE_PASS' dtn-reconcile-host.log
+          grep -Fx 'DTN_ACCEPTED_CUSTODY_REAL_NODE_PASS' dtn-reconcile-host.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

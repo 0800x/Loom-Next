@@ -4011,6 +4011,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     private LoomTextSender loomSender;
     private boolean loomCanSend;
     private String loomPendingDraft;
+    private String loomEditId, loomEditOriginal, loomSavedUnsentDraft;
+    private boolean loomEditPending;
+    private LoomTextSender loomEditSender;
+    private Runnable loomEditCancel;
+    private SendButton loomEditDone;
     private LoomAttachmentActions loomAttachmentActions;
     private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
     private boolean loomAttachmentSupported, loomPhotosSupported, loomMusicSupported, loomVideosSupported;
@@ -4053,7 +4058,9 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomReplyClose.setContentDescription(getString(R.string.AccDescrCancelReply));
         loomReplyClose.setFocusable(true);
         loomReplyClose.setOnClickListener(v -> {
-            if (loomPendingDraft == null && loomReplyCancel != null) loomReplyCancel.run();
+            if (loomEditId != null) {
+                if (!loomEditPending && loomEditCancel != null) loomEditCancel.run();
+            } else if (loomPendingDraft == null && loomReplyCancel != null) loomReplyCancel.run();
         });
         loomReplyPanel.addView(loomReplyClose, LayoutHelper.createFrame(52, 46, Gravity.RIGHT | Gravity.TOP));
         column.addView(loomReplyPanel, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, dp(48)));
@@ -4101,7 +4108,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomAttachButton.setFocusable(true);
         loomAttachButton.setVisibility(GONE);
         loomAttachButton.setOnClickListener(v -> {
-            if (loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
+            if (loomEditId != null || loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
                     || loomAttachmentDraft != null || loomReplyDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
             // Original ChatAttachAlert's genuine attach-strip components in local-only mode.
             BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity, resourcesProvider, loomPhotosSupported, loomMusicSupported, loomVideosSupported,
@@ -4139,7 +4146,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         sendButton.setContentDescription(getString(R.string.Send));
         sendButton.setFocusable(true);
         sendButton.setOnClickListener(v -> {
-            if (!loomCanSend || loomPendingDraft != null) return;
+            if (!loomCanSend || loomPendingDraft != null || loomEditId != null) return;
             String value = messageEditText.getText().toString();
             if (loomAttachmentDraft == null && value.trim().isEmpty()) return;
             if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null
@@ -4154,6 +4161,19 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         });
         row.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        // The original ChatActivityEnterView edit done control, not a Send action.
+        loomEditDone = new SendButton(context,R.drawable.input_done,resourcesProvider,true) {
+            @Override public boolean isOpen() { return true; }
+            @Override public boolean isInactive() { return !isEnabled(); }
+        };
+        loomEditDone.setContentDescription(getString(R.string.EditMessage)); loomEditDone.setFocusable(true);
+        loomEditDone.setVisibility(GONE);
+        loomEditDone.setOnClickListener(v -> {
+            if (!loomCanSubmitEdit()) return;
+            loomEditPending = true; updateLoomSendButton();
+            try { loomEditSender.send(getLoomDraft()); } catch (RuntimeException error) { finishLoomEdit(false); }
+        });
+        row.addView(loomEditDone,new LinearLayout.LayoutParams(dp(48),dp(48)));
         loomComposerRow = row;
         // Actual upstream animated-icon component in its static original microphone mode; no RLottie JNI.
         loomMic = new ChatActivityEnterViewAnimatedIconView(context, 24);
@@ -4190,27 +4210,62 @@ public class ChatActivityEnterView extends FrameLayout implements
                 || loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.VIDEO && loomVideosSupported
                     && loomAttachmentDraft.video != null && loomAttachmentDraft.video.hasMetadata());
     }
+    private boolean loomCanSubmitEdit() {
+        return loomEditId != null && !loomEditPending && loomCanSend && loomEditSender != null && messageEditText != null
+                && !getLoomDraft().trim().isEmpty() && getLoomDraft().length() <= 32000 && !getLoomDraft().trim().equals(loomEditOriginal == null ? "" : loomEditOriginal.trim());
+    }
+    public boolean beginLoomEdit(String id,String original,LoomTextSender sender,Runnable cancel) {
+        if (!loomTextOnly || messageEditText == null || loomEditId != null || loomPendingDraft != null || loomAttachmentDraft != null
+                || loomVoiceDraft != null || loomReplyDraft != null || TextUtils.isEmpty(id) || original == null || sender == null || cancel == null) return false;
+        loomSavedUnsentDraft = getLoomDraft(); loomEditId = id; loomEditOriginal = original; loomEditSender = sender; loomEditCancel = cancel;
+        messageEditText.setText(original); messageEditText.setSelection(messageEditText.length());
+        updateLoomSendButton();
+        return true;
+    }
+    public void cancelLoomEdit() {
+        if (!loomTextOnly || loomEditId == null || loomEditPending) return;
+        restoreLoomUnsentDraft();
+    }
+    public void finishLoomEdit(boolean accepted) {
+        if (!loomTextOnly || loomEditId == null) return;
+        loomEditPending = false;
+        if (accepted) restoreLoomUnsentDraft(); else updateLoomSendButton();
+    }
+    private void restoreLoomUnsentDraft() {
+        String draft = loomSavedUnsentDraft;
+        loomEditId = loomEditOriginal = loomSavedUnsentDraft = null; loomEditSender = null; loomEditCancel = null; loomEditPending = false;
+        if (messageEditText != null) { messageEditText.setText(draft == null ? "" : draft); messageEditText.setSelection(messageEditText.length()); }
+        updateLoomSendButton();
+    }
     private void updateLoomSendButton() {
         if (!loomTextOnly || messageEditText == null || sendButton == null) return;
         boolean enabled = loomVoiceDraft == null && loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
                 ? !messageEditText.getText().toString().trim().isEmpty()
                 : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null
                 && loomCanSendAttachmentDraft());
-        sendButton.setEnabled(enabled);
-        sendButton.setIconDimmed(!enabled);
-        messageEditText.setEnabled(loomCanSend);
+        boolean editing = loomEditId != null;
+        sendButton.setVisibility(editing ? GONE : VISIBLE);
+        sendButton.setEnabled(!editing && enabled);
+        sendButton.setIconDimmed(!editing && !enabled);
+        if (loomEditDone != null) {
+            loomEditDone.setVisibility(editing ? VISIBLE : GONE);
+            loomEditDone.setEnabled(loomCanSubmitEdit()); loomEditDone.setIconDimmed(!loomCanSubmitEdit());
+            loomEditDone.setContentDescription(getString(loomEditPending ? R.string.Loading : R.string.EditMessage));
+        }
+        messageEditText.setEnabled(loomCanSend && !loomEditPending);
         if (loomAttachButton != null) {
-            boolean pickAllowed = loomVoiceDraft == null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
-            loomAttachButton.setVisibility(loomAttachmentSupported ? VISIBLE : GONE);
+            boolean pickAllowed = !editing && loomVoiceDraft == null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
+            loomAttachButton.setVisibility(loomAttachmentSupported && !editing ? VISIBLE : GONE);
             loomAttachButton.setEnabled(pickAllowed);
             loomAttachButton.setAlpha(pickAllowed ? 1f : .45f);
         }
         if (loomReplyPanel != null) {
-            loomReplyPanel.setVisibility(loomReplyDraft == null ? GONE : VISIBLE);
-            loomReplyClose.setEnabled(loomPendingDraft == null);
+            loomReplyPanel.setVisibility(loomReplyDraft == null && !editing ? GONE : VISIBLE);
+            loomReplyClose.setContentDescription(getString(editing ? R.string.Cancel : R.string.AccDescrCancelReply));
+            loomReplyClose.setEnabled(loomPendingDraft == null && !loomEditPending);
             loomReplyClose.setAlpha(loomReplyClose.isEnabled() ? 1f : .45f);
-            if (loomReplyDraft != null)
-                loomReplyContainer.setLoomText(loomReplyDraft.sender, loomReplyDraft.preview);
+            if (editing) loomReplyContainer.setLoomEditText(getString(R.string.EditMessage),loomEditOriginal);
+            else if (loomReplyDraft != null) loomReplyContainer.setLoomText(loomReplyDraft.sender, loomReplyDraft.preview);
             else loomReplyContainer.setLoomText("", "");
         }
         if (loomAttachmentPreview != null) {
@@ -4267,7 +4322,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private boolean loomMayStartVoice() {
-        return loomVoiceSupported && loomVoiceActions != null && loomVoiceDraft == null && loomCanSend
+        return loomEditId == null && loomVoiceSupported && loomVoiceActions != null && loomVoiceDraft == null && loomCanSend
                 && loomPendingDraft == null && loomAttachmentDraft == null && loomReplyDraft == null
                 && loomAttachmentSheet == null && messageEditText != null && messageEditText.getText().toString().trim().isEmpty();
     }
@@ -4421,7 +4476,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         boolean showMic = loomMayStartVoice() || loomVoiceTouchActive;
         loomMic.setVisibility(showMic ? VISIBLE : GONE);
         loomMic.setEnabled(showMic);
-        sendButton.setVisibility(showMic ? GONE : VISIBLE);
+        sendButton.setVisibility(showMic || loomEditId != null ? GONE : VISIBLE);
         // Keep the original mic touch target attached during hold/slide/lock; overlay actual recorder panel.
         loomComposerRow.setVisibility(active && !loomVoiceTouchActive ? GONE : VISIBLE);
         loomVoicePanel.setVisibility(active ? VISIBLE : GONE);
@@ -4466,7 +4521,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void loomPickMedia(ChatActivity.LoomAttachmentKind kind) {
-        if (loomVoiceDraft == null && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
+        if (loomEditId == null && loomVoiceDraft == null && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
                 && loomReplyDraft == null && loomPendingDraft == null
                 && (kind == ChatActivity.LoomAttachmentKind.FILE || kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported
                     || kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported
@@ -4505,7 +4560,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public boolean isLoomSendPending() {
-        return loomTextOnly && loomPendingDraft != null;
+        return loomTextOnly && (loomPendingDraft != null || loomEditPending);
     }
 
     public void focusLoomComposer() {
@@ -11534,6 +11589,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomCanSend = false;
             loomSender = null;
             loomPendingDraft = null;
+            loomEditId = loomEditOriginal = loomSavedUnsentDraft = null; loomEditPending = false; loomEditSender = null; loomEditCancel = null;
             loomAttachmentSupported = false;
             loomPhotosSupported = false;
             loomMusicSupported = false;

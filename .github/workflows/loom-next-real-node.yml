@@ -57,6 +57,11 @@ jobs:
           set -o pipefail
           cp -a loom-android/app/build/test-results/testDebugUnitTest real-node-video-junit
           bash scripts/with-staging-node.sh .staging-upstream ./gradlew -p loom-android :app:testDebugUnitTest --tests 'io.loom.next.session.RealNodeForwardIntegrationTest' --no-daemon --rerun-tasks --stacktrace | tee real-node-forward-test.log
+      - name: Test actual authenticated direct SYSTEM controls on a fresh isolated Node
+        run: |
+          set -o pipefail
+          cp -a loom-android/app/build/test-results/testDebugUnitTest real-node-forward-junit
+          bash scripts/with-staging-node.sh .staging-upstream ./gradlew -p loom-android :app:testDebugUnitTest --tests 'io.loom.next.session.RealNodeDirectControlIntegrationTest' --no-daemon --rerun-tasks --stacktrace | tee real-node-controls-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,5 +72,7 @@ jobs:
             real-node-video-test.log
             real-node-video-junit/
             real-node-forward-test.log
+            real-node-forward-junit/
+            real-node-controls-test.log
             loom-android/app/build/test-results/testDebugUnitTest/
             loom-android/app/build/reports/tests/testDebugUnitTest/

@@ -25,6 +25,8 @@ final class EncryptedChatStore {
     private final KeystoreVault vault;
     private JSONObject root;
     private java.util.Map<String,String> replyServerIndex;
+    private final java.util.Map<String,java.util.Map<String,DirectControlFold.State>> controlCache=new java.util.HashMap<>();
+    private final java.util.Map<String,java.util.Map<String,Integer>> controlCounts=new java.util.HashMap<>();
     private final String ownIdentity,ownAddress,ownDevice,ownNode;
     private boolean poisoned;
     private static final int MAX_LEGACY_CANDIDATES=64,MAX_LEGACY_BYTES=512*1024;
@@ -58,7 +60,7 @@ final class EncryptedChatStore {
     private JSONObject copy()throws JSONException{requireUsable();return new JSONObject(root.toString());}
     private void commit(JSONObject next)throws IOException,GeneralSecurityException{
         byte[] bytes=next.toString().getBytes(StandardCharsets.UTF_8);
-        try{requireUsable();if(bytes.length>4*1024*1024)throw new StorageFull();try{vault.save(bytes);}catch(IOException|GeneralSecurityException|RuntimeException|Error uncertain){poisoned=true;throw uncertain;}root=next;replyServerIndex=null;}finally{Arrays.fill(bytes,(byte)0);}
+        try{requireUsable();if(bytes.length>4*1024*1024)throw new StorageFull();try{vault.save(bytes);}catch(IOException|GeneralSecurityException|RuntimeException|Error uncertain){poisoned=true;throw uncertain;}root=next;replyServerIndex=null;controlCache.clear();controlCounts.clear();}finally{Arrays.fill(bytes,(byte)0);}
     }
     private static String key(String address){return address.toLowerCase(Locale.ROOT);}
     private static List<JSONObject> values(JSONObject x)throws JSONException{
@@ -181,6 +183,9 @@ final class EncryptedChatStore {
         }
         Iterator<String> staged=candidates.keys();while(staged.hasNext()){String k=staged.next();validateCandidate(n,k,candidates.getJSONObject(k));}
         if(candidates.length()>MAX_LEGACY_CANDIDATES||encodedLength(candidates)>MAX_LEGACY_BYTES)throw new SecurityException("Existing DTN candidate bounds exceeded");
+        // Earlier versions quarantined unsupported SYSTEM before authentication.
+        // Retry only those exact encrypted authoritative events against current pins.
+        JSONObject quarantined=n.getJSONObject("quarantine"),events=n.getJSONObject("events");java.util.List<String> retry=new java.util.ArrayList<>();java.util.Iterator<String> q=quarantined.keys();while(q.hasNext()){String k=q.next();JSONObject event=quarantined.optJSONObject(k),payload=event==null?null:event.optJSONObject("payload");if(payload!=null&&"unsupported-message".equals(event.optString("reason"))&&"message.created".equals(event.optString("kind"))&&"SYSTEM".equals(payload.optString("type"))&&DirectMessageCodec.PROTOCOL_VERSION.equals(payload.optString("protocolVersion"))&&!events.has(k))retry.add(k);}for(String k:retry){JSONObject event=quarantined.getJSONObject(k);event.remove("reason");events.put(k,event);quarantined.remove(k);changed=true;}
         if(changed)commit(n);
     }
     private void validateCandidate(JSONObject snapshot,String candidateKey,JSONObject c)throws JSONException{
@@ -247,8 +252,9 @@ final class EncryptedChatStore {
             (!aliasAllowed&&!serverId.equals(result.getString("messageId"))))return null;
         return new JSONObject(result.toString());
     }
-    private ReplyTarget verifiedTarget(String conversation,JSONObject row)throws Exception{
-        if(row==null||!conversation.equals(row.getString("conversation"))||!LoomReplyBinding.eligible(row))
+    private ReplyTarget verifiedTarget(String conversation,JSONObject row)throws Exception{return verifiedTarget(conversation,row,false);}
+    private ReplyTarget verifiedTarget(String conversation,JSONObject row,boolean control)throws Exception{
+        if(row==null||!conversation.equals(row.getString("conversation"))||!DirectControlFold.normal(row)||!LoomReplyBinding.eligible(row)||isDeleted(conversation,row.getString("id")))
             throw new SecurityException("Reply target is not a confirmed message in this conversation");
         JSONObject c=conversation(conversation);
         if(c==null)throw new SecurityException("Unknown reply conversation");
@@ -262,6 +268,7 @@ final class EncryptedChatStore {
             throw new SecurityException("Invalid verified reply client ID");
         io.loom.next.auth.DirectMessageCodec.Header h=LoomReplyBinding.authenticatedHeader(row);
         if(!h.senderAddress.equals(outgoing?ownAddress:peerAddress))throw new SecurityException("Reply target sender address changed");
+        DirectControlFold.State mutation=controlFolds(conversation).get(rowId);if(!control&&mutation!=null&&mutation.edited)throw new SecurityException("Edited source is not forwardable or quotable in this client");
         return new ReplyTarget(rowId,row.getString("messageId"),clientId,h.senderAddress,row.getString("text"));
     }
     ReplyTarget requireReplyTarget(String conversation,String targetRowId)throws Exception{
@@ -302,7 +309,16 @@ final class EncryptedChatStore {
            !signature.equals(h.signature)||!LoomContentProjection.replyMatches(plaintext,target.clientId,target.senderAddress))
             throw new SecurityException("Queued reply target differs from signed envelope");
     }
-    void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{
+    java.util.Map<String,DirectControlFold.State> controlFolds(String conversation)throws Exception{
+        requireUsable();java.util.Map<String,DirectControlFold.State> folded=controlCache.get(conversation);if(folded!=null)return folded;JSONObject c=conversation(conversation),p=c==null?null:pinFor(c.getString("peer"));if(p==null)return java.util.Collections.emptyMap();folded=DirectControlFold.fold(messages(),conversation,ownIdentity,p.getString("identity"));controlCache.put(conversation,folded);return folded;
+    }
+    String ownIdentityForControl(){return ownIdentity;}
+    boolean isDeleted(String conversation,String rowId)throws Exception{DirectControlFold.State state=controlFolds(conversation).get(rowId);return state!=null&&state.deleted;}
+    ReplyTarget requireControlTarget(String conversation,String rowId,io.loom.next.auth.DirectControl.Op op)throws Exception{JSONObject selected=message(rowId);ReplyTarget target=verifiedTarget(conversation,selected,true);JSONObject unique=uniqueServerTarget(conversation,target.serverId,false);if(unique==null||!target.rowId.equals(unique.getString("id")))throw new SecurityException("Ambiguous control server target");if(target.clientId.length()>160||op!=io.loom.next.auth.DirectControl.Op.REACT&&!ownIdentity.equals(selected.getString("senderIdentity")))throw new SecurityException("Control target author mismatch");java.util.Map<String,Integer> counts=controlCounts.get(conversation);if(counts==null){counts=new java.util.HashMap<>();for(JSONObject m:messages())if(conversation.equals(m.getString("conversation"))){String client="c:"+m.getString("clientId"),order="o:"+m.optLong("order",0);counts.put(client,counts.getOrDefault(client,0)+1);counts.put(order,counts.getOrDefault(order,0)+1);}controlCounts.put(conversation,counts);}if(counts.getOrDefault("c:"+target.clientId,0)!=1||counts.getOrDefault("o:"+selected.getLong("order"),0)!=1)throw new SecurityException("Ambiguous control target client ID");return target;}
+    boolean canControl(String conversation,String rowId,io.loom.next.auth.DirectControl.Op op){try{requireControlTarget(conversation,rowId,op);return true;}catch(Exception invalid){return false;}}
+    void queueControl(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,long time)throws Exception{io.loom.next.auth.DirectControl control=io.loom.next.auth.DirectControl.parse(plaintext);JSONObject target=null;for(JSONObject row:messages())if(conversation.equals(row.getString("conversation"))&&control.target.equals(row.getString("clientId"))){if(target!=null)throw new SecurityException("Ambiguous control target");target=row;}if(target==null)throw new SecurityException("Unknown control target");for(JSONObject pending:queued())if(conversation.equals(pending.getString("conversation"))&&DirectControlFold.system(pending)){try{if(control.target.equals(io.loom.next.auth.DirectControl.parse(pending.getString("text")).target))throw new IllegalStateException("Another control for this target is still queued");}catch(SecurityException malformed){throw new SecurityException("Invalid pending control record");}}requireControlTarget(conversation,target.getString("id"),control.op);queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,null,time,"SYSTEM");}
+    void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,replyId,time,"TEXT");}
+    private void queueTyped(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time,String type)throws Exception{
         if(replyId!=null)requireQueuedReply(conversation,replyId,ciphertext,signature,plaintext);
         JSONObject n=copy(), ms=n.getJSONObject("messages");requireEnvelope(n,conversation,ownIdentity,ciphertext,signature,replyId,true);String digest=hash(ciphertext);id(clientId,256);
         if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
@@ -310,12 +326,13 @@ final class EncryptedChatStore {
         if(ms.has(id)||replay(ms,ownIdentity,signature,digest)!=null)throw new SecurityException("Duplicate outgoing message");
         ms.put(id,new JSONObject().put("id",id).put("clientId",clientId).put("conversation",conversation).put("senderIdentity",ownIdentity)
             .put("ciphertext",ciphertext).put("signature",signature).put("envelopeDigest",digest).put("text",plaintext).put("deviceSet",deviceSet)
-            .put("replyId",replyId==null?JSONObject.NULL:replyId).put("time",time).put("order",0).put("outgoing",true).put("status","QUEUED").put("acknowledged",true));
+            .put("type",type).put("replyId",replyId==null?JSONObject.NULL:replyId).put("time",time).put("order",0).put("outgoing",true).put("status","QUEUED").put("acknowledged",true));
         commit(n);
     }
     void sent(String clientId,String messageId,long order,long time)throws Exception{
         JSONObject n=copy(),m=n.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));
         if(m==null)throw new SecurityException("Unknown sent message");
+        if(order<1||m.optLong("order",0)>0&&order!=m.getLong("order"))throw new SecurityException("Server message order changed");
         if(m.has("messageId")&&!messageId.equals(m.getString("messageId")))throw new SecurityException("Server message ID changed");
         JSONObject all=n.getJSONObject("messages");Iterator<String> ids=all.keys();
         while(ids.hasNext()){JSONObject other=all.getJSONObject(ids.next());if(!other.getString("id").equals(m.getString("id"))&&
@@ -336,7 +353,9 @@ final class EncryptedChatStore {
         return receive(eventId,conversation,senderIdentity,clientId,messageId,ciphertext,signature,plaintext,outgoing,order,time,null);
     }
     boolean receive(String eventId,String conversation,String senderIdentity,String clientId,String messageId,
-                    String ciphertext,String signature,String plaintext,boolean outgoing,long order,long time,String replyId)throws Exception{
+                    String ciphertext,String signature,String plaintext,boolean outgoing,long order,long time,String replyId)throws Exception{return receiveTyped(eventId,conversation,senderIdentity,clientId,messageId,ciphertext,signature,plaintext,outgoing,order,time,replyId,"TEXT");}
+    boolean receiveTyped(String eventId,String conversation,String senderIdentity,String clientId,String messageId,String ciphertext,String signature,String plaintext,boolean outgoing,long order,long time,String replyId,String type)throws Exception{
+        if(!"TEXT".equals(type)&&!"SYSTEM".equals(type)||"SYSTEM".equals(type)&&replyId!=null)throw new SecurityException("Unsupported authenticated record type");
         id(clientId,256);id(messageId,256);if(order<1)throw new SecurityException("Invalid authenticated server order");
         JSONObject n=copy(),ms=n.getJSONObject("messages"),events=n.getJSONObject("events");
         requireEnvelope(n,conversation,senderIdentity,ciphertext,signature,replyId,outgoing);String digest=hash(ciphertext);
@@ -348,7 +367,7 @@ final class EncryptedChatStore {
         while(messageIds.hasNext()){JSONObject m=ms.getJSONObject(messageIds.next());if((messageId.equals(m.optString("messageId",""))||LoomReplyBinding.sameServerMessage(messageId,m.optString("messageId",null)))&&!id.equals(m.getString("id")))conflictingServerId=true;}
         if(conflictingServerId||(duplicate!=null&&!id.equals(duplicate.getString("id")))||
            (old!=null&&(!digest.equals(old.getString("envelopeDigest"))||!signature.equals(old.getString("signature"))||!ciphertext.equals(old.getString("ciphertext"))||!conversation.equals(old.getString("conversation"))||
-             !plaintext.equals(old.getString("text"))||(old.has("messageId")&&!messageId.equals(old.getString("messageId")))||
+             !plaintext.equals(old.getString("text"))||!type.equals(old.optString("type","TEXT"))||(old.optLong("order",0)>0&&old.getLong("order")!=order)||(old.has("messageId")&&!messageId.equals(old.getString("messageId")))||
              (old.has("replyId")&&!java.util.Objects.equals(replyId,old.isNull("replyId")?null:old.getString("replyId")))))){
             JSONObject ev=events.optJSONObject(eventId);if(ev!=null)n.getJSONObject("quarantine").put(eventId,ev.put("reason","replay-or-message-conflict"));
             events.remove(eventId);commit(n);return false;
@@ -361,7 +380,7 @@ final class EncryptedChatStore {
         }else if(outgoing&&"QUEUED".equals(old.getString("status")))old.put("status","SENT");
         // Persist the verified signed reply ID on all new rows. Legacy rows
         // without replyId remain compatible through authenticatedHeader().
-        old.put("replyId",replyId==null?JSONObject.NULL:replyId).put("messageId",messageId).put("order",order).put("time",time);
+        old.put("type",type).put("replyId",replyId==null?JSONObject.NULL:replyId).put("messageId",messageId).put("order",order).put("time",time);
         // Actual authenticated server event wins over capsule hint. Remove only exact digest's
         // candidate atomically with the authoritative insert; no client-hint reservation or ACK.
         String candidateKey=digestKey(senderIdentity,digest);JSONObject candidates=n.getJSONObject("legacyCandidates"),candidate=candidates.optJSONObject(candidateKey);

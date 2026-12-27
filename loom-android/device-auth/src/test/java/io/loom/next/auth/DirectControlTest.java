@@ -1,0 +1,7 @@
+package io.loom.next.auth;
+import org.junit.Test;
+import static org.junit.Assert.*;
+public class DirectControlTest {
+ @Test public void actualOriginalWireAndUnicode(){DirectControl reaction=DirectControl.react("c_1","❤️");assertEquals("\u2063loom.content.v1:{\"v\":1,\"text\":\"\",\"control\":{\"op\":\"react\",\"target\":\"c_1\",\"emoji\":\"❤️\"}}",reaction.encode());assertEquals("❤️",DirectControl.parse(reaction.encode()).value);assertEquals("متن ویرایش شده",DirectControl.parse(DirectControl.edit("c_1","متن ویرایش شده").encode()).value);assertEquals(DirectControl.Op.DELETE,DirectControl.parse(DirectControl.delete("c_1").encode()).op);assertEquals("",DirectControl.parse(DirectControl.react("c_1","").encode()).value);}
+ @Test public void rejectsDuplicateUnknownTypingAndHostileFraming(){String valid=DirectControl.edit("c_1","edited").encode();for(String x:new String[]{valid.replace("\"v\":1","\"v\":1,\"v\":1"),valid.replace("\"target\":\"c_1\"","\"target\":\"c_1\",\"target\":\"c_2\""),valid.replace("\"edit\"","\"typing\""),valid.replace("\"text\":\"\"","\"text\":\"visible\""),valid.replace("\"edited\"","\"edited\",\"unknown\":1"),valid+"{}",DirectControl.PREFIX+"{".repeat(5000),valid.replace("\"v\":1","\"v\":1.0")})assertThrows(SecurityException.class,()->DirectControl.parse(x));assertThrows(SecurityException.class,()->DirectControl.react("c_1"," x"));assertThrows(SecurityException.class,()->DirectControl.edit("c_1","\n"));assertThrows(SecurityException.class,()->DirectControl.edit("c_1","x".repeat(9000)).encode());}
+}

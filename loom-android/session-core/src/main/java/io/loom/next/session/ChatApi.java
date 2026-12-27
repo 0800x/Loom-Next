@@ -89,28 +89,30 @@ public final class ChatApi implements AutoCloseable {
 
     /** Use the exact same ciphertext/clientId if retrying a failed or uncertain send. */
     public static final class PendingMessage {
-        public final String conversationId,clientId,ciphertext,replyToMessageId,deviceSet;
-        private PendingMessage(String conversationId,String clientId,String ciphertext,String reply,String devices) {
-            this.conversationId=conversationId;this.clientId=clientId;this.ciphertext=ciphertext;replyToMessageId=reply;deviceSet=devices;
+        public final String conversationId,clientId,ciphertext,replyToMessageId,deviceSet,type;
+        private PendingMessage(String conversationId,String clientId,String ciphertext,String reply,String devices,String type) {
+            this.conversationId=conversationId;this.clientId=clientId;this.ciphertext=ciphertext;replyToMessageId=reply;deviceSet=devices;this.type=type;
         }
-        public static PendingMessage restore(String conversationId,String clientId,String ciphertext,String reply) {
+        public static PendingMessage restore(String conversationId,String clientId,String ciphertext,String reply) {return restore(conversationId,clientId,ciphertext,reply,"TEXT");}
+        public static PendingMessage restore(String conversationId,String clientId,String ciphertext,String reply,String type) {
+            if(!"TEXT".equals(type)&&!"SYSTEM".equals(type)||"SYSTEM".equals(type)&&reply!=null)throw new SecurityException("Unsupported message type or reply binding");
             requireConversation(conversationId);
             requireOpaque(clientId,256,"client message ID");
             if(reply!=null)requireOpaque(reply,256,"reply ID");
             DirectMessageCodec.Header header=DirectMessageCodec.inspect(ciphertext);
             if(!Objects.equals(header.replyToMessageId,reply))throw new SecurityException("Encrypted reply binding mismatch");
-            return new PendingMessage(conversationId,clientId,ciphertext,reply,null);
+            return new PendingMessage(conversationId,clientId,ciphertext,reply,null,type);
         }
         public static PendingMessage restore(JSONObject value) throws JSONException,IOException {
             PendingMessage core=restore(string(value,"conversationId",256),string(value,"clientId",256),
-                string(value,"ciphertext",DirectMessageCodec.MAX_ENVELOPE_BYTES),nullableString(value,"replyToMessageId",256));
+                string(value,"ciphertext",DirectMessageCodec.MAX_ENVELOPE_BYTES),nullableString(value,"replyToMessageId",256),value.has("type")?string(value,"type",32):"TEXT");
             String snapshot=value.isNull("deviceSet")?null:value.getString("deviceSet");
             if(snapshot!=null&&(snapshot.isEmpty()||snapshot.length()>32*1024))throw new IOException("Invalid saved device snapshot");
-            return new PendingMessage(core.conversationId,core.clientId,core.ciphertext,core.replyToMessageId,snapshot);
+            return new PendingMessage(core.conversationId,core.clientId,core.ciphertext,core.replyToMessageId,snapshot,core.type);
         }
         public JSONObject toJson() throws JSONException {
             return new JSONObject().put("conversationId",conversationId).put("clientId",clientId)
-                .put("ciphertext",ciphertext).put("replyToMessageId",replyToMessageId==null?JSONObject.NULL:replyToMessageId)
+                .put("ciphertext",ciphertext).put("type",type).put("replyToMessageId",replyToMessageId==null?JSONObject.NULL:replyToMessageId)
                 .put("deviceSet",deviceSet==null?JSONObject.NULL:deviceSet);
         }
     }
@@ -128,7 +130,7 @@ public final class ChatApi implements AutoCloseable {
         }
         /** Unforgeable-in-process proof from the exact authenticated HTTP 201 send, not a restored local row. */
         public void requireExactAccepted(PendingMessage pending,AccountApi.Session scope) {
-            if(pending==null||scope==null||!acceptedNode.equals(scope.nodeId)||!acceptedAccount.equals(scope.accountId)||!acceptedIdentity.equals(scope.identityId)||!acceptedDevice.equals(scope.deviceId)||!clientId.equals(pending.clientId)||!accepted.conversationId.equals(pending.conversationId)||!accepted.ciphertext.equals(pending.ciphertext)||!Objects.equals(accepted.replyToMessageId,pending.replyToMessageId)||!Objects.equals(accepted.deviceSet,pending.deviceSet))throw new SecurityException("Accepted message scope/envelope mismatch");
+            if(pending==null||scope==null||!acceptedNode.equals(scope.nodeId)||!acceptedAccount.equals(scope.accountId)||!acceptedIdentity.equals(scope.identityId)||!acceptedDevice.equals(scope.deviceId)||!clientId.equals(pending.clientId)||!accepted.conversationId.equals(pending.conversationId)||!accepted.ciphertext.equals(pending.ciphertext)||!accepted.type.equals(pending.type)||!Objects.equals(accepted.replyToMessageId,pending.replyToMessageId)||!Objects.equals(accepted.deviceSet,pending.deviceSet))throw new SecurityException("Accepted message scope/envelope mismatch");
         }
     }
     public static final class Event {
@@ -223,7 +225,9 @@ public final class ChatApi implements AutoCloseable {
         if(!session.address.equals(own.address)||!session.identityId.equals(own.identityId))throw new SecurityException("Own account identity mismatch");
     }
     /** Resolve fresh device sets and bind the selected conversation to the pinned peer before encrypting. */
-    public PendingMessage prepareText(String conversationId,Peer own,Peer pinnedPeer,String plaintext,String clientId,String replyId) throws IOException,JSONException {
+    public PendingMessage prepareText(String conversationId,Peer own,Peer pinnedPeer,String plaintext,String clientId,String replyId) throws IOException,JSONException {return prepare(conversationId,own,pinnedPeer,plaintext,clientId,replyId,"TEXT");}
+    public PendingMessage prepareControl(String conversationId,Peer own,Peer pinnedPeer,io.loom.next.auth.DirectControl control,String clientId)throws IOException,JSONException{if(control==null)throw new IllegalArgumentException("Control required");return prepare(conversationId,own,pinnedPeer,control.encode(),clientId,null,"SYSTEM");}
+    private PendingMessage prepare(String conversationId,Peer own,Peer pinnedPeer,String plaintext,String clientId,String replyId,String type)throws IOException,JSONException{
         requireOwn(own);requirePeer(pinnedPeer);requireConversation(conversationId);
         if(session.address.equals(pinnedPeer.address)||session.identityId.equals(pinnedPeer.identityId))throw new IllegalArgumentException("Direct peer must be another identity");
         boolean matching=false;
@@ -236,8 +240,8 @@ public final class ChatApi implements AutoCloseable {
         byte[] seed=copySeed();
         try {
             String ciphertext=DirectMessageCodec.encrypt(session.address,local,seed,pinnedPeer.identityId,recipients,plaintext,replyId);
-            PendingMessage core=PendingMessage.restore(conversationId,clientId,ciphertext,replyId);
-            return new PendingMessage(core.conversationId,core.clientId,core.ciphertext,core.replyToMessageId,deviceSet(freshOwn,freshPeer));
+            PendingMessage core=PendingMessage.restore(conversationId,clientId,ciphertext,replyId,type);
+            return new PendingMessage(core.conversationId,core.clientId,core.ciphertext,core.replyToMessageId,deviceSet(freshOwn,freshPeer),core.type);
         }finally{Arrays.fill(seed,(byte)0);}
     }
     public SendReceipt send(PendingMessage pending) throws IOException,JSONException {
@@ -245,7 +249,7 @@ public final class ChatApi implements AutoCloseable {
         DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
         if(!session.address.equals(header.senderAddress)||!session.identityId.equals(header.senderIdentityId)||!session.deviceId.equals(header.senderDeviceId))
             throw new SecurityException("Encrypted message belongs to another device");
-        JSONObject body=new JSONObject().put("conversationId",pending.conversationId).put("clientId",pending.clientId).put("type","TEXT")
+        JSONObject body=new JSONObject().put("conversationId",pending.conversationId).put("clientId",pending.clientId).put("type",pending.type)
             .put("ciphertext",pending.ciphertext).put("protocolVersion",DirectMessageCodec.PROTOCOL_VERSION)
             .put("metadata",new JSONObject().put("e2ee",true));
         if(pending.replyToMessageId!=null)body.put("replyToMessageId",pending.replyToMessageId);
@@ -273,14 +277,17 @@ public final class ChatApi implements AutoCloseable {
         return new SyncPage(next,events,more);
     }
     /** Verify sender and recipient device bindings before returning plaintext. Persist replay dedupe BEFORE ack. */
-    public String decryptText(Event event,Peer own,Peer pinnedPeer,byte[] agreementSeed) throws IOException,JSONException {
+    public String decryptText(Event event,Peer own,Peer pinnedPeer,byte[] agreementSeed) throws IOException,JSONException {return decryptTyped(event,own,pinnedPeer,agreementSeed,"TEXT");}
+    /** Authenticates SYSTEM ciphertext; caller folds only strict recognised controls. Unknown authenticated SYSTEM is hidden. */
+    public String decryptControl(Event event,Peer own,Peer pinnedPeer,byte[] agreementSeed)throws IOException,JSONException{return decryptTyped(event,own,pinnedPeer,agreementSeed,"SYSTEM");}
+    private String decryptTyped(Event event,Peer own,Peer pinnedPeer,byte[] agreementSeed,String type)throws IOException,JSONException{
         requireOwn(own);requirePeer(pinnedPeer);
         if(event==null||!"message.created".equals(event.kind))throw new IllegalArgumentException("Not a message event");
         JSONObject payload=event.payload;
-        if(!"TEXT".equals(string(payload,"type",32))||!DirectMessageCodec.PROTOCOL_VERSION.equals(string(payload,"protocolVersion",128)))
+        if(!type.equals(string(payload,"type",32))||!DirectMessageCodec.PROTOCOL_VERSION.equals(string(payload,"protocolVersion",128)))
             throw new SecurityException("Unsupported or unauthenticated message type");
         String sender=string(payload,"senderAddress",512),ciphertext=string(payload,"ciphertext",DirectMessageCodec.MAX_ENVELOPE_BYTES);
-        String reply=nullableString(payload,"replyToMessageId",256);
+        String reply=nullableString(payload,"replyToMessageId",256);if("SYSTEM".equals(type)&&reply!=null)throw new SecurityException("Control reply binding forbidden");
         DirectMessageCodec.Header header=DirectMessageCodec.inspect(ciphertext);
         Peer actualSender;
         if(own.address.equals(sender))actualSender=own;

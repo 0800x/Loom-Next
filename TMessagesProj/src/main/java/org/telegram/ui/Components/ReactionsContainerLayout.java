@@ -238,6 +238,45 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
     public float bubblesOffset;
     private float miniBubblesOffset;
 
+    // Genuine original reaction selector's quick strip, with static glyphs instead of account-backed animations.
+    private static final String[] LOOM_QUICK = {"👍","👎","❤️","😂","😮","😢","🙏"};
+    public static boolean isLoomQuickReaction(String emoji) {
+        for (String value : LOOM_QUICK) if (value.equals(emoji)) return true;
+        return false;
+    }
+    public static View createLoomQuickStrip(Context context, Theme.ResourcesProvider provider, String selected,
+                                           java.util.function.Consumer<String> choose) {
+        if (choose == null) throw new IllegalArgumentException("Real reaction callback required");
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(context);
+        scroll.setHorizontalScrollBarEnabled(false);
+        android.widget.LinearLayout row = new android.widget.LinearLayout(context);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(4),dp(4),dp(4),dp(4));
+        java.util.ArrayList<String> choices = new java.util.ArrayList<>(java.util.Arrays.asList(LOOM_QUICK));
+        if (selected != null && !isLoomQuickReaction(selected) && selected.length() <= 24) {
+            boolean safe = !selected.isEmpty();
+            for (int i=0;i<selected.length();) {
+                int cp=selected.codePointAt(i); i+=Character.charCount(cp);
+                if (Character.isISOControl(cp) || Character.isWhitespace(cp) || Character.isSpaceChar(cp)
+                        || Character.getType(cp)==Character.FORMAT && cp!=0x200c && cp!=0x200d || cp=='<' || cp=='>') safe=false;
+            }
+            if (safe) choices.add(selected);
+        }
+        for (String emoji : choices) {
+            TextView button = new TextView(context);
+            button.setTextSize(24); button.setGravity(Gravity.CENTER); button.setSingleLine(true);
+            button.setText(emoji); button.setFocusable(true);
+            boolean checked = emoji.equals(selected);
+            int color = ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector,provider),40);
+            button.setBackground(Theme.createSimpleSelectorCircleDrawable(dp(36),checked ? color : Color.TRANSPARENT,color));
+            button.setContentDescription(emoji + (checked ? " · " + LocaleController.getString(R.string.LoomReactionSelected) : ""));
+            button.setOnClickListener(v -> choose.accept(emoji));
+            row.addView(button,new android.widget.LinearLayout.LayoutParams(dp(36),dp(48)));
+        }
+        scroll.addView(row,new android.widget.FrameLayout.LayoutParams(LayoutHelper.WRAP_CONTENT,LayoutHelper.WRAP_CONTENT));
+        return scroll;
+    }
+
     public ReactionsContainerLayout(int type, BaseFragment fragment, @NonNull Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.type = type;

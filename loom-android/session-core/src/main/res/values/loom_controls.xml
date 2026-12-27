@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_control_deleted">Message deleted</string>
+    <string name="loom_control_failed">Message change could not be queued or sent.</string>
+</resources>

@@ -30,7 +30,7 @@ fetch org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar 66fdef91e9739348df7a0
 fetch org/xerial/sqlite-jdbc/3.46.1.3/sqlite-jdbc-3.46.1.3.jar 4a4832720a65eaf7f4d6fd7ede52087b994dc5633c076f9e994dc0c8b4b0b4fa
 fetch org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar a12578dde1ba00bd9b816d388a0b879928d00bab3c83c240f7013bf4196c579a
 mapfile -t sources < <(find "$root/loom-android/device-auth/src/main/java" "$root/loom-android/node-identity/src/main/java" "$root/loom-android/node-transport/src/main/java" "$root/loom-android/mls-native/src/main/java" "$root/loom-android/group-session/src/main/java" "$root/native/loom_mls_jni/test/host-shims" -name '*.java' -print | sort)
-for class in AccountApi ChatApi GroupApi AccountEnrollment KeystoreVault EnrollmentMutationBarrier EncryptedChatStore LoomReplyBinding LoomContentProjection; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$class.java"); done
+for class in AccountApi ChatApi GroupApi AccountEnrollment KeystoreVault EnrollmentMutationBarrier EncryptedChatStore LoomReplyBinding LoomContentProjection DirectControlFold; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$class.java"); done
 sources+=("$root/loom-android/mls-native/src/test/java/io/loom/next/mls/MlsCustodyInputTest.java"
          "$root/loom-android/mls-native/src/androidTest/java/io/loom/next/mls/MlsCustodyTest.java"
          "$root/native/loom_mls_jni/test/RealNodeDurableGroupWorkerTest.java"
