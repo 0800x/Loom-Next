@@ -1,0 +1,117 @@
+name: Genuine Telegram build and isolated emulator gate
+on:
+  workflow_call:
+    inputs:
+      emulator_only:
+        description: Internal x86_64 smoke only; not distributable
+        required: true
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  telegram-native:
+    name: Actual Telegram-derived APK and isolated Node E2E
+    env:
+      LOOM_EMULATOR_ONLY: ${{ inputs.emulator_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          path: .staging-upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install exact Android SDK and NDK
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install the pinned original Loom Node
+        run: npm ci --prefix .staging-upstream/services/loom_server
+      - name: Test structural gate and prepare evidence
+        run: |
+          mkdir -p telegram-evidence
+          python3 scripts/test_verify_telegram_apk.py
+      - name: Merge genuine application manifest (before native build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee telegram-evidence/telegram-manifest.log
+      - name: Compile actual upstream app, library and instrumentation Java
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee telegram-evidence/telegram-javac.log
+      - name: Assemble actual upstream APK and verify structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
+          mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
+          mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)
+          [[ "${#apks[@]}" -eq 1 && "${#tests[@]}" -eq 1 ]]
+          cp "${apks[0]}" telegram-evidence/telegram-preview.apk
+          cp "${tests[0]}" telegram-evidence/telegram-e2e-test.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs telegram-evidence/telegram-preview.apk > telegram-evidence/apk-signature.txt
+          "$tools/aapt" dump badging telegram-evidence/telegram-preview.apk > telegram-evidence/apk-badging.txt
+          python3 -c 'import re,sys; p=open(sys.argv[1]).read(); m=re.search(r"^native-code:\s*(.+)$",p,re.M); assert m is not None; actual=set(re.findall(r"\x27([^\x27]+)\x27",m.group(1))); expected={"x86_64"} if sys.argv[2]=="true" else {"arm64-v8a","x86_64"}; assert actual==expected,(actual,expected)' telegram-evidence/apk-badging.txt "$LOOM_EMULATOR_ONLY"
+          # Original Telegram source used only to scan for the known shipped
+          # credentials, never copied into logs, artifacts or the new project.
+          baseline="$(mktemp)"
+          trap 'rm -f -- "$baseline"' EXIT
+          curl --silent --show-error --fail --retry 3 https://raw.githubusercontent.com/0800x/Loom-Next/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java -o "$baseline"
+          python3 scripts/verify-telegram-apk.py \
+            --apk telegram-evidence/telegram-preview.apk \
+            --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" \
+            --aapt "$tools/aapt" --baseline-buildvars "$baseline" \
+            --version 0.0.1-alpha-telegram-preview --evidence telegram-evidence/structure.json
+          (cd telegram-evidence && sha256sum telegram-preview.apk > SHA256SUMS && sha256sum telegram-e2e-test.apk > TEST-SHA256SUMS)
+      - name: Allow KVM on disposable runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real Telegram launcher, egress guard and bidirectional encrypted Node E2E
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telegram-native-acceptance-${{ inputs.emulator_only && 'smoke' || 'preview' }}-${{ github.sha }}
+          path: |
+            telegram-evidence/*.json
+            telegram-evidence/*.txt
+            telegram-evidence/*.log
+            telegram-evidence/SHA256SUMS
+            telegram-evidence/TEST-SHA256SUMS
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: success() && !inputs.emulator_only
+        with:
+          name: verified-telegram-native-preview-${{ github.sha }}
+          path: |
+            telegram-evidence/telegram-preview.apk
+            telegram-evidence/SHA256SUMS
+            telegram-evidence/apk-badging.txt
+            telegram-evidence/apk-signature.txt
+            telegram-evidence/structure.json
+          if-no-files-found: error

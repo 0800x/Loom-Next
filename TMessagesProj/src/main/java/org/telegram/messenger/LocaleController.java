@@ -751,7 +751,7 @@ public class LocaleController {
             isRTL = currentLocaleInfo.isRtl;
             localizationExternal = Localization.EMPTY;
             localizationExternalSize = 0;
-            currentSystemLocale = getSystemLocaleStringIso639();
+            currentSystemLocale = systemLocaleStringIso639(systemDefaultLocale);
             recreateFormatters();
             return;
         }
@@ -984,7 +984,10 @@ public class LocaleController {
     }
 
     public static String getSystemLocaleStringIso639() {
-        Locale locale = getInstance().getSystemDefaultLocale();
+        return systemLocaleStringIso639(getInstance().getSystemDefaultLocale());
+    }
+
+    private static String systemLocaleStringIso639(Locale locale) {
         if (locale == null) {
             return "en";
         }

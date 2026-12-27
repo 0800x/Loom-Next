@@ -133,7 +133,15 @@ public class LoomTelegramEndToEndTest {
             account.publishInitialBundle(remote,DeviceBundle.create(remoteIdentity,remoteSign,remoteAgree,remote.deviceId,"CI peer",System.currentTimeMillis()),remoteSign);
             String nativeAddress="@"+nativeName+":"+n.authority;
             try(ChatApi peerApi=new ChatApi(n,n.nodeId,remote,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
-                app.onActivity(a->{assertEquals(LaunchActivity.class,a.getClass());assertNotNull(a.actionBarLayout);});
+                app.onActivity(a->{
+                    assertEquals(LaunchActivity.class,a.getClass());assertNotNull(a.actionBarLayout);
+                    // Regression: the real upstream LocaleController must initialize exactly
+                    // once without recursive singleton construction or a Telegram account.
+                    org.telegram.messenger.LocaleController locale=org.telegram.messenger.LocaleController.getInstance();
+                    assertNotNull(locale.getSystemDefaultLocale());
+                    assertSame(locale,org.telegram.messenger.LocaleController.getInstance());
+                    assertFalse(org.telegram.messenger.LocaleController.getSystemLocaleStringIso639().isEmpty());
+                });
                 fill(R.string.loom_node_address,ORIGIN);visible(withText(R.string.loom_continue)).perform(click());
                 visible(withText(containsString(n.fingerprint)));visible(withText(R.string.trust_node)).perform(click());
                 visible(withText(R.string.loom_create_account)).perform(click());
