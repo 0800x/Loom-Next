@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- No CAMERA or RECORD_AUDIO in the unlinked engineering harness.
+         Genuine app may add runtime permission flows only after verified feature.
+         The engine refuses capture without an actual granted permission. -->
+</manifest>

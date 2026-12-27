@@ -250,4 +250,50 @@ public class KeystoreEnrollmentTest {
         assertEquals(identity[0],restarted.session().identityId);
         assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,restarted.backupState());
     }
+    /** Real AccountEnrollment credential state and actual OS lock; transport below is an explicit
+     * deterministic signed Node fixture. Group worker real server test separately exercises revoke. */
+    @Test public void groupLeaseBlocksOtherControllerRecoveryAndNodeSelection()throws Exception{
+        String ns=namespace();KeystoreVault vault=new KeystoreVault(context(),ns,"enrollment-gate-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            String path=uri.getPath();if(path.endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(path.endsWith("/register"))return new AccountApi.Response(201,response("access-first","refresh-first"));
+            if(path.endsWith("/key-bundle"))return new AccountApi.Response(200,new JSONObject());throw new IOException("Unexpected fixture operation");
+        });
+        AccountEnrollment a=new AccountEnrollment(vault,api),b=new AccountEnrollment(new KeystoreVault(context(),ns,"enrollment-gate-test",64*1024),api);
+        a.prepareRegistrationIdentity("alice");assertEquals(AccountEnrollment.State.ENROLLED,a.registerDeferred("alice","Alice","correct-password".toCharArray(),"test-device").state);
+        java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor();try{
+            java.util.concurrent.Future<?> selected;java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean persisted=new java.util.concurrent.atomic.AtomicBoolean(false);
+            AccountEnrollment.GroupDeviceContext lease=a.openGroupDeviceContext();try{
+                assertTrue(lease.current());assertEquals(lease.device.session.deviceId,b.session().deviceId); // fresh read, no upgrade
+                assertThrows(IllegalStateException.class,()->a.prepareDeviceRecovery());char[] password="correct-password".toCharArray();assertThrows(IllegalStateException.class,()->a.loginWithSavedIdentity("alice",password,"test-device"));assertEquals('\0',password[0]);
+                selected=executor.submit(()->{started.countDown();b.selectNode(()->persisted.set(true));return null;});assertTrue(started.await(1,java.util.concurrent.TimeUnit.SECONDS));assertThrows(java.util.concurrent.TimeoutException.class,()->selected.get(200,java.util.concurrent.TimeUnit.MILLISECONDS));assertFalse(persisted.get());assertTrue(lease.current());
+            }finally{lease.close();}selected.get(5,java.util.concurrent.TimeUnit.SECONDS);assertTrue(persisted.get());assertFalse(lease.current());
+            java.util.concurrent.CountDownLatch recoveryStarted=new java.util.concurrent.CountDownLatch(1);java.util.concurrent.Future<?> recovered;AccountEnrollment.GroupDeviceContext second=a.openGroupDeviceContext();try{
+                recovered=executor.submit(()->{recoveryStarted.countDown();b.prepareDeviceRecovery();return null;});assertTrue(recoveryStarted.await(1,java.util.concurrent.TimeUnit.SECONDS));assertThrows(java.util.concurrent.TimeoutException.class,()->recovered.get(200,java.util.concurrent.TimeUnit.MILLISECONDS));assertEquals(AccountEnrollment.State.ENROLLED,a.state());assertTrue(second.current());
+            }finally{second.close();}recovered.get(5,java.util.concurrent.TimeUnit.SECONDS);assertEquals(AccountEnrollment.State.RECOVERY_REQUIRED,a.state());assertThrows(IllegalStateException.class,()->a.openGroupDeviceContext());
+        }finally{executor.shutdownNow();}
+    }
+    @Test public void expiringTokenRefreshCannotUpgradeLiveGroupLeaseAndPendingRevokeBlocksReopen()throws Exception{
+        String ns=namespace();KeystoreVault vault=new KeystoreVault(context(),ns,"enrollment-expiry-test",64*1024);DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        java.util.concurrent.atomic.AtomicInteger rotations=new java.util.concurrent.atomic.AtomicInteger();AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            String path=uri.getPath();if(path.endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(path.endsWith("/register"))return new AccountApi.Response(201,response("access-first","refresh-first"));if(path.endsWith("/key-bundle"))return new AccountApi.Response(200,new JSONObject());
+            if(path.endsWith("/refresh")){int count=rotations.incrementAndGet();return new AccountApi.Response(200,response("access-"+count,"refresh-"+count).put("accessTokenExpiresInSeconds",count==1?1:300));}throw new IOException("Unexpected fixture operation");
+        });
+        AccountEnrollment a=new AccountEnrollment(vault,api),b=new AccountEnrollment(new KeystoreVault(context(),ns,"enrollment-expiry-test",64*1024),api);a.prepareRegistrationIdentity("alice");a.registerDeferred("alice","Alice","correct-password".toCharArray(),"test-device");
+        JSONObject record=new JSONObject(new String(vault.load(),StandardCharsets.UTF_8));record.put("accessExpiresAt",0);vault.save(record.toString().getBytes(StandardCharsets.UTF_8));
+        java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor();try{
+            java.util.concurrent.Future<AccountApi.Session> refresh;AccountEnrollment.GroupDeviceContext lease=a.openGroupDeviceContext();try{assertEquals(1,rotations.get());assertTrue(lease.current());assertThrows(IllegalStateException.class,()->a.session());
+                java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);refresh=executor.submit(()->{started.countDown();return b.session();});assertTrue(started.await(1,java.util.concurrent.TimeUnit.SECONDS));assertThrows(java.util.concurrent.TimeoutException.class,()->refresh.get(200,java.util.concurrent.TimeUnit.MILLISECONDS));assertEquals(1,rotations.get());assertTrue(lease.current());
+            }finally{lease.close();}assertEquals("access-2",refresh.get(5,java.util.concurrent.TimeUnit.SECONDS).accessToken);assertEquals(2,rotations.get());
+            // Reconstruct the persisted durable state left by an interrupted authenticated revoke.
+            // Actual successful revoke and same-gate server action are tested against real Node.
+            JSONObject pending=new JSONObject(new String(vault.load(),StandardCharsets.UTF_8));pending.put("revocationPending",true);vault.save(pending.toString().getBytes(StandardCharsets.UTF_8));assertThrows(SecurityException.class,()->a.session());assertThrows(SecurityException.class,()->a.openDeviceContext());assertThrows(SecurityException.class,()->b.openGroupDeviceContext());
+            assertTrue(a.presentationSelection().revocationPending);
+            a.cleanupRevocationScope((node,account,device,identity)->{assertEquals(pending.optString("nodeId"),node);assertEquals(pending.optString("accountId"),account);assertEquals(pending.optString("deviceId"),device);assertEquals(pending.optString("identityId"),identity);});
+            b.prepareDeviceRecovery();assertEquals(AccountEnrollment.State.RECOVERY_REQUIRED,a.state());assertFalse(new JSONObject(new String(vault.load(),StandardCharsets.UTF_8)).has("revocationPending"));
+        }finally{executor.shutdownNow();}
+    }
+
 }

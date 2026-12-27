@@ -32,7 +32,9 @@ final class MediaDraftStore {
     private final String node,account,device,identity;
 
     static final class Draft {
-        final String id,conversation,name,caption,sha256,content;
+        final String id,conversation,name,caption,sha256,content,mime;
+        final boolean photo;
+        final int width,height;
         final int clearBytes;
         final long createdAt;
         final boolean failed;
@@ -40,6 +42,10 @@ final class MediaDraftStore {
         Draft(JSONObject record)throws Exception{
             id=record.getString("id");conversation=record.getString("conversation");
             name=record.getString("name");caption=record.getString("caption");
+            String kind=record.optString("kind","file");photo="image".equals(kind);
+            if(!photo&&!"file".equals(kind))throw new SecurityException("Unknown stored media kind");
+            mime=photo?record.getString("mime"):null;width=photo?record.getInt("width"):0;height=photo?record.getInt("height"):0;
+            if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION))throw new SecurityException("Invalid normalized photo draft");
             clearBytes=record.getInt("clearBytes");sha256=record.getString("sha256");
             createdAt=record.getLong("createdAt");failed=record.optBoolean("failed",false);
             content=record.isNull("content")?null:record.getString("content");
@@ -76,11 +82,11 @@ final class MediaDraftStore {
     }
     private JSONObject read()throws Exception{
         byte[] raw=vault.load();
-        if(raw==null)return new JSONObject().put("v",1).put("node",node).put("account",account)
+        if(raw==null)return new JSONObject().put("v",2).put("node",node).put("account",account)
             .put("device",device).put("identity",identity).put("drafts",new JSONObject());
         try{
             JSONObject root=new JSONObject(new String(raw,StandardCharsets.UTF_8));
-            if(root.getInt("v")!=1||!node.equals(root.getString("node"))||!account.equals(root.getString("account"))
+            if((root.getInt("v")!=1&&root.getInt("v")!=2)||!node.equals(root.getString("node"))||!account.equals(root.getString("account"))
                ||!device.equals(root.getString("device"))||!identity.equals(root.getString("identity")))
                 throw new SecurityException("Media draft belongs to another account/device");
             JSONObject drafts=root.getJSONObject("drafts");
@@ -89,7 +95,7 @@ final class MediaDraftStore {
         }finally{Arrays.fill(raw,(byte)0);}
     }
     private void save(JSONObject root)throws Exception{
-        byte[] raw=root.toString().getBytes(StandardCharsets.UTF_8);
+        root.put("v",2);byte[] raw=root.toString().getBytes(StandardCharsets.UTF_8);
         try{
             if(raw.length>MAX_VAULT)throw new IOException("Media draft vault is full");
             vault.save(raw);
@@ -102,6 +108,12 @@ final class MediaDraftStore {
             throw new IllegalArgumentException("Invalid bounded file draft");
     }
     void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata)throws Exception{
+        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,0,0);
+    }
+    void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height)throws Exception{
+        boolean photo=mime!=null;
+        if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION)||!photo&&(width!=0||height!=0))
+            throw new IllegalArgumentException("Invalid photo draft metadata");
         checkDraft(conversation,name,caption,clearBytes,encrypted,metadata);id(id);
         synchronized(LOCK){
             JSONObject root=read(), drafts=root.getJSONObject("drafts");
@@ -125,7 +137,8 @@ final class MediaDraftStore {
                 drafts.put(id,new JSONObject().put("id",id).put("conversation",conversation).put("name",name)
                     .put("caption",caption).put("clearBytes",clearBytes).put("sha256",digest)
                     .put("sealed",new JSONObject(metadata.toString())).put("content",JSONObject.NULL)
-                    .put("createdAt",System.currentTimeMillis()).put("failed",false));
+                    .put("createdAt",System.currentTimeMillis()).put("failed",false).put("kind",photo?"image":"file")
+                    .put("mime",photo?mime:JSONObject.NULL).put("width",width).put("height",height));
                 try{save(root);committed=true;}
                 catch(Exception failure){
                     // Distinguish a definite failed save from a committed write
@@ -134,7 +147,7 @@ final class MediaDraftStore {
                     try{actual=read().getJSONObject("drafts").optJSONObject(id);}
                     catch(Exception unreadable){throw new UncertainStage();}
                     if(actual==null)throw failure;
-                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes"))
+                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes")||!(photo?"image":"file").equals(actual.optString("kind","file"))||photo&&(!mime.equals(actual.optString("mime"))||width!=actual.optInt("width")||height!=actual.optInt("height")))
                         throw new SecurityException("Uncertain draft record differs");
                     committed=true;
                 }

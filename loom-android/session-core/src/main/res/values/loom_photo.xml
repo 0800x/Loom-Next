@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_photo_name">Photo</string>
+    <string name="loom_photo_preparing">Preparing photo…</string>
+    <string name="loom_photo_preview_failed">Could not verify or prepare this photo.</string>
+    <string name="loom_revocation_pending">Device sign-out could not be confirmed. Recover the local session to continue.</string>
+</resources>

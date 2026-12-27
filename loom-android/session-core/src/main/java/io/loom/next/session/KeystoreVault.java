@@ -31,6 +31,8 @@ public final class KeystoreVault {
     private final int maximum;
     private static final Object LOCK=new Object();
     private final AtomicFile file;
+    /** Same path for every controller opening this particular account vault. */
+    File enrollmentLockFile(){return new File(file.getBaseFile().getPath()+".enrollment.lock");}
 
     public KeystoreVault(Context context) {
         this(context,"account","LoomNextAccountVault-v1",64*1024);

@@ -1577,6 +1577,56 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         }
     }
 
+    /**
+     * Actual attach-strip components in a local-only sheet. The original full ChatAttachAlert constructor
+     * initializes Telegram media/account controllers; do not instantiate those for Loom.
+     */
+    public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
+                                                        boolean photosAvailable, Runnable pickFile, Runnable pickPhoto) {
+        if (pickFile == null || (photosAvailable && pickPhoto == null)) throw new IllegalArgumentException("Explicit attachment actions required");
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        BottomSheet.Builder builder = new BottomSheet.Builder(context, false, resourcesProvider);
+        builder.setCustomView(row);
+        BottomSheet sheet = builder.create();
+        final java.util.concurrent.atomic.AtomicReference<Runnable> chosen = new java.util.concurrent.atomic.AtomicReference<>();
+        // Runnable overload is the actual BottomSheet onHide callback, separate from platform OnDismiss.
+        sheet.setOnDismissListener((Runnable) () -> {
+            Runnable operation = chosen.getAndSet(null);
+            if (operation != null) operation.run();
+        });
+        if (photosAvailable) {
+            row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatGallery),
+                    GlassTabView.TabAnimation.LOOM_GALLERY_STATIC, () -> {
+                        if (chosen.compareAndSet(null, pickPhoto)) sheet.dismiss();
+                    }), new LinearLayout.LayoutParams(dp(84), dp(48)));
+        }
+        row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatDocument),
+                GlassTabView.TabAnimation.LOOM_FILES_STATIC, () -> {
+                    if (chosen.compareAndSet(null, pickFile)) sheet.dismiss();
+                }), new LinearLayout.LayoutParams(dp(84), dp(48)));
+        return sheet;
+    }
+
+    private static final class LoomAttachButton extends AttachButtonBase {
+        LoomAttachButton(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence text,
+                         GlassTabView.TabAnimation icon, Runnable click) {
+            super(context);
+            glassTabView = GlassTabView.createAttachTab(context, resourcesProvider);
+            glassTabView.setText(text);
+            glassTabView.setTabAnimation(icon);
+            glassTabView.setAdditionalWidth(Math.max(0, dp(84) - (int) glassTabView.measureAttachTabWidth()));
+            glassTabView.setSelected(false, false);
+            addView(glassTabView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            setContentDescription(text);
+            setFocusable(true);
+            setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider)));
+            setOnClickListener(v -> click.run());
+        }
+    }
+
     private class AttachButton extends AttachButtonBase {
         private int currentId;
 

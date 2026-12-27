@@ -3937,6 +3937,10 @@ public class ChatActivityEnterView extends FrameLayout implements
     public interface LoomTextSender { void send(String text); }
     public interface LoomAttachmentActions {
         void pick();
+        default void pick(ChatActivity.LoomAttachmentKind kind) {
+            if (kind == ChatActivity.LoomAttachmentKind.FILE) pick();
+            else throw new IllegalStateException("Loom photo selection not supported");
+        }
         void clear();
         void send(String caption);
     }
@@ -3946,8 +3950,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     private String loomPendingDraft;
     private LoomAttachmentActions loomAttachmentActions;
     private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
-    private boolean loomAttachmentSupported;
+    private boolean loomAttachmentSupported, loomPhotosSupported;
     private ImageView loomAttachButton;
+    private ImageView loomSelectedPhotoThumb;
+    private android.app.Dialog loomSelectedPhotoDialog;
+    private Bitmap loomAutoPreviewedBitmap;
     private LinearLayout loomAttachmentPreview;
     private org.telegram.ui.Cells.TextDetailSettingsCell loomAttachmentDetails;
     private TextView loomRemoveAttachment;
@@ -3990,6 +3997,15 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomAttachmentPreview = new LinearLayout(context);
         loomAttachmentPreview.setGravity(Gravity.CENTER_VERTICAL);
         loomAttachmentPreview.setVisibility(GONE);
+        loomSelectedPhotoThumb = new ImageView(context);
+        loomSelectedPhotoThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        loomSelectedPhotoThumb.setVisibility(GONE);
+        loomSelectedPhotoThumb.setContentDescription(getString(R.string.AttachPhoto));
+        loomSelectedPhotoThumb.setFocusable(true);
+        loomSelectedPhotoThumb.setOnClickListener(v -> showLoomSelectedPhoto());
+        LinearLayout.LayoutParams loomThumbParams = new LinearLayout.LayoutParams(dp(54), dp(54));
+        loomThumbParams.setMarginStart(dp(10));
+        loomAttachmentPreview.addView(loomSelectedPhotoThumb, loomThumbParams);
         loomAttachmentDetails = new org.telegram.ui.Cells.TextDetailSettingsCell(context);
         loomAttachmentPreview.addView(loomAttachmentDetails, new LinearLayout.LayoutParams(0, dp(64), 1));
         loomRemoveAttachment = new TextView(context);
@@ -4021,12 +4037,10 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomAttachButton.setOnClickListener(v -> {
             if (loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
                     || loomAttachmentDraft != null || loomReplyDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
-            BottomSheet.Builder sheet = new BottomSheet.Builder(parentActivity, false, resourcesProvider);
-            sheet.setItems(new CharSequence[] { getString(R.string.Files) }, new int[] { R.drawable.msg_input_attach2 }, (dialog, which) -> {
-                if (which == 0 && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend
-                        && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null) loomAttachmentActions.pick();
-            });
-            BottomSheet current = sheet.create();
+            // Original ChatAttachAlert's genuine attach-strip components in local-only mode.
+            BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity, resourcesProvider, loomPhotosSupported,
+                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.FILE),
+                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.PHOTO));
             if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
             loomAttachmentSheet = current;
             current.setOnDismissListener(dialog -> { if (loomAttachmentSheet == current) loomAttachmentSheet = null; });
@@ -4060,7 +4074,9 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (!loomCanSend || loomPendingDraft != null) return;
             String value = messageEditText.getText().toString();
             if (loomAttachmentDraft == null && value.trim().isEmpty()) return;
-            if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null)) return;
+            if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null
+                    || (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO
+                    && (!loomPhotosSupported || !ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview))))) return;
             loomPendingDraft = value;
             updateLoomSendButton();
             try {
@@ -4085,7 +4101,9 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (!loomTextOnly || messageEditText == null || sendButton == null) return;
         boolean enabled = loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
                 ? !messageEditText.getText().toString().trim().isEmpty()
-                : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null);
+                : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null
+                && (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.FILE
+                || (loomPhotosSupported && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview))));
         sendButton.setEnabled(enabled);
         sendButton.setIconDimmed(!enabled);
         messageEditText.setEnabled(loomCanSend);
@@ -4109,14 +4127,56 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (hasDraft) {
                 String details = loomAttachmentDraft.sizeBytes < 0 ? "" : AndroidUtilities.formatFileSize(loomAttachmentDraft.sizeBytes);
                 if (!TextUtils.isEmpty(loomAttachmentDraft.status)) details += (details.isEmpty() ? "" : " · ") + loomAttachmentDraft.status;
-                loomAttachmentDetails.setTextAndValueAndIcon(loomAttachmentDraft.displayName, details, R.drawable.msg_input_attach2, false);
+                boolean photo = loomPhotosSupported && loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO
+                        && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview);
+                loomSelectedPhotoThumb.setVisibility(photo ? VISIBLE : GONE);
+                loomSelectedPhotoThumb.setImageBitmap(photo ? loomAttachmentDraft.preview : null);
+                loomSelectedPhotoThumb.setEnabled(!loomAttachmentDraft.busy && loomPendingDraft == null);
+                if (photo) {
+                    loomAttachmentDetails.setTextAndValue(loomAttachmentDraft.displayName, details, false);
+                    loomAttachmentDetails.getTextView().setPadding(0, 0, 0, 0);
+                    loomAttachmentDetails.getValueTextView().setPadding(0, 0, 0, 0);
+                } else loomAttachmentDetails.setTextAndValueAndIcon(loomAttachmentDraft.displayName, details, R.drawable.msg_input_attach2, false);
                 loomRemoveAttachment.setEnabled(!loomAttachmentDraft.busy && loomPendingDraft == null);
                 loomRemoveAttachment.setAlpha(loomRemoveAttachment.isEnabled() ? 1f : .45f);
             } else {
                 loomAttachmentDetails.setTextAndValue("", "", false);
+                loomSelectedPhotoThumb.setImageDrawable(null);
+                loomSelectedPhotoThumb.setVisibility(GONE);
             }
         }
 
+    }
+
+    private void loomPickMedia(ChatActivity.LoomAttachmentKind kind) {
+        if (loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
+                && loomReplyDraft == null && loomPendingDraft == null
+                && (kind == ChatActivity.LoomAttachmentKind.FILE || loomPhotosSupported))
+            loomAttachmentActions.pick(kind);
+    }
+
+    private void dismissLoomSelectedPhoto() {
+        android.app.Dialog dialog = loomSelectedPhotoDialog;
+        loomSelectedPhotoDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void showLoomSelectedPhoto() {
+        if (!loomTextOnly || !loomPhotosSupported || loomAttachmentDraft == null || loomAttachmentDraft.busy || loomPendingDraft != null
+                || loomAttachmentDraft.kind != ChatActivity.LoomAttachmentKind.PHOTO
+                || !ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview) || parentActivity == null
+                || !AndroidUtilities.isSafeToShow(parentActivity) || loomSelectedPhotoDialog != null) return;
+        final Bitmap preview = loomAttachmentDraft.preview;
+        android.app.Dialog dialog = org.telegram.ui.PhotoViewer.createLoomBitmapPreview(parentActivity, resourcesProvider, preview,
+                loomAttachmentDraft.displayName, getLoomDraft(), caption -> {
+                    if (loomAttachmentDraft != null && loomAttachmentDraft.preview == preview && loomPendingDraft == null && messageEditText != null)
+                        messageEditText.setText(caption);
+                }, () -> {
+                    if (loomAttachmentDraft != null && loomAttachmentDraft.preview == preview && loomPendingDraft == null
+                            && loomCanSend && sendButton != null && sendButton.isEnabled()) sendButton.performClick();
+                }, null, () -> { if (loomSelectedPhotoDialog != null && !loomSelectedPhotoDialog.isShowing()) loomSelectedPhotoDialog = null; });
+        loomSelectedPhotoDialog = dialog;
+        try { dialog.show(); } catch (RuntimeException unavailableWindow) { loomSelectedPhotoDialog = null; }
     }
 
     public boolean isLoomSendPending() {
@@ -4144,14 +4204,31 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void setLoomAttachmentState(boolean supported, ChatActivity.LoomAttachmentDraft draft) {
+        setLoomAttachmentState(supported, false, draft);
+    }
+
+    public void setLoomAttachmentState(boolean supported, boolean photosSupported, ChatActivity.LoomAttachmentDraft draft) {
         if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
         loomAttachmentSupported = supported;
-        loomAttachmentDraft = supported ? draft : null;
+        loomPhotosSupported = supported && photosSupported;
+        loomAttachmentDraft = supported && (draft == null || draft.kind == ChatActivity.LoomAttachmentKind.FILE || loomPhotosSupported) ? draft : null;
         if (!supported && loomAttachmentSheet != null) {
             loomAttachmentSheet.dismiss();
             loomAttachmentSheet = null;
         }
+        if (loomAttachmentDraft == null || loomAttachmentDraft.kind != ChatActivity.LoomAttachmentKind.PHOTO) {
+            loomAutoPreviewedBitmap = null;
+            dismissLoomSelectedPhoto();
+        }
         updateLoomSendButton();
+        // User explicitly selected this photo. Open the genuine local preview once, only after bounded bitmap arrives.
+        if (loomAttachmentDraft != null && !loomAttachmentDraft.busy && loomPhotosSupported
+                && loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO
+                && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview)
+                && loomAutoPreviewedBitmap != loomAttachmentDraft.preview) {
+            loomAutoPreviewedBitmap = loomAttachmentDraft.preview;
+            post(this::showLoomSelectedPhoto);
+        }
     }
 
     public void setLoomSendAllowed(boolean allowed) {
@@ -11122,7 +11199,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomSender = null;
             loomPendingDraft = null;
             loomAttachmentSupported = false;
+            loomPhotosSupported = false;
             loomAttachmentDraft = null;
+            loomAutoPreviewedBitmap = null;
+            dismissLoomSelectedPhoto();
             loomAttachmentActions = null;
             loomReplyDraft = null;
             loomReplyCancel = null;

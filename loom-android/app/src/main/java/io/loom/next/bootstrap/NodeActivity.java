@@ -111,10 +111,10 @@ public final class NodeActivity extends ComponentActivity {
         AccountApi api=new AccountApi(n,pins.getString(n.authority,null));
         api.verifyLiveNode();
         AccountEnrollment candidate=new AccountEnrollment(new KeystoreVault(this),api);
-        AccountEnrollment.State state=candidate.state(); // also checks origin + node ID
-        String user=candidate.username();
-        if(!pins.edit().putString("selected_endpoint",n.endpoint).commit())throw new java.io.IOException("Local pin persistence failed");
-        ui(()->{enrollment=candidate;verifiedNode=n;render(state,user);});
+        AccountEnrollment.NodeSelection selection=candidate.selectNode(()->{
+            if(!pins.edit().putString("selected_endpoint",n.endpoint).commit())throw new java.io.IOException("Local pin persistence failed");
+        });
+        ui(()->{enrollment=candidate;verifiedNode=n;render(selection.state,selection.username);});
     }
     private void render(AccountEnrollment.State state,String username){
         if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.PREPARED_RESELECT || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED || state==AccountEnrollment.State.SIGNED_OUT || state==AccountEnrollment.State.RECOVERY_REQUIRED){

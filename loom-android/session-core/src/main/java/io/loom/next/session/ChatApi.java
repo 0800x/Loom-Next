@@ -297,8 +297,8 @@ public final class ChatApi implements AutoCloseable {
     private static void requireOk(JSONObject result)throws IOException,JSONException{
         if(!Boolean.TRUE.equals(result.get("ok")))throw new IOException("Node did not acknowledge operation");
     }
-    /** Explicit sign-out action. Success is known only after the server confirms the exact device. */
-    public void revokeCurrentDevice() throws IOException,JSONException {
+    /** Internal transport only: production calls through AccountEnrollment's exclusive lifecycle gate. */
+    void revokeCurrentDevice() throws IOException,JSONException {
         JSONObject result=request("POST","/api/v1/devices/"+session.deviceId+"/revoke",new JSONObject(),200,SMALL_RESPONSE);
         if(!Boolean.TRUE.equals(result.get("revoked"))||!session.deviceId.equals(string(result,"deviceId",256)))
             throw new IOException("Node did not confirm device revocation");

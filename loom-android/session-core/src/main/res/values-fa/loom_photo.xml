@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_photo_name">عکس</string>
+    <string name="loom_photo_preparing">در حال آماده‌سازی عکس…</string>
+    <string name="loom_photo_preview_failed">تأیید یا آماده‌سازی عکس ممکن نشد.</string>
+    <string name="loom_revocation_pending">خروج دستگاه تأیید نشد. برای ادامه نشست محلی را بازیابی کنید.</string>
+</resources>

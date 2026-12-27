@@ -22,6 +22,7 @@ import org.json.JSONObject;
 public final class AccountEnrollment {
     private final KeystoreVault vault;
     private final AccountApi api;
+    private final EnrollmentMutationBarrier barrier;
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
     public enum State { PREPARED, PREPARED_RESELECT, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED, SIGNED_OUT, RECOVERY_REQUIRED }
@@ -31,7 +32,7 @@ public final class AccountEnrollment {
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
     }
     public AccountEnrollment(KeystoreVault vault,AccountApi api) {
-        this.vault=vault;this.api=api;this.origin=api.pinnedEndpoint();this.nodeId=api.pinnedNodeId();
+        this.vault=vault;this.api=api;this.barrier=EnrollmentMutationBarrier.forVault(vault);this.origin=api.pinnedEndpoint();this.nodeId=api.pinnedNodeId();
     }
     private JSONObject read() throws IOException,GeneralSecurityException,JSONException{
         byte[] bytes=vault.load();if(bytes==null)return null;
@@ -53,7 +54,7 @@ public final class AccountEnrollment {
         return bytes;
     }
     /** Create/save identity without revealing words; existing matching PREPARED records are idempotent. */
-    public void prepareRegistrationIdentity(String username) throws IOException,GeneralSecurityException,JSONException {
+    private void prepareRegistrationIdentityLocked(String username) throws IOException,GeneralSecurityException,JSONException {
         if(username==null || !username.matches("[a-z0-9_][a-z0-9_.-]{2,31}"))throw new IllegalArgumentException("Invalid username");
         synchronized(LOCK){
             JSONObject existing=read();
@@ -71,9 +72,12 @@ public final class AccountEnrollment {
             }finally{Arrays.fill(secret,(byte)0);}
         }
     }
+    public void prepareRegistrationIdentity(String username)throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){prepareRegistrationIdentityLocked(username);}
+    }
     /** Compatibility entry point for callers who explicitly choose to view the phrase. */
     public List<String> prepareRegistration(String username) throws IOException,GeneralSecurityException,JSONException {
-        synchronized(LOCK){prepareRegistrationIdentity(username);return recoveryWords();}
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){synchronized(LOCK){prepareRegistrationIdentityLocked(username);return recoveryWords();}}
     }
     public Result register(String username,String displayName,char[] password,String deviceName,String confirmedPhrase)
             throws IOException,GeneralSecurityException,JSONException{
@@ -92,7 +96,8 @@ public final class AccountEnrollment {
     }
     private Result registerInternal(String username,String displayName,char[] password,String deviceName,String confirmedPhrase,boolean deferred)
             throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             byte[] local=null, confirmed=null;
             try{
                 JSONObject record=read();
@@ -127,12 +132,15 @@ public final class AccountEnrollment {
                 return enroll(record,response.session,local,deviceName);
             }finally{if(local!=null)Arrays.fill(local,(byte)0);if(confirmed!=null)Arrays.fill(confirmed,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
         }
+        }finally{if(password!=null)Arrays.fill(password,'\0');}
     }
     public Result pollPending()throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             JSONObject record=read();
             if(record==null || !State.PENDING_APPROVAL.name().equals(record.getString("state")))throw new IllegalStateException("No pending registration");
             return poll(record);
+        }
         }
     }
     private Result poll(JSONObject record)throws IOException,GeneralSecurityException,JSONException{
@@ -165,7 +173,8 @@ public final class AccountEnrollment {
     }
     private Result loginInternal(String username,char[] password,String deviceName,String recoveryPhrase,boolean useSaved)
             throws IOException,GeneralSecurityException,JSONException {
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             byte[] secret=null, prior=null;
             try{
                 String normalized=username.trim().toLowerCase(Locale.ROOT);
@@ -207,6 +216,7 @@ public final class AccountEnrollment {
                 return enroll(record,session,secret,deviceName);
             }finally{if(secret!=null)Arrays.fill(secret,(byte)0);if(prior!=null)Arrays.fill(prior,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
         }
+        }finally{if(password!=null)Arrays.fill(password,'\0');}
     }
     /** Read local state without changing the saved account. */
     public State state() throws IOException,GeneralSecurityException,JSONException {
@@ -238,7 +248,8 @@ public final class AccountEnrollment {
     /** Confirmation is optional for enrollment, but this status can only become CONFIRMED
      * after the provided phrase exactly reconstructs the already persisted identity. */
     public void confirmRecoveryBackup(String phrase)throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             byte[] local=null,entered=null;
             try{
                 JSONObject r=recoveryRecord();
@@ -246,6 +257,7 @@ public final class AccountEnrollment {
                 if(!MessageDigest.isEqual(local,entered))throw new SecurityException("Recovery confirmation does not match");
                 r.put("recoveryBackup",RecoveryBackup.CONFIRMED.name());save(r);
             }finally{if(local!=null)Arrays.fill(local,(byte)0);if(entered!=null)Arrays.fill(entered,(byte)0);}
+        }
         }
     }
     /** Restore the same saved bundle, checking the cryptographic fields against its seeds. */
@@ -263,7 +275,8 @@ public final class AccountEnrollment {
     }
     /** Reconcile an interrupted identical publication; never generate another device. */
     public Result resumePublication()throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             JSONObject r=read();
             if(r==null || !State.DEVICE_KEYS_SAVED.name().equals(r.getString("state")))throw new IllegalStateException("No interrupted enrollment");
             byte[] identity=null, signing=null, agreement=null;
@@ -282,33 +295,42 @@ public final class AccountEnrollment {
                 r.put("state",State.ENROLLED.name());save(r);return new Result(State.ENROLLED,null);
             }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
         }
-    }
-    /** Return a valid session only for an enrolled account. Rotation is serialized and
-      * the replacement receipt is atomically persisted before being returned. If a
-      * rotating refresh response is lost, the server has no idempotency key; fail closed. */
-    public AccountApi.Session session()throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
-            JSONObject r=read();if(r==null || !State.ENROLLED.name().equals(r.getString("state")))throw new IllegalStateException("Account not enrolled");
-            AccountApi.Session previous=api.restoreSession(r);
-            if(r.getLong("accessExpiresAt")>System.currentTimeMillis()+30000L)return previous;
-            byte[] identity=null, signing=null, agreement=null;
-            try{
-                identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");
-                DeviceBundle bundle=reconstruct(r,identity,signing,agreement);
-                AccountApi.Session next=api.refresh(previous,api.restoredPublication(previous,bundle),signing);
-                storeSession(r,next);save(r);return next;
-            }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
         }
+    }
+    private JSONObject enrolledRecord(boolean forRevocation)throws IOException,GeneralSecurityException,JSONException{
+        JSONObject r=read();if(r==null||!State.ENROLLED.name().equals(r.getString("state")))throw new IllegalStateException("Account not enrolled");
+        if(!forRevocation&&r.has("revocationPending")&&!Boolean.FALSE.equals(r.get("revocationPending")))throw new SecurityException("Device revocation unresolved; explicit recovery required");return r;
+    }
+    private static boolean fresh(JSONObject r)throws JSONException{return r.getLong("accessExpiresAt")>System.currentTimeMillis()+30000L;}
+    /** Must be called under writer gate and AccountEnrollment.LOCK if rotation is necessary. */
+    private AccountApi.Session sessionLocked(JSONObject r)throws IOException,GeneralSecurityException,JSONException{
+        AccountApi.Session previous=api.restoreSession(r);if(fresh(r))return previous;
+        byte[] identity=null,signing=null,agreement=null;
+        try{identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");DeviceBundle bundle=reconstruct(r,identity,signing,agreement);
+            AccountApi.Session next=api.refresh(previous,api.restoredPublication(previous,bundle),signing);storeSession(r,next);save(r);return next;
+        }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
+    }
+    /** A non-rotating read may coexist with a group lease. Never upgrade a held reader:
+     * release both read gate and monitor, acquire writer and re-read the actual persisted receipt. */
+    public AccountApi.Session session()throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Read ignored=barrier.read()){synchronized(LOCK){JSONObject r=enrolledRecord(false);if(fresh(r))return api.restoreSession(r);}}
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){synchronized(LOCK){return sessionLocked(enrolledRecord(false));}}
     }
     /** Existing authenticated local enrollment only, without online refresh.
      * For device-bound encrypted custody/queue staging; NEVER use the returned
      * potentially expired token for a network request. */
     AccountApi.Session localSessionForCustody()throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
-            JSONObject r=read();
-            if(r==null||!State.ENROLLED.name().equals(r.getString("state")))throw new IllegalStateException("Account not enrolled");
-            return api.restoreSession(r);
-        }
+        try(EnrollmentMutationBarrier.Read ignored=barrier.read()){synchronized(LOCK){return api.restoreSession(enrolledRecord(false));}}
+    }
+    /** Internal local cleanup only. Keep the enrollment scope read lease while
+     * removing its ciphertext cache, including explicit recovery after a lost
+     * revocation response. Never expose or use the persisted token for network. */
+    interface CustodyCleanup {void clear(String node,String account,String device,String identity)throws IOException;}
+    void cleanupRevocationScope(CustodyCleanup cleanup)throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Read ignored=barrier.read()){synchronized(LOCK){
+            AccountApi.Session scoped=api.restoreSession(enrolledRecord(true));
+            cleanup.clear(scoped.nodeId,scoped.accountId,scoped.deviceId,scoped.identityId);
+        }}
     }
     /** Scoped credentials for encrypted messages. Never pass to the view or log them. */
     static final class DeviceContext implements AutoCloseable{
@@ -319,42 +341,66 @@ public final class AccountEnrollment {
         }
         @Override public void close(){Arrays.fill(signingSeed,(byte)0);Arrays.fill(agreementSeed,(byte)0);}
     }
-    DeviceContext openDeviceContext()throws IOException,GeneralSecurityException,JSONException{
-        synchronized(LOCK){
-            AccountApi.Session session=session();JSONObject r=read();
-            byte[] identity=null, signing=null, agreement=null;
-            try{
-                identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");
-                AccountIdentity key=AccountIdentity.fromEntropy(identity);
-                if(!session.identityId.equals(key.identityId))throw new SecurityException("Identity does not match enrolled session");
-                DeviceBundle b=reconstruct(r,identity,signing,agreement);
-                VerifiedDevice verified=VerifiedDevice.verify(new JSONObject(new String(b.wireBytes(),StandardCharsets.UTF_8)),key.identityId,key.publicKey);
-                DeviceContext ctx=new DeviceContext(session,key.publicKey,key.fingerprint,verified,signing,agreement);
-                signing=null;agreement=null;return ctx;
-            }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
-        }
+    private DeviceContext deviceContextLocked(JSONObject r,AccountApi.Session session)throws JSONException{
+        byte[] identity=null,signing=null,agreement=null;
+        try{identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");AccountIdentity key=AccountIdentity.fromEntropy(identity);
+            if(!session.identityId.equals(key.identityId))throw new SecurityException("Identity does not match enrolled session");
+            DeviceBundle b=reconstruct(r,identity,signing,agreement);VerifiedDevice verified=VerifiedDevice.verify(new JSONObject(new String(b.wireBytes(),StandardCharsets.UTF_8)),key.identityId,key.publicKey);
+            DeviceContext ctx=new DeviceContext(session,key.publicKey,key.fingerprint,verified,signing,agreement);signing=null;agreement=null;return ctx;
+        }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
     }
-    /** Called only after ChatApi verifies server-side revocation for the exact device.
-      * Keep recovery entropy encrypted, remove all session/device credentials. */
-    void finishSignOut(String deviceId)throws Exception{
-        synchronized(LOCK){
-            JSONObject r=read();
-            if(r==null||!State.ENROLLED.name().equals(r.getString("state"))||!deviceId.equals(r.getString("deviceId")))throw new SecurityException("Revocation does not match saved device");
-            clearDeviceRecord(r,State.SIGNED_OUT);
-        }
+    DeviceContext openDeviceContext()throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Read ignored=barrier.read()){synchronized(LOCK){JSONObject r=enrolledRecord(false);if(fresh(r))return deviceContextLocked(r,api.restoreSession(r));}}
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){synchronized(LOCK){JSONObject r=enrolledRecord(false);return deviceContextLocked(r,sessionLocked(r));}}
+    }
+    /** Only the actual verified local enrollment may mint a group worker credential lease.
+     * Refresh if necessary under writer, atomically downgrade before returning; no caller-supplied
+     * session/key, no separate app-level barrier, no mutation may overlap even across processes. */
+    static final class GroupDeviceContext implements AutoCloseable{
+        final DeviceContext device;final EnrollmentMutationBarrier.Lease lease;final EnrollmentMutationBarrier.Binding binding;private boolean closed;private final Thread owner=Thread.currentThread();
+        GroupDeviceContext(DeviceContext d,EnrollmentMutationBarrier.Lease l,EnrollmentMutationBarrier.Binding b){device=d;lease=l;binding=b;}
+        boolean current(){return !closed&&lease.isCurrent(binding);}
+        void requireCurrent(){if(!current())throw new SecurityException("Group enrollment scope changed");}
+        @Override public void close()throws IOException{if(owner!=Thread.currentThread())throw new IllegalStateException("Wrong group enrollment thread");if(closed)return;closed=true;try{device.close();}finally{lease.close();}}
+    }
+    GroupDeviceContext openGroupDeviceContext()throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){synchronized(LOCK){JSONObject r=enrolledRecord(false);AccountApi.Session s=sessionLocked(r);DeviceContext context=deviceContextLocked(r,s);
+            EnrollmentMutationBarrier.Lease lease=null;try{EnrollmentMutationBarrier.Binding b=new EnrollmentMutationBarrier.Binding(origin,s);lease=mutation.downgrade(b);return new GroupDeviceContext(context,lease,b);}catch(RuntimeException|Error e){context.close();if(lease!=null)try{lease.close();}catch(IOException suppressed){e.addSuppressed(suppressed);}throw e;}}}
+    }
+    /** Confirm exact Node selection and persist only while no old group worker can act. Existing
+     * account/node mismatch remains a hard rejection. Callback writes selected endpoint only. */
+    public interface NodeSelectionCommit {void persist()throws Exception;}
+    public static final class NodeSelection {public final State state;public final String username;public final boolean revocationPending;private NodeSelection(State s,String u,boolean pending){state=s;username=u;revocationPending=pending;}}
+    private static NodeSelection presentation(JSONObject r)throws JSONException {return new NodeSelection(r==null?null:State.valueOf(r.getString("state")),r==null?null:r.getString("username"),r!=null&&r.has("revocationPending")&&!Boolean.FALSE.equals(r.get("revocationPending")));}
+    public NodeSelection presentationSelection()throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Read ignored=barrier.read()){synchronized(LOCK){return presentation(read());}}
+    }
+    public NodeSelection selectNode(NodeSelectionCommit persist)throws Exception{
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){synchronized(LOCK){JSONObject r=read();NodeSelection result=presentation(r);persist.persist();return result;}}
+    }
+    /** Entire server revoke + durable credential clear is under the SAME exclusive barrier.
+     * A lost/ambiguous response retains a durable pending marker, blocks all ordinary sessions
+     * and group context reopening, and may be explicitly retried or locally recovered. */
+    void revokeCurrentDevice(io.loom.next.identity.DiscoveryVerifier.Verified node,String confirmedPin)throws Exception{
+        try(EnrollmentMutationBarrier.Mutation ignored=barrier.mutate()){synchronized(LOCK){JSONObject r=enrolledRecord(true);if(!origin.equals(node.endpoint)||!nodeId.equals(node.nodeId))throw new SecurityException("Revocation node mismatch");
+            try(DeviceContext context=deviceContextLocked(r,sessionLocked(r));ChatApi chat=new ChatApi(node,confirmedPin,context.session,context.signingSeed)){
+                r.put("revocationPending",true);save(r);chat.revokeCurrentDevice();clearDeviceRecord(r,State.SIGNED_OUT);
+            }}}
     }
     /** Explicit local recovery only, after the user understands that the old device
      * may remain registered on the node. Never called automatically on a 401/timeout. */
     public void prepareDeviceRecovery()throws Exception{
-        synchronized(LOCK){
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){
+            synchronized(LOCK){
             JSONObject r=read();
             if(r==null||(!State.ENROLLED.name().equals(r.getString("state"))&&!State.DEVICE_KEYS_SAVED.name().equals(r.getString("state"))))
                 throw new IllegalStateException("No device requiring recovery");
             clearDeviceRecord(r,State.RECOVERY_REQUIRED);
         }
+        }
     }
     private void clearDeviceRecord(JSONObject r,State next)throws Exception{
-        for(String field:new String[]{"identityId","accountId","deviceId","address","accessToken","refreshToken","accessExpiresAt","deviceSigningSeed","deviceAgreementSeed","deviceBundle","bundleCreatedAtMillis","registrationRequestId"})r.remove(field);
+        for(String field:new String[]{"identityId","accountId","deviceId","address","accessToken","refreshToken","accessExpiresAt","deviceSigningSeed","deviceAgreementSeed","deviceBundle","bundleCreatedAtMillis","registrationRequestId","revocationPending"})r.remove(field);
         r.put("state",next.name());save(r);
     }
     private static void storeSession(JSONObject r,AccountApi.Session session)throws JSONException{

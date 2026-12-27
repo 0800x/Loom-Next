@@ -4209,6 +4209,177 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         return Instance != null;
     }
 
+    /** Original PhotoViewer local-bitmap entry: no ImageReceiver/FileLoader or Telegram user/message object. */
+    public static Dialog createLoomBitmapPreview(Activity activity, Theme.ResourcesProvider resourcesProvider, Bitmap bitmap,
+                                                  CharSequence name, String initialCaption,
+                                                  java.util.function.Consumer<String> captionChanged, Runnable send,
+                                                  Runnable save, Runnable closed) {
+        if (activity == null || !ChatActivity.validLoomPhotoPreview(bitmap))
+            throw new IllegalArgumentException("Only bounded immutable verified Loom photo previews");
+        final Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
+        final android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+            window.setStatusBarColor(Color.BLACK);
+            window.setNavigationBarColor(Color.BLACK);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.setSaveEnabled(false);
+
+        // Genuine PhotoViewer ActionBar colors and back/save affordances.
+        ActionBar bar = new ActionBar(activity, resourcesProvider);
+        bar.setTitleColor(Color.WHITE);
+        bar.setSubtitleColor(Color.WHITE);
+        bar.setBackgroundColor(Theme.ACTION_BAR_PHOTO_VIEWER_COLOR);
+        bar.setItemsBackgroundColor(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, false);
+        bar.setItemsColor(Color.WHITE, false);
+        bar.setOccupyStatusBar(false);
+        bar.setBackButtonImage(R.drawable.ic_ab_back);
+        bar.setTitle(name);
+        if (save != null) {
+            ActionBarMenuItem saveItem = bar.createMenu().addItem(1, R.drawable.msg_download);
+            saveItem.setContentDescription(LocaleController.getString(R.string.Save));
+            saveItem.setOnClickListener(v -> { dialog.dismiss(); save.run(); });
+        }
+        bar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override public void onItemClick(int id) { if (id == -1) dialog.dismiss(); }
+        });
+        root.addView(bar, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        LoomLocalPhotoCanvas image = new LoomLocalPhotoCanvas(activity, bitmap);
+        image.setContentDescription(name);
+        root.addView(image, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, 0, 1));
+        final org.telegram.ui.Components.EditTextBoldCursor caption;
+        if (send != null) {
+            LinearLayout panel = new LinearLayout(activity);
+            panel.setGravity(Gravity.BOTTOM);
+            panel.setPaddingRelative(dp(12), dp(6), dp(8), dp(8));
+            // Same original PhotoViewer picker panel/backdrop and genuine picker SendButton.
+            panel.setBackgroundColor(0x7f000000);
+            caption = new org.telegram.ui.Components.EditTextBoldCursor(activity);
+            caption.setTextColor(Color.WHITE);
+            caption.setHintTextColor(0xffaaaaaa);
+            caption.setTextSize(17);
+            caption.setHint(LocaleController.getString(R.string.AddCaption));
+            caption.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            caption.setMaxLines(5);
+            caption.setMinHeight(dp(48));
+            caption.setText(initialCaption == null ? "" : initialCaption);
+            caption.setPadding(dp(12), dp(8), dp(12), dp(8));
+            caption.setBackground(null);
+            caption.setSaveEnabled(false);
+            if (Build.VERSION.SDK_INT >= 26) {
+                caption.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                caption.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            }
+            if (Build.VERSION.SDK_INT >= 29) caption.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+            panel.addView(caption, new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1));
+            ChatActivityEnterView.SendButton sendButton = new ChatActivityEnterView.SendButton(activity, R.drawable.send_plane_24, resourcesProvider, true) {
+                @Override public boolean isOpen() { return true; }
+                @Override public boolean isInactive() { return false; }
+                @Override public boolean shouldDrawBackground() { return true; }
+                @Override public int getFillColor() { return Theme.getColor(Theme.key_chat_editMediaButton, resourcesProvider); }
+            };
+            sendButton.setCircleSize(dp(52), dp(38));
+            sendButton.setContentDescription(LocaleController.getString(R.string.Send));
+            sendButton.setFocusable(true);
+            sendButton.setOnClickListener(v -> {
+                if (captionChanged != null) captionChanged.accept(caption.getText().toString());
+                dialog.dismiss();
+                send.run();
+            });
+            panel.addView(sendButton, new LinearLayout.LayoutParams(dp(56), dp(56)));
+            root.addView(panel, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        } else caption = null;
+
+        dialog.setContentView(root);
+        dialog.setOnShowListener(d -> {
+            if (window != null) window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        });
+        dialog.setOnDismissListener(d -> {
+            // UI drops its borrowed bitmap reference; host retains/deallocates verified snapshot custody.
+            image.clearBitmap();
+            if (caption != null) {
+                if (captionChanged != null) captionChanged.accept(caption.getText().toString());
+                caption.setText("");
+            }
+            if (closed != null) closed.run();
+        });
+        return dialog;
+    }
+
+    /**
+     * Pure local PhotoViewer viewport: original center-fit aspect geometry and bounded pan/zoom math,
+     * without an ImageReceiver, media controller, remote documents, editor or fabricated actions.
+     */
+    private static final class LoomLocalPhotoCanvas extends View {
+        private Bitmap bitmap;
+        private final Paint imagePaint = new Paint(bitmapPaint);
+        private final RectF target = new RectF();
+        private final android.view.ScaleGestureDetector scaleDetector;
+        private final android.view.GestureDetector gestureDetector;
+        private float scale = 1f, dx, dy;
+        LoomLocalPhotoCanvas(Context context, Bitmap bitmap) {
+            super(context);
+            this.bitmap = bitmap;
+            scaleDetector = new android.view.ScaleGestureDetector(context, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(android.view.ScaleGestureDetector detector) {
+                    scale = Math.max(1f, Math.min(3f, scale * detector.getScaleFactor()));
+                    clampTranslation();
+                    invalidate();
+                    return true;
+                }
+            });
+            gestureDetector = new android.view.GestureDetector(context, new android.view.GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onScroll(MotionEvent a, MotionEvent b, float distanceX, float distanceY) {
+                    if (scaleDetector.isInProgress()) return true;
+                    dx -= distanceX; dy -= distanceY;
+                    clampTranslation();
+                    invalidate();
+                    return true;
+                }
+                @Override public boolean onDoubleTap(MotionEvent e) {
+                    scale = scale > 1f ? 1f : 2f;
+                    clampTranslation();
+                    invalidate();
+                    return true;
+                }
+            });
+        }
+        private float fitScale() {
+            return bitmap == null ? 0f : Math.min((float) getWidth() / bitmap.getWidth(), (float) getHeight() / bitmap.getHeight());
+        }
+        private void clampTranslation() {
+            if (bitmap == null) return;
+            float w = bitmap.getWidth() * fitScale() * scale, h = bitmap.getHeight() * fitScale() * scale;
+            float maxX = Math.max(0, (w - getWidth()) / 2f), maxY = Math.max(0, (h - getHeight()) / 2f);
+            dx = Math.max(-maxX, Math.min(maxX, dx));
+            dy = Math.max(-maxY, Math.min(maxY, dy));
+        }
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            clampTranslation();
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            if (bitmap == null || bitmap.isRecycled()) return;
+            float w = bitmap.getWidth() * fitScale() * scale, h = bitmap.getHeight() * fitScale() * scale;
+            target.set((getWidth() - w) / 2f + dx, (getHeight() - h) / 2f + dy,
+                    (getWidth() + w) / 2f + dx, (getHeight() + h) / 2f + dy);
+            canvas.drawBitmap(bitmap, null, target, imagePaint);
+        }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            scaleDetector.onTouchEvent(event);
+            gestureDetector.onTouchEvent(event);
+            return true;
+        }
+        void clearBitmap() { bitmap = null; invalidate(); }
+    }
+
     public PhotoViewer() {
         blackPaint.setColor(0xff000000);
         videoFrameBitmapPaint.setColor(0xffffffff);

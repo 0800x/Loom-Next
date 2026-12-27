@@ -69,7 +69,7 @@ public final class MlsCustodyTest {
                 MlsCustody.Snapshot pending=m.snapshot();try(MlsCustody.Outbox item=m.listOutbox().get(0)){
                     m.acknowledge(pending,item,null,null,2);assertEquals(pending.generation,m.snapshot().generation);assertEquals(1,m.cursor(group));
                 }
-                byte[] cat=m.catalogue(group);m.echo(m.snapshot(),group,2,"op_3",cat,messageTls);assertEquals(2,m.cursor(group));
+                byte[] cat=m.catalogue(group);refuses(()->m.echo(m.snapshot(),group,2,"op_3",cat,new byte[]{1,2,3}));assertEquals(1,m.cursor(group));m.echo(m.snapshot(),group,2,"op_3",cat,messageTls);assertEquals(2,m.cursor(group));
                 assertEquals("private-message-secret-abc",new String(m.history(group,0,10).get(0).payload,StandardCharsets.UTF_8));
                 refuses(()->m.markRead(group,3));m.markRead(group,2);
             }

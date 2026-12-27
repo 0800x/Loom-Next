@@ -1857,6 +1857,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private org.telegram.ui.ChatActivity.LoomDeliveryState loomDeliveryState = org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
     private int loomBubbleType = MessageDrawable.TYPE_TEXT;
     private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
+    private Bitmap loomPhotoBitmap;
+    private Runnable loomPhotoAction;
+    private int loomPhotoWidth, loomPhotoHeight;
+    private final Paint loomPhotoPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF loomPhotoRect = new RectF();
+    private final Path loomPhotoClip = new Path();
     private Drawable loomAttachmentIcon;
     private CharSequence loomAttachmentDisplay = "";
     private org.telegram.ui.ChatActivity.LoomReplyRow loomReply;
@@ -1888,6 +1894,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
         loomAttachment = attachment;
+        loomPhotoBitmap = null;
+        loomPhotoAction = null;
+        loomPhotoWidth = loomPhotoHeight = 0;
+        loomPhotoRect.setEmpty();
         loomPinnedTop = loomPinnedBottom = false;
         loomDeliveryState = org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
         loomReply = null;
@@ -1933,6 +1943,31 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         invalidate();
     }
 
+    /** Verified local bitmap is exposed only when the host enables its authenticated photo path. */
+    /** Read-only presentation evidence; never returns photo bytes or a capability. */
+    public boolean hasLoomPhotoPreview() {
+        return loomPresentation && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap);
+    }
+
+    public void setLoomPhotoAction(Runnable onPhoto, boolean photoSupported) {
+        if (!loomPresentation) throw new IllegalStateException("Loom presentation only");
+        if (loomAttachment != null && loomAttachment.kind == org.telegram.ui.ChatActivity.LoomAttachmentKind.PHOTO) {
+            loomPhotoBitmap = photoSupported && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomAttachment.preview) ? loomAttachment.preview : null;
+            loomPhotoAction = photoSupported ? onPhoto : null;
+            loomAttachmentIcon = loomPhotoBitmap == null ? getContext().getDrawable(R.drawable.msg_gallery).mutate() : null;
+            if (loomPhotoAction != null) {
+                setOnClickListener(v -> { if (loomPhotoAction != null) loomPhotoAction.run(); });
+                setFocusable(true);
+            } else {
+                setOnClickListener(null);
+                setClickable(false);
+            }
+            updateLoomCellDescription();
+            requestLayout();
+            invalidate();
+        }
+    }
+
     /** Authentic quote metadata projected by the verified Loom conversation store. */
     public void setLoomReply(org.telegram.ui.ChatActivity.LoomReplyRow reply, Runnable onOpenReply) {
         if (!loomPresentation) throw new IllegalStateException("Loom presentation cell only");
@@ -1950,7 +1985,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private void updateLoomCellDescription() {
         String quote = loomReply == null ? "" : LocaleController.getString(R.string.AccDescrReplying) + " "
                 + loomReply.sender + ": " + loomReply.preview + ". ";
-        setContentDescription(quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + loomText
+        String photoAction = loomPhotoAction == null ? "" : LocaleController.getString(R.string.Open) + ". ";
+        setContentDescription(quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + loomText
                 + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
                 + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
     }
@@ -1962,7 +1998,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomPinnedTop = pinnedTop;
         loomPinnedBottom = pinnedBottom;
         // The normal ChatMessageCell uses the tail-less media bubble drawable for pinned-bottom text.
-        int type = pinnedBottom ? MessageDrawable.TYPE_MEDIA : MessageDrawable.TYPE_TEXT;
+        int type = pinnedBottom || loomPhotoBitmap != null ? MessageDrawable.TYPE_MEDIA : MessageDrawable.TYPE_TEXT;
         if (loomBubble == null || type != loomBubbleType) {
             loomBubbleType = type;
             loomBubble = new MessageDrawable(type, loomOutgoing, false, resourcesProvider);
@@ -2044,12 +2080,24 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomTextPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
         loomMetaPaint.set(Theme.chat_timePaint);
         loomMetaPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText));
-        int iconWidth = loomAttachment == null ? 0 : dp(34);
+        boolean photo = org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap);
+        int iconWidth = loomAttachment == null || photo ? 0 : dp(34);
         int available = Math.max(1, Math.min(width - dp(16), Math.round(width * .78f)) - dp(36) - iconWidth);
-        String content = loomAttachment == null ? loomText : loomAttachmentDisplay + (loomText.isEmpty() ? "" : "\n" + loomText);
+        String content = loomAttachment == null || photo ? loomText
+                : loomAttachmentDisplay + (loomPhotoAction == null ? "" : "\n" + LocaleController.getString(R.string.Open))
+                + (loomText.isEmpty() ? "" : "\n" + loomText);
+        loomPhotoWidth = loomPhotoHeight = 0;
+        if (photo) {
+            // Same original ChatMessageCell media sizing constraints and aspect-preserving canvas geometry.
+            int maxWidth = Math.max(1, Math.min(available, dp(320)));
+            int maxHeight = dp(360);
+            float fit = Math.min((float) maxWidth / loomPhotoBitmap.getWidth(), (float) maxHeight / loomPhotoBitmap.getHeight());
+            loomPhotoWidth = Math.max(1, Math.round(loomPhotoBitmap.getWidth() * fit));
+            loomPhotoHeight = Math.max(1, Math.round(loomPhotoBitmap.getHeight() * fit));
+        }
         CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
-        int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()) + loomDeliveryIconWidth())));
+        int target = Math.max(loomPhotoWidth, Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()) + loomDeliveryIconWidth()))));
         loomReplyHeight = 0;
         loomReplyNameLayout = loomReplyPreviewLayout = null;
         if (loomReply != null) {
@@ -2082,7 +2130,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .setIncludePad(false).setLineSpacing(0, 1).build();
         loomBubbleWidth = textWidth + dp(36) + iconWidth;
-        setMeasuredDimension(width, loomReplyHeight + Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32))
+        int textHeight = photo && loomText.isEmpty() ? 0 : loomTextLayout.getHeight();
+        int photoHeight = photo ? loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6)) : 0;
+        setMeasuredDimension(width, loomReplyHeight + photoHeight
+                + Math.max(textHeight, loomAttachment == null || photo ? 0 : dp(32))
                 + dp(34 - (loomPinnedTop ? 1 : 0) - (loomPinnedBottom ? 1 : 0)));
     }
 
@@ -2095,7 +2146,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomBubble.setTop(0, getWidth(), getHeight(), loomPinnedTop, loomPinnedBottom);
         loomBubble.setBounds(left, top, right, bottom);
         loomBubble.draw(canvas);
-        int textLeft = left + dp(loomOutgoing || loomPinnedBottom ? 13 : 20);
+        int textLeft = left + dp(loomOutgoing || loomPinnedBottom || loomPhotoBitmap != null ? 13 : 20);
         int textTop = top + dp(9);
         if (loomReply != null && loomReplyLine != null && loomReplyNameLayout != null && loomReplyPreviewLayout != null) {
             // The upstream ReplyMessageLine's pure flat-color rendering, not account-backed check().
@@ -2110,6 +2161,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             canvas.restore();
             textTop += loomReplyHeight;
         } else loomReplyRect.setEmpty();
+        if (org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap) && loomPhotoWidth > 0 && loomPhotoHeight > 0) {
+            // Existing ChatMessageCell photo-bubble proportions, original shared bubble corner radius.
+            // Draw only the decoded local Bitmap, never ImageReceiver remote paths or capability URLs.
+            loomPhotoRect.set(textLeft, textTop, textLeft + loomPhotoWidth, textTop + loomPhotoHeight);
+            loomPhotoClip.reset();
+            float radius = dp(Math.max(4, Math.min(16, SharedConfig.bubbleRadius)));
+            loomPhotoClip.addRoundRect(loomPhotoRect, radius, radius, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(loomPhotoClip);
+            canvas.drawBitmap(loomPhotoBitmap, null, loomPhotoRect, loomPhotoPaint);
+            canvas.restore();
+            textTop += loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6));
+        } else loomPhotoRect.setEmpty();
         if (loomAttachmentIcon != null) {
             loomAttachmentIcon.setColorFilter(new PorterDuffColorFilter(loomTextPaint.getColor(), PorterDuff.Mode.SRC_IN));
             loomAttachmentIcon.setBounds(textLeft, textTop + dp(3), textLeft + dp(24), textTop + dp(27));
@@ -2118,7 +2182,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         canvas.save();
         canvas.translate(textLeft, textTop);
-        loomTextLayout.draw(canvas);
+        if (loomPhotoHeight == 0 || !loomText.isEmpty()) loomTextLayout.draw(canvas);
         canvas.restore();
         int deliveryWidth = loomDeliveryIconWidth();
         String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, Math.max(1, loomBubbleWidth - dp(36) - deliveryWidth), TextUtils.TruncateAt.END).toString();

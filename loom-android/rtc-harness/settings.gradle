@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    plugins { id 'com.android.library' version '9.5.2' }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'LoomDirectRtcEngineering'
+for (name in ['node-transport','node-identity','device-auth','session-core','call-signaling','rtc-direct']) {
+    include ":$name"
+    project(":$name").projectDir = file("../$name")
+}
+// Runtime dependency may be referenced by session-core as MLS orchestration is
+// merged independently. No MLS native library is loaded by the call tests.
+if (file('../mls-native').isDirectory()) {
+    include ':mls-native'
+    project(':mls-native').projectDir = file('../mls-native')
+}

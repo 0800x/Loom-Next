@@ -2,6 +2,7 @@ package io.loom.next.session;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
 import android.os.Handler;
 import android.net.Uri;
 import android.os.Looper;
@@ -40,13 +41,16 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             this.address=address;this.displayName=displayName;this.conversationId=conversationId;this.blocked=blocked;
         }
     }
+    public enum AttachmentKind { FILE,PHOTO }
     public enum AttachmentState { AVAILABLE,TRANSFERRING,FAILED,SAVED,UNAVAILABLE }
     /** Presentation metadata only: no capability URL, file key or raw content. */
     public static final class AttachmentRow {
         public final String displayName,status;public final long sizeBytes;public final AttachmentState state;
         public final int progressPercent;
-        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status){
-            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;
+        public final AttachmentKind kind;public final Bitmap preview;public final String mime;
+        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status){this(displayName,sizeBytes,state,progressPercent,status,AttachmentKind.FILE,null,null);}
+        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime){
+            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;this.kind=kind;this.preview=preview;this.mime=mime;
         }
     }
     /** Local, verified quoted-message projection. The targetId is an opaque
@@ -77,6 +81,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         default void openOwnProfileEditor(String displayName) {}
         default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
         default void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error) {}
+        default void photoSelected(String conversation,String requestId,AttachmentRow photo) {}
     }
     private final Activity activity;
     private final DiscoveryVerifier.Verified node;
@@ -88,6 +93,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private MediaDraftStore mediaStore;
     private LoomFileTransfers.Binding binding;
     private final java.util.HashMap<String,AttachmentState> exportStates=new java.util.HashMap<>();
+    private final java.util.LinkedHashMap<String,Bitmap> photoPreviews=new java.util.LinkedHashMap<>(8,0.75f,true);
+    private final java.util.HashSet<String> photoLoading=new java.util.HashSet<>(),photoFailed=new java.util.HashSet<>();
+    private boolean photoCacheAttempted;
     // A process-global serialized worker ensures an activity being recreated cannot
     // race its replacement's encrypted store snapshot. Old operations may finish,
     // but no new controller reads until the previous mutation is durably complete.
@@ -109,6 +117,17 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             @Override public void changed(){submit(()->safeRender(null));}
             @Override public void ready(String id,String conversation){submit(()->queueUploaded(id,conversation));}
             @Override public void transferError(String conversation){submit(()->safeRender(label(R.string.loom_file_failed)));}
+            @Override public void photoSelected(String conversation,String requestId,LoomFileTransfers.PhotoSelection selection){
+                ui(()->view.photoSelected(conversation,requestId,selection==null?null:new AttachmentRow(selection.name,selection.size,
+                    AttachmentState.AVAILABLE,-1,"",AttachmentKind.PHOTO,selection.preview,selection.mime)));
+            }
+            @Override public void photoPreview(String conversation,String messageId,Bitmap preview){submit(()->{
+                photoLoading.remove(messageId);
+                if(!conversation.equals(selected))return;
+                if(preview==null)photoFailed.add(messageId);
+                else {photoFailed.remove(messageId);rememberPhoto(messageId,preview);}
+                safeRender(preview==null?label(R.string.loom_photo_preview_failed):null);
+            });}
             @Override public void exportResult(String conversation,String messageId,boolean accepted){submit(()->{
                 setExportState(messageId,accepted?AttachmentState.SAVED:AttachmentState.FAILED);
                 safeRender(accepted?null:label(R.string.loom_file_export_failed));
@@ -126,6 +145,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         if(binding==null)binding=new LoomFileTransfers.Binding(session);else binding.require(session);
         if(store==null)store=new EncryptedChatStore(activity,session);
         if(mediaStore==null){try{mediaStore=new MediaDraftStore(activity,session);}catch(Exception ignored){}}
+        if(!photoCacheAttempted){photoCacheAttempted=true;try{files.attachPhotoCache(new PhotoCipherCache(activity,session));}catch(Exception ignored){}}
         return store;
     }
     private ChatApi api(AccountEnrollment.DeviceContext context){return new ChatApi(node,pin,context.session,context.signingSeed);}
@@ -156,7 +176,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     }
     private boolean local(String address){try{return address!=null&&address.equals(address(address));}catch(Exception e){return false;}}
     public boolean attachmentsAllowed(){return files.available();}
-    public void refreshChats(){selected=null;synchronize();}
+    public void refreshChats(){selected=null;submit(()->{photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
     public void refreshContacts(){contactsOpen=true;selected=null;submit(()->{try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
     public void closeContacts(){contactsOpen=false;}
     public void refreshMessages(String conversationId){selected=conversationId;synchronize();}
@@ -284,8 +304,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         ui(()->view.navigateToConversation(conversation.id,peer.displayName));
     }
     public void openChat(String conversationId){
-        selected=conversationId;
+        boolean changed=!java.util.Objects.equals(selected,conversationId);selected=conversationId;
         submit(()->{
+            if(changed){photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
                 store(context.session);JSONObject c=store.conversation(conversationId);
                 if(c==null)throw new SecurityException("Unknown conversation");
@@ -350,6 +371,57 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }
         });
     }
+    public void preparePhoto(String conversation,Uri source,String requestId){
+        if(closed)return;
+        // Synchronous reservation makes cancellation effective before the worker
+        // is ever scheduled; a stale queued selection cannot reopen a URI.
+        files.reservePhoto(requestId);
+        submit(()->{try{
+            if(!files.photoRequested(requestId))return;
+            store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);
+            if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)
+                throw new SecurityException("Verified conversation and photo custody required");
+            files.preparePhoto(binding,conversation,requestId,source);
+        }catch(Exception e){files.cancelPhoto(requestId);ui(()->view.photoSelected(conversation,requestId,null));}});
+    }
+    public void cancelPreparedPhoto(String requestId){files.cancelPhoto(requestId);}
+    public void sendPreparedPhoto(String conversation,String requestId,String caption){
+        if(!active||closed){files.cancelPhoto(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));return;}
+        submit(()->{try{
+            store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);
+            if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)
+                throw new SecurityException("Verified conversation and photo custody required");
+            files.stagePreparedPhoto(binding,conversation,requestId,caption);
+        }catch(Exception e){files.cancelPhoto(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));}});
+    }
+    public void requestPhotoPreview(String conversation,String messageId){
+        if(closed||!active||!conversation.equals(selected)||messageId==null||messageId.startsWith("draft:"))return;
+        submit(()->{
+            try{
+                if(!conversation.equals(selected)||photoPreviews.containsKey(messageId)||!photoLoading.add(messageId))return;
+                store(enrollment.localSessionForCustody());JSONObject message=store.message(messageId),c=store.conversation(conversation);
+                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
+                    throw new SecurityException("Unknown verified photo");
+                String content=message.getString("text");
+                try(VerifiedFileAttachment pic=VerifiedFileAttachment.parseMedia(content,node.authority)){
+                    if(pic.kind()!=VerifiedFileAttachment.Kind.PHOTO)throw new SecurityException("Not a photo message");
+                }
+                photoFailed.remove(messageId);safeRender(null);
+                files.previewPhoto(binding,conversation,messageId,content);
+            }catch(Exception e){photoLoading.remove(messageId);photoFailed.add(messageId);safeRender(label(R.string.loom_photo_preview_failed));}
+        });
+    }
+    private void rememberPhoto(String id,Bitmap preview){
+        photoPreviews.put(id,preview);
+        while(photoPreviews.size()>3)photoPreviews.remove(photoPreviews.keySet().iterator().next());
+    }
+    private void retainSentPhoto(MediaDraftStore.Draft draft,JSONObject message)throws Exception{
+        if(!draft.photo||message==null)return;
+        String rowId=message.getString("id");byte[] ciphertext=null;
+        try{ciphertext=mediaStore.ciphertext(draft);files.cacheQueuedPhoto(binding,rowId,ciphertext,draft.clearBytes);}
+        catch(Exception ignored){}finally{if(ciphertext!=null)java.util.Arrays.fill(ciphertext,(byte)0);}
+        Bitmap preview=photoPreviews.remove("draft:"+draft.id);if(preview!=null)rememberPhoto(rowId,preview);
+    }
     public void sendAttachment(String conversationId,Uri source,String fileName,long declared,String caption){
         if(!active||closed){ui(()->view.fileDraftFinished(conversationId,false,false,label(R.string.loom_chat_connection_error)));return;}
         submit(()->{
@@ -371,14 +443,14 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
             store(context.session);MediaDraftStore.Draft draft=draft(id);
             if(draft==null||draft.content==null||!conversation.equals(draft.conversation))return;
-            try(VerifiedFileAttachment file=VerifiedFileAttachment.parse(draft.content,node.authority)){
-                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name))throw new SecurityException("File draft does not match verified descriptor");
+            try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(draft.content,node.authority)){
+                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name)||draft.photo!=(file.kind()==VerifiedFileAttachment.Kind.PHOTO)||draft.photo&&(!draft.mime.equals(file.mime())||draft.width!=file.width()||draft.height!=file.height()))throw new SecurityException("Media draft does not match verified descriptor");
             }
             JSONObject existing=store.outgoing(id);
             if(existing!=null){
                 if(!conversation.equals(existing.getString("conversation"))||!draft.content.equals(existing.getString("text")))
                     throw new SecurityException("File draft client identifier reused");
-                mediaStore.complete(id);safeRender(null);return;
+                retainSentPhoto(draft,existing);mediaStore.complete(id);safeRender(null);return;
             }
             JSONObject c=store.conversation(conversation);
             if(c==null)throw new SecurityException("Unknown conversation");
@@ -391,7 +463,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
             if(!draft.content.equals(canonical))throw new SecurityException("Attachment document changed");
             store.queue(conversation,pending.clientId,pending.ciphertext,header.signature,canonical,pending.deviceSet,null,draft.createdAt);
-            queued=true;mediaStore.complete(id);safeRender(null);flush(api,own,context);safeRender(null);
+            queued=true;retainSentPhoto(draft,store.outgoing(id));mediaStore.complete(id);safeRender(null);flush(api,own,context);safeRender(null);
         }catch(Exception e){
             if(!queued&&mediaStore!=null)try{mediaStore.setFailed(id,true);}catch(Exception ignored){}
             safeRender(label(R.string.loom_file_failed));
@@ -432,7 +504,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 if(message==null||!conversation.equals(message.getString("conversation")))
                     throw new SecurityException("Unknown authenticated file");
                 String content=message.getString("text");
-                try(VerifiedFileAttachment ignored=VerifiedFileAttachment.parse(content,node.authority)){}
+                try(VerifiedFileAttachment ignored=VerifiedFileAttachment.parseMedia(content,node.authority)){}
                 setExportState(messageId,AttachmentState.TRANSFERRING);safeRender(null);
                 files.export(binding,conversation,messageId,content,destination);
             }catch(Exception e){setExportState(messageId,AttachmentState.FAILED);safeRender(label(R.string.loom_file_export_failed));}
@@ -487,10 +559,13 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 if(projected==null)continue; // original Flutter controls are not chat bubbles
                 AttachmentRow attachment=null;
                 if(raw.startsWith(VerifiedFileAttachment.PREFIX)){
-                    try(VerifiedFileAttachment file=VerifiedFileAttachment.parse(raw,node.authority)){
+                    try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(raw,node.authority)){
                         AttachmentState state=exportStates.get(mid);
                         if(state==null)state=AttachmentState.AVAILABLE;
-                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state));
+                        boolean photo=file.kind()==VerifiedFileAttachment.Kind.PHOTO;
+                        if(photo&&photoLoading.contains(mid))state=AttachmentState.TRANSFERRING;
+                        else if(photo&&photoFailed.contains(mid)&&state==AttachmentState.AVAILABLE)state=AttachmentState.FAILED;
+                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state),photo?AttachmentKind.PHOTO:AttachmentKind.FILE,photo?photoPreviews.get(mid):null,file.mime());
                         projected=file.caption();
                     }catch(IllegalArgumentException|SecurityException ignored){}
                 }
@@ -504,7 +579,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             for(MediaDraftStore.Draft draft:drafts){
                 if(!conversation.equals(draft.conversation)||store.outgoing(draft.id)!=null)continue;
                 AttachmentState state=draft.failed?AttachmentState.FAILED:AttachmentState.TRANSFERRING;
-                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued));
+                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued),draft.photo?AttachmentKind.PHOTO:AttachmentKind.FILE,draft.photo?photoPreviews.get("draft:"+draft.id):null,draft.mime);
                 if(draft.createdAt>=latest){latest=draft.createdAt;preview=label(R.string.loom_content_attachment)+" "+draft.name;}
                 if(conversation.equals(id))visible.add(new MessageRow("draft:"+draft.id,draft.caption,draft.createdAt,true,draft.failed?Status.FAILED:Status.QUEUED,attachment));
             }
@@ -600,9 +675,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
              .setPositiveButton(R.string.loom_chat_revoke,(d,w)->submit(()->{
                  try{
                      files.revokeAuthorization();
-                     try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
-                         api.revokeCurrentDevice();enrollment.finishSignOut(context.session.deviceId);
-                     }
+                     enrollment.revokeCurrentDevice(node,pin);
                      ui(()->{view.clearSensitiveState();signedOut.run();});
                  }catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
              }))

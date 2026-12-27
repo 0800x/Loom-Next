@@ -1,0 +1,2 @@
+/* HOST TEST ONLY: desktop SQLite/JCE adapter, never included in an Android APK. SPDX-License-Identifier: GPL-3.0-only */
+package android.util;public final class Base64{public static final int DEFAULT=0,NO_WRAP=2;public static byte[] decode(String b,int flags){return java.util.Base64.getDecoder().decode(b); }public static String encodeToString(byte[] b,int flags){return java.util.Base64.getEncoder().encodeToString(b);}}

@@ -1,0 +1,14 @@
+// Isolated real MLS worker. Never link to the genuine Telegram-derived app until
+// Android custody/native ABI and full lifecycle/transport acceptance pass.
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.group.session'
+    compileSdk 36
+    defaultConfig { minSdk 24 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError true }
+}
+dependencies {
+    api project(':session-core')
+    api project(':mls-native')
+}

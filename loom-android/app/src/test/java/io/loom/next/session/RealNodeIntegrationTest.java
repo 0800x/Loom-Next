@@ -178,6 +178,37 @@ public class RealNodeIntegrationTest {
         }finally{Arrays.fill(source,(byte)0);}
     }
 
+    private static void photoRoundTrip(DiscoveryVerifier.Verified node,Person alice,Person bob,
+            ChatApi aliceChat,ChatApi bobChat,ChatApi.Peer aliceOwn,ChatApi.Peer bobPeer,
+            ChatApi.Peer bobOwn,ChatApi.Peer alicePeer,String conversation)throws Exception{
+        byte[] source=java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        try(MediaCipher.Sealed sealed=MediaCipher.encrypt(source);
+                FileAttachmentApi upload=new FileAttachmentApi(node,node.nodeId,alice.session,alice.signing);
+                FileAttachmentApi download=new FileAttachmentApi(node,node.nodeId,bob.session,bob.signing)){
+            byte[] encrypted=sealed.ciphertext();
+            try{
+                FileAttachmentApi.Receipt receipt=upload.upload(conversation,encrypted,source.length);
+                String content=VerifiedFileAttachment.encodePhoto("عکس واقعی",receipt.url,node.authority,sealed,"image/png",1,1);
+                String id=UUID.randomUUID().toString();
+                ChatApi.PendingMessage pending=aliceChat.prepareText(conversation,aliceOwn,bobPeer,content,id,null);
+                ChatApi.SendReceipt send=aliceChat.send(pending);
+                assertEquals(send.messageId,aliceChat.send(ChatApi.PendingMessage.restore(new JSONObject(pending.toJson().toString()))).messageId);
+                ChatApi.Event received=awaitEvent(bobChat,"message.created",id);
+                assertFalse(received.payload.toString().contains(receipt.url));
+                assertFalse(received.payload.toString().contains("image/png"));
+                String decoded=bobChat.decryptText(received,bobOwn,alicePeer,bob.agreement);
+                assertEquals(content,decoded);assertThrows(SecurityException.class,()->VerifiedFileAttachment.parse(decoded,node.authority));
+                try(VerifiedFileAttachment photo=VerifiedFileAttachment.parseMedia(decoded,node.authority)){
+                    assertEquals(VerifiedFileAttachment.Kind.PHOTO,photo.kind());assertEquals("image/png",photo.mime());
+                    assertEquals(1,photo.width());assertEquals(1,photo.height());
+                    byte[] actual=download.download(photo);
+                    try{assertArrayEquals(encrypted,actual);byte[] clear=MediaCipher.decrypt(photo,actual);try{assertArrayEquals(source,clear);}finally{Arrays.fill(clear,(byte)0);}}
+                    finally{Arrays.fill(actual,(byte)0);}
+                }
+            }finally{Arrays.fill(encrypted,(byte)0);}
+        }finally{Arrays.fill(source,(byte)0);}
+    }
+
     /** Actual signed own-profile traffic against the isolated original server.
      * Raw request seam below is test-only setup of an existing avatar; the public
      * production API intentionally does not expose arbitrary image upload. */
@@ -272,6 +303,7 @@ public class RealNodeIntegrationTest {
                 awaitEvent(aliceChat,"message.read",clientId);
                 replyRoundTrip(alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation,clientId,plaintext,receipt,incoming);
                 fileRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
+                photoRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
                 bobChat.revokeCurrentDevice();
                 assertEquals(0,aliceChat.resolvePeer(bob.session.address).devices.size());
                 assertNotEquals(restored.deviceSet,ChatApi.deviceSet(aliceOwn,aliceChat.resolvePeer(bob.session.address)));

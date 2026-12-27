@@ -2606,6 +2606,12 @@ public class ChatActivity extends BaseFragment implements
         void closed(ChatActivity screen, String loomConversationId);
         default boolean supportsAttachments(ChatActivity screen, String conversationId) { return false; }
         default void requestAttachment(ChatActivity screen, String conversationId) {}
+        default boolean supportsPhotos(ChatActivity screen, String conversationId) { return false; }
+        default void requestAttachment(ChatActivity screen, String conversationId, LoomAttachmentKind kind) {
+            if (kind == LoomAttachmentKind.FILE) requestAttachment(screen, conversationId);
+            else throw new IllegalStateException("Loom photo selection not supported");
+        }
+        default void requestPhotoPreview(ChatActivity screen, String conversationId, String messageId) {}
         default void sendAttachment(ChatActivity screen, String conversationId, String caption) {}
         default void clearAttachment(ChatActivity screen, String conversationId) {}
         default void downloadAttachment(ChatActivity screen, String conversationId, String messageId) {}
@@ -2631,19 +2637,42 @@ public class ChatActivity extends BaseFragment implements
         return value.isEmpty() || value.equals(".") || value.equals("..") ? LocaleController.getString(R.string.Files) : value;
     }
 
+    public enum LoomAttachmentKind { FILE, PHOTO }
+
+    /** Preview bitmap must already be an authenticated/local, bounded immutable snapshot. UI never owns its recycling. */
+    public static boolean validLoomPhotoPreview(Bitmap bitmap) {
+        return bitmap != null && !bitmap.isRecycled() && !bitmap.isMutable()
+                && bitmap.getConfig() == Bitmap.Config.ARGB_8888
+                && bitmap.getWidth() > 0 && bitmap.getHeight() > 0
+                && bitmap.getWidth() <= 1024 && bitmap.getHeight() <= 1024
+                && (long) bitmap.getWidth() * bitmap.getHeight() <= 1048576L;
+    }
+
+    private static Bitmap loomBoundPreview(LoomAttachmentKind kind, Bitmap preview) {
+        if (kind == null || (preview != null && (kind != LoomAttachmentKind.PHOTO || !validLoomPhotoPreview(preview))))
+            throw new IllegalArgumentException("Invalid bounded Loom photo presentation");
+        return preview;
+    }
+
     public static final class LoomAttachmentDraft {
         public final String displayName;
         public final long sizeBytes;
         public final boolean busy;
         public final CharSequence status;
+        public final LoomAttachmentKind kind;
+        public final Bitmap preview;
         public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy) {
             this(displayName, sizeBytes, busy, "");
         }
         public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy, CharSequence status) {
+            this(displayName, sizeBytes, busy, status, LoomAttachmentKind.FILE, null);
+        }
+        public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy, CharSequence status, LoomAttachmentKind kind, Bitmap preview) {
             if (sizeBytes < -1) throw new IllegalArgumentException("Invalid file size");
             this.displayName = safeLoomFileName(displayName);
             this.sizeBytes = sizeBytes; this.busy = busy;
             this.status = status == null ? "" : status.toString();
+            this.kind = kind; this.preview = loomBoundPreview(kind, preview);
         }
     }
 
@@ -2654,12 +2683,19 @@ public class ChatActivity extends BaseFragment implements
         public final State state;
         public final int progressPercent;
         public final CharSequence status;
+        public final LoomAttachmentKind kind;
+        public final Bitmap preview;
         public LoomAttachment(String displayName, long sizeBytes, State state, int progressPercent, CharSequence status) {
+            this(displayName, sizeBytes, state, progressPercent, status, LoomAttachmentKind.FILE, null);
+        }
+        public LoomAttachment(String displayName, long sizeBytes, State state, int progressPercent, CharSequence status,
+                              LoomAttachmentKind kind, Bitmap preview) {
             if (sizeBytes < 0 || state == null || progressPercent < -1 || progressPercent > 100)
                 throw new IllegalArgumentException("Invalid file presentation");
             this.displayName = safeLoomFileName(displayName);
             this.sizeBytes = sizeBytes; this.state = state; this.progressPercent = progressPercent;
             this.status = status == null ? "" : status.toString();
+            this.kind = kind; this.preview = loomBoundPreview(kind, preview);
         }
         public boolean canDownload() {
             return state == State.AVAILABLE || state == State.FAILED || state == State.SAVED;
@@ -2752,6 +2788,7 @@ public class ChatActivity extends BaseFragment implements
     private final HashMap<String, Long> loomStableRowIds = new HashMap<>();
     private long nextLoomStableRowId = 1;
     private org.telegram.ui.Components.ItemOptions loomMessageOptions;
+    private Dialog loomReceivedPhotoDialog;
     private TextView loomChatStatusView;
 
     // Stable presentation IDs exist only within this RecyclerView; never used as API/message IDs.
@@ -2845,6 +2882,37 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    private boolean loomCanOpenPhoto(LoomMessageRow row) {
+        return row != null && row.attachment != null && row.attachment.kind == LoomAttachmentKind.PHOTO
+                && row.attachment.canDownload() && loomChatSource != null
+                && loomChatSource.supportsPhotos(this, loomConversationId());
+    }
+
+    private void dismissLoomReceivedPhoto() {
+        Dialog dialog = loomReceivedPhotoDialog;
+        loomReceivedPhotoDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void openLoomReceivedPhoto(String messageId) {
+        LoomMessageRow row = findLoomMessageRow(messageId);
+        if (!loomCanOpenPhoto(row)) return;
+        if (!validLoomPhotoPreview(row.attachment.preview)) {
+            loomChatSource.requestPhotoPreview(this, loomConversationId(), row.id);
+            return;
+        }
+        Activity activity = getParentActivity();
+        if (activity == null || !AndroidUtilities.isSafeToShow(activity)) return;
+        dismissLoomReceivedPhoto();
+        Dialog dialog = PhotoViewer.createLoomBitmapPreview(activity, getResourceProvider(), row.attachment.preview,
+                row.attachment.displayName, "", null, null, () -> {
+                    LoomMessageRow current = findLoomMessageRow(messageId);
+                    if (loomCanOpenPhoto(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
+                }, () -> { if (loomReceivedPhotoDialog != null && !loomReceivedPhotoDialog.isShowing()) loomReceivedPhotoDialog = null; });
+        loomReceivedPhotoDialog = dialog;
+        try { dialog.show(); } catch (RuntimeException unavailableWindow) { loomReceivedPhotoDialog = null; }
+    }
+
     private boolean loomCanReplyTo(LoomMessageRow row) {
         return row != null && row.canReply && loomChatSource != null && loomChatCanSend
                 && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null
@@ -2880,7 +2948,7 @@ public class ChatActivity extends BaseFragment implements
 
     private boolean openLoomMessageOptions(ChatMessageCell cell, String opaqueId) {
         LoomMessageRow row = findLoomMessageRow(opaqueId);
-        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
+        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
                 || getParentActivity() == null || !AndroidUtilities.isSafeToShow(getParentActivity())) return false;
         dismissLoomMessageOptions();
         // Actual upstream popup and ActionBarMenuSubItem rendering through ItemOptions.
@@ -2893,6 +2961,11 @@ public class ChatActivity extends BaseFragment implements
             options.add(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), () -> selectLoomReply(opaqueId));
         if (!TextUtils.isEmpty(row.text))
             options.add(R.drawable.msg_copy, LocaleController.getString(R.string.Copy), () -> copyLoomMessageText(opaqueId));
+        if (loomCanOpenPhoto(row))
+            options.add(R.drawable.msg_download, LocaleController.getString(R.string.Save), () -> {
+                LoomMessageRow current = findLoomMessageRow(opaqueId);
+                if (loomCanOpenPhoto(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
+            });
         loomMessageOptions = options;
         options.setOnDismiss(() -> { if (loomMessageOptions == options) loomMessageOptions = null; });
         try {
@@ -3023,6 +3096,10 @@ public class ChatActivity extends BaseFragment implements
             loomChatSource.clearAttachment(this, id);
             return;
         }
+        if (draft != null && draft.kind == LoomAttachmentKind.PHOTO && !loomChatSource.supportsPhotos(this, id)) {
+            loomChatSource.clearAttachment(this, id);
+            return;
+        }
         loomAttachmentDraft = loomSupportsAttachments() ? draft : null;
         // A selected file and text-reply draft are mutually exclusive. Never send a combined unsupported action.
         if (loomAttachmentDraft != null && loomPendingReplyTarget == null) loomReplyDraft = null;
@@ -3043,7 +3120,8 @@ public class ChatActivity extends BaseFragment implements
         }
         if (chatActivityEnterView != null) {
             chatActivityEnterView.setLoomSendAllowed(loomChatCanSend);
-            chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomAttachmentDraft);
+            chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomChatSource != null
+                    && loomChatSource.supportsPhotos(this, loomConversationId()), loomAttachmentDraft);
             chatActivityEnterView.setLoomReplyDraft(loomReplyDraft, this::clearLoomReply);
         }
     }
@@ -3135,9 +3213,11 @@ public class ChatActivity extends BaseFragment implements
             } else loomChatSource.sendText(this, loomConversationId(), text);
         });
         chatActivityEnterView.setLoomAttachmentActions(new ChatActivityEnterView.LoomAttachmentActions() {
-            @Override public void pick() {
-                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null)
-                    loomChatSource.requestAttachment(ChatActivity.this, loomConversationId());
+            @Override public void pick() { pick(LoomAttachmentKind.FILE); }
+            @Override public void pick(LoomAttachmentKind kind) {
+                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null
+                        && (kind == LoomAttachmentKind.FILE || loomChatSource.supportsPhotos(ChatActivity.this, loomConversationId())))
+                    loomChatSource.requestAttachment(ChatActivity.this, loomConversationId(), kind);
             }
             @Override public void clear() {
                 if (loomSupportsAttachments() && loomAttachmentDraft != null && !loomAttachmentDraft.busy)
@@ -3979,6 +4059,7 @@ public class ChatActivity extends BaseFragment implements
                 avatarContainer = null;
             }
             dismissLoomMessageOptions();
+            dismissLoomReceivedPhoto();
             loomAttachmentDraft = null;
             loomReplyDraft = null;
             loomPendingReplyTarget = null;
@@ -32170,7 +32251,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onPause() {
-        if (isLoomTransport()) { dismissLoomMessageOptions(); super.onPause(); return; }
+        if (isLoomTransport()) { dismissLoomMessageOptions(); dismissLoomReceivedPhoto(); super.onPause(); return; }
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
@@ -39818,17 +39899,19 @@ public class ChatActivity extends BaseFragment implements
                 LoomMessageRow row = rendered.message;
                 ChatMessageCell cell = (ChatMessageCell) holder.itemView;
                 cell.setLoomMessage(row.text, row.epochMillis, row.outgoing, row.deliveryStatus, row.attachment,
-                        loomSupportsAttachments() && row.attachment != null && row.attachment.canDownload() ? () -> {
+                        loomSupportsAttachments() && row.attachment != null && row.attachment.kind == LoomAttachmentKind.FILE && row.attachment.canDownload() ? () -> {
                             LoomMessageRow current = findLoomMessageRow(row.id);
                             if (loomSupportsAttachments() && current != null && current.attachment != null && current.attachment.canDownload())
                                 loomChatSource.downloadAttachment(ChatActivity.this, loomConversationId(), current.id);
                         } : null);
+                cell.setLoomPhotoAction(loomCanOpenPhoto(row) ? () -> openLoomReceivedPhoto(row.id) : null,
+                        loomChatSource != null && loomChatSource.supportsPhotos(ChatActivity.this, loomConversationId()));
                 cell.setLoomPresentationState(row.deliveryState, rendered.pinnedTop, rendered.pinnedBottom);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
                 cell.setOnLongClickListener(null);
                 cell.setLongClickable(false);
-                if (!TextUtils.isEmpty(row.text) || row.canReply) {
+                if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row)) {
                     cell.setOnLongClickListener(v -> openLoomMessageOptions(cell, row.id));
                     cell.setFocusable(true);
                 }

@@ -20,13 +20,20 @@ public final class VerifiedFileAttachment implements AutoCloseable {
     public static final String PREFIX="\u2063loom.content.v1:";
     public static final int MAX_CONTENT_BYTES=64*1024;
     public static final int MAX_CAPTION_BYTES=32*1024;
-    private final String name,caption;
+    public enum Kind { FILE,PHOTO }
+    private final String name,caption,mime;
+    private final Kind kind;
+    private final int width,height;
     private final URI uri;
     private final int clearBytes;
     private byte[] key;
-    private VerifiedFileAttachment(String name,String caption,URI uri,int size,byte[] key){
-        this.name=name;this.caption=caption;this.uri=uri;this.clearBytes=size;this.key=key;
+    private VerifiedFileAttachment(String name,String caption,URI uri,int size,byte[] key,Kind kind,String mime,int width,int height){
+        this.name=name;this.caption=caption;this.uri=uri;this.clearBytes=size;this.key=key;this.kind=kind;this.mime=mime;this.width=width;this.height=height;
     }
+    public Kind kind(){return kind;}
+    public String mime(){return mime;}
+    public int width(){return width;}
+    public int height(){return height;}
     public String name(){return name;}
     public String caption(){return caption;}
     public int clearBytes(){return clearBytes;}
@@ -51,9 +58,37 @@ public final class VerifiedFileAttachment implements AutoCloseable {
         requireContentSize(content);return content;
     }
 
+    /** Exact original Flutter static image content-v1 descriptor. The caller
+     * has normalized and independently decoded the outgoing bitmap; dimensions
+     * and MIME are checked again against authenticated bytes on reception. */
+    public static String encodePhoto(String caption,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,
+            String mime,int width,int height){
+        if(sealed==null)throw DirectWire.fail("Missing sealed photo draft");
+        requirePhotoInfo(mime,width,height,false);
+        String text=validateCaption(caption);URI url=trustedUri(capabilityUrl,pinnedAuthority);
+        String content=PREFIX+"{\"v\":1,\"text\":"+DirectWire.q(text)+
+            ",\"attachment\":{\"kind\":\"image\",\"url\":"+DirectWire.q(url.toString())+
+            ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
+            ",\"mime\":"+DirectWire.q(mime)+",\"width\":"+width+",\"height\":"+height+"}}";
+        requireContentSize(content);return content;
+    }
+    private static void requirePhotoInfo(String mime,int w,int h,boolean allowUnknown){
+        if(mime!=null&&!mime.equals("image/jpeg")&&!mime.equals("image/png")&&!mime.equals("image/webp"))
+            throw DirectWire.fail("Unsupported static photo MIME");
+        if(!allowUnknown&&mime==null)throw DirectWire.fail("Missing static photo MIME");
+        if(allowUnknown&&w==0&&h==0)return;
+        if(w<1||h<1||w>8192||h>8192||(long)w*h>16000000L)
+            throw DirectWire.fail("Unsupported bounded photo dimensions");
+    }
     /** Allows the optional original reply/forwarded v1 fields, but never a
      * media/control/location combination or an unsupported attachment kind. */
     public static VerifiedFileAttachment parse(String authenticatedContent,String pinnedAuthority){
+        return parseKind(authenticatedContent,pinnedAuthority,false);
+    }
+    public static VerifiedFileAttachment parseMedia(String authenticatedContent,String pinnedAuthority){
+        return parseKind(authenticatedContent,pinnedAuthority,true);
+    }
+    private static VerifiedFileAttachment parseKind(String authenticatedContent,String pinnedAuthority,boolean allowPhoto){
         requireContentSize(authenticatedContent);
         if(!authenticatedContent.startsWith(PREFIX))throw DirectWire.fail("Not a generic media content frame");
         try{
@@ -69,16 +104,40 @@ public final class VerifiedFileAttachment implements AutoCloseable {
                 requireText(reply,"clientId",256,false);requireText(reply,"text",1024,true);requireText(reply,"sender",512,false);
             }
             Map<String,Object> media=object(doc.get("attachment"));
-            only(media,"kind","url","key","bytes","name");
-            if(media.size()!=5||!"file".equals(media.get("kind"))||!(media.get("bytes") instanceof Integer))
-                throw DirectWire.fail("Unsupported file attachment");
-            int size=(Integer)media.get("bytes");
-            MediaCipher.requireClearLength(size);
-            String name=sanitizeName(requireText(media,"name",200,false));
+            if(!(media.get("bytes") instanceof Integer))throw DirectWire.fail("Invalid media length");
+            int size=(Integer)media.get("bytes");MediaCipher.requireClearLength(size);
+            String name,mime=null;int width=0,height=0;Kind kind;
+            if("file".equals(media.get("kind"))){
+                only(media,"kind","url","key","bytes","name");
+                if(media.size()!=5)throw DirectWire.fail("Invalid file descriptor");
+                name=sanitizeName(requireText(media,"name",200,false));kind=Kind.FILE;
+            }else if(allowPhoto&&"image".equals(media.get("kind"))){
+                only(media,"kind","url","key","bytes","name","mime","width","height","animated","sticker","cover32");
+                if(media.containsKey("animated")&&!Boolean.FALSE.equals(media.get("animated"))||
+                   media.containsKey("sticker")&&!Boolean.FALSE.equals(media.get("sticker")))
+                    throw DirectWire.fail("Animated or sticker image is not supported");
+                if(media.containsKey("mime"))mime=requireText(media,"mime",32,false);
+                if(media.containsKey("width")||media.containsKey("height")){
+                    if(!(media.get("width") instanceof Integer)||!(media.get("height") instanceof Integer))
+                        throw DirectWire.fail("Invalid photo dimensions");
+                    width=(Integer)media.get("width");height=(Integer)media.get("height");
+                    if(width<1||height<1)throw DirectWire.fail("Invalid photo dimensions");
+                }
+                requirePhotoInfo(mime,width,height,true);
+                // Original Flutter cover32 is optional. It is not secret-free
+                // independently verified media, so never decode or show it here.
+                if(media.containsKey("cover32")){
+                    String cover=requireText(media,"cover32",8192,false);
+                    if(!cover.matches("[A-Za-z0-9+/_=-]+"))throw DirectWire.fail("Invalid bounded cover metadata");
+                }
+                name=media.containsKey("name")?sanitizeName(requireText(media,"name",200,false)):
+                    ("image/png".equals(mime)?"photo.png":"image/webp".equals(mime)?"photo.webp":"image/jpeg".equals(mime)?"photo.jpg":"photo");
+                kind=Kind.PHOTO;
+            }else throw DirectWire.fail("Unsupported attachment kind");
             String caption=validateCaption((String)doc.get("text"));
             URI uri=trustedUri(requireText(media,"url",1024,false),pinnedAuthority);
             byte[] key=MediaCipher.decodeKey(requireText(media,"key",44,false));
-            return new VerifiedFileAttachment(name,caption,uri,size,key);
+            return new VerifiedFileAttachment(name,caption,uri,size,key,kind,mime,width,height);
         }catch(RuntimeException e){throw DirectWire.fail("Invalid authenticated file descriptor");}
     }
     @SuppressWarnings("unchecked")

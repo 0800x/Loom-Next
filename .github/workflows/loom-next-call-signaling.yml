@@ -1,0 +1,62 @@
+name: Loom Next direct call signalling real Node
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/call-signaling/**'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/GroupApi.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/AccountApi.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/ChatApi.java'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'native/call-signaling/**'
+      - 'scripts/verify-direct-call-signaling.sh'
+      - 'scripts/with-staging-call-node.sh'
+      - 'scripts/staging-call-tls-proxy.mjs'
+      - '.github/workflows/loom-next-call-signaling.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    name: Actual signed call WebSocket (Node ${{ matrix.version }}, no media)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.10.18'
+            pin: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          - version: '0.10.19'
+            pin: f8e6fe326bc33d8ec6da04e8b7a6225cd6849825
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: .staging-call-node
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install original pinned disposable Node
+        run: npm ci --prefix .staging-call-node/services/loom_server
+      - name: Actual signed call WebSocket and pending/RTC metadata
+        run: |
+          set -euo pipefail
+          bash scripts/verify-direct-call-signaling.sh .staging-call-node 2>&1 | tee call-signaling-evidence.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: call-signaling-${{ matrix.version }}-evidence-${{ github.sha }}
+          path: call-signaling-evidence.log
+          if-no-files-found: warn

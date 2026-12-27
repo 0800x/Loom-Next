@@ -1,0 +1,2 @@
+/* HOST TEST ONLY: desktop SQLite/JCE adapter, never included in an Android APK. SPDX-License-Identifier: GPL-3.0-only */
+package android.content; public class ContentValues { public final java.util.Map<String,Object> values=new java.util.LinkedHashMap<>(); public void put(String k,Long v){values.put(k,v);} public void put(String k,byte[] v){values.put(k,v);}public void putNull(String k){values.put(k,null);} }

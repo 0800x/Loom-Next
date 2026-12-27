@@ -1,0 +1,17 @@
+// Isolated direct-call signalling dependency. Not linked into genuine app yet.
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.calls'
+    compileSdk 36
+    defaultConfig { minSdk 24 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError true }
+}
+dependencies {
+    api project(':session-core')
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
+    implementation 'org.slf4j:slf4j-api:2.0.13'
+    // Library trace logs can contain frames; this isolated module uses no-op
+    // logging. Future app integration must verify no competing trace provider.
+    runtimeOnly 'org.slf4j:slf4j-nop:2.0.13'
+}

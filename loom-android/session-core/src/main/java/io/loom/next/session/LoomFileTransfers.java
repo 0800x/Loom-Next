@@ -1,6 +1,7 @@
 package io.loom.next.session;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -25,17 +26,30 @@ import java.util.concurrent.atomic.AtomicReference;
  * scoped durable encrypted staging and network transfers do not depend on the
  * visible chat; explicit signout cancels authorization before credentials change. */
 final class LoomFileTransfers {
-    enum StageResult { ACCEPTED,REJECTED,UNCERTAIN }
+    enum StageResult { ACCEPTED,REJECTED,REJECTED_CONSUMED,UNCERTAIN }
     interface Port {
         void stageResult(String conversation,StageResult result);
         void changed();
         void ready(String draftId,String conversation);
         void transferError(String conversation);
         void exportResult(String conversation,String messageId,boolean accepted);
+        void photoSelected(String conversation,String requestId,PhotoSelection selection);
+        void photoPreview(String conversation,String messageId,Bitmap preview);
+    }
+    static final class PhotoSelection {
+        final String name,mime;final int size,width,height;final Bitmap preview;
+        PhotoSelection(String name,String mime,int size,int width,int height,Bitmap preview){this.name=name;this.mime=mime;this.size=size;this.width=width;this.height=height;this.preview=preview;}
+    }
+    private static final class SelectedPhoto implements AutoCloseable {
+        final Binding binding;final String conversation,requestId,name;
+        final PhotoPreparation.Prepared prepared;final Bitmap preview;
+        SelectedPhoto(Binding binding,String conversation,String requestId,String name,PhotoPreparation.Prepared prepared,Bitmap preview){this.binding=binding;this.conversation=conversation;this.requestId=requestId;this.name=name;this.prepared=prepared;this.preview=preview;}
+        @Override public void close(){prepared.close();}
     }
     static final class Binding {
         private final String node,account,device,identity;
         Binding(AccountApi.Session session){node=session.nodeId;account=session.accountId;device=session.deviceId;identity=session.identityId;}
+        boolean same(Binding other){return other!=null&&node.equals(other.node)&&account.equals(other.account)&&device.equals(other.device)&&identity.equals(other.identity);}
         void require(AccountApi.Session session){
             if(!node.equals(session.nodeId)||!account.equals(session.accountId)||!device.equals(session.deviceId)||!identity.equals(session.identityId))
                 throw new SecurityException("File transfer enrollment changed");
@@ -72,6 +86,12 @@ final class LoomFileTransfers {
     private final Port port;
     private final AtomicBoolean closed=new AtomicBoolean(),revoked=new AtomicBoolean(),resumePending=new AtomicBoolean();
     private final AtomicReference<Operation> localOperation=new AtomicReference<>();
+    private final PhotoSelectionGate requestedPhoto=new PhotoSelectionGate();
+    private static final class PhotoRead {final String requestId;final Operation operation;PhotoRead(String requestId,Operation operation){this.requestId=requestId;this.operation=operation;}}
+    private final AtomicReference<PhotoRead> photoRead=new AtomicReference<>();
+    private final AtomicReference<SelectedPhoto> selectedPhoto=new AtomicReference<>();
+    private final AtomicReference<PhotoCipherCache> photoCache=new AtomicReference<>();
+    private final AtomicBoolean photoCacheCleared=new AtomicBoolean();
     // Process-wide barrier: a prior Activity may still be inside a provider write.
     private static final ProcessExportBarrier EXPORT_BARRIER=new ProcessExportBarrier();
 
@@ -93,22 +113,34 @@ final class LoomFileTransfers {
     }
     /** Activity recreation stops a local file operation; durably staged file
      * transfers can be resumed by the new controller for the same device. */
-    void close(){closed.set(true);Operation op=localOperation.get();if(op!=null)op.cancel();}
+    void close(){closed.set(true);clearPhoto();PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
     /** Explicit signout/recovery must not finish while old plaintext can still
      * be written. Fail without changing account credentials if provider won't stop. */
     void revokeAuthorization()throws IOException{
-        revoked.set(true);Operation op=localOperation.get();if(op!=null)op.cancel();
+        revoked.set(true);clearPhoto();Operation op=localOperation.get();if(op!=null)op.cancel();
         try{
             if(!EXPORT_BARRIER.cancelAndDrain(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
         }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("File export cancellation interrupted");}
+        if(!photoCacheCleared.get()){
+            PhotoCipherCache cache=photoCache.getAndSet(null);
+            try{
+                enrollment.cleanupRevocationScope((nodeId,account,device,identity)->
+                    PhotoCipherCache.clearAuthorized(app.getNoBackupFilesDir(),nodeId,account,device,identity));
+                photoCacheCleared.set(true);
+            }catch(Exception failure){throw new IOException("Photo custody cleanup is incomplete");}
+            finally{if(cache!=null)cache.close();}
+        }
     }
-    private byte[] read(Uri source,long declared)throws IOException{
+    private byte[] read(Uri source,long declared)throws IOException{return read(source,declared,null);}
+    private byte[] read(Uri source,long declared,String photoRequest)throws IOException{
         contentUri(source);
         if(declared>MediaCipher.MAX_CLEAR_BYTES)throw new IOException("Selected file exceeds supported size");
-        int cap=MediaCipher.MAX_CLEAR_BYTES;byte[] buffer=new byte[cap];int length=0;
+        int cap=MediaCipher.MAX_CLEAR_BYTES;byte[] buffer;try{buffer=new byte[cap];}catch(OutOfMemoryError exhausted){throw new IOException("Insufficient memory for selected file");}int length=0;
         Operation op=beginLocal();
+        PhotoRead reading=photoRequest==null?null:new PhotoRead(photoRequest,op);
+        if(reading!=null){photoRead.set(reading);if(!photoRequested(photoRequest))op.cancel();}
         try(Operation ignored=op){
-            ParcelFileDescriptor descriptor=app.getContentResolver().openFileDescriptor(source,"r",op.signal);
+            op.check();ParcelFileDescriptor descriptor=app.getContentResolver().openFileDescriptor(source,"r",op.signal);
             if(descriptor==null)throw new IOException("File unavailable");
             op.attach(descriptor);
             try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)){
@@ -118,9 +150,136 @@ final class LoomFileTransfers {
                 }
                 op.check();if(in.read()!=-1)throw new IOException("Selected file exceeds supported size");
                 op.check();if(length<1)throw new IOException("Empty file");
-                return Arrays.copyOf(buffer,length);
+                try{return Arrays.copyOf(buffer,length);}catch(OutOfMemoryError exhausted){throw new IOException("Insufficient memory for selected file");}
             }
-        }finally{localOperation.compareAndSet(op,null);Arrays.fill(buffer,(byte)0);}
+        }finally{if(reading!=null)photoRead.compareAndSet(reading,null);localOperation.compareAndSet(op,null);Arrays.fill(buffer,(byte)0);}
+    }
+    private void clearPhoto(){
+        String oldRequest=requestedPhoto.clear();
+        cancelPhotoRead(oldRequest);
+        SelectedPhoto old=selectedPhoto.getAndSet(null);if(old!=null)old.close();
+    }
+    private void cancelPhotoRead(String requestId){PhotoRead reading=photoRead.get();if(requestId!=null&&reading!=null&&requestId.equals(reading.requestId))reading.operation.cancel();}
+    boolean photoRequested(String requestId){return requestedPhoto.matches(requestId)&&available();}
+    void reservePhoto(String requestId){if(requestId==null||requestId.isEmpty())throw new IllegalArgumentException("Photo request required");clearPhoto();if(available())requestedPhoto.reserve(requestId);}
+    void cancelPhoto(String requestId){
+        if(requestedPhoto.cancel(requestId)){
+            cancelPhotoRead(requestId);
+            SelectedPhoto current=selectedPhoto.get();
+            if(current!=null&&requestId.equals(current.requestId)&&selectedPhoto.compareAndSet(current,null))current.close();
+        }
+    }
+    /** The user's preview and subsequent send use the SAME normalized bytes.
+     * Do not reopen an untrusted content provider after visual confirmation. */
+    void preparePhoto(Binding expected,String conversation,String requestId,Uri source){
+        if(!photoRequested(requestId))return;
+        MEDIA.execute(()->{
+            byte[] original=null;PhotoPreparation.Prepared prepared=null;Bitmap bitmap=null;boolean accepted=false;
+            try{
+                requireActive();expected.require(enrollment.localSessionForCustody());
+                if(!photoRequested(requestId))return;
+                original=read(source,-1,requestId);prepared=PhotoPreparation.normalize(original);
+                Arrays.fill(original,(byte)0);original=null;
+                bitmap=PhotoPreparation.preparedPreview(prepared);
+                requireActive();expected.require(enrollment.localSessionForCustody());
+                if(!requestedPhoto.matches(requestId))return;
+                String name="image/png".equals(prepared.mime)?"photo.png":"photo.jpg";
+                byte[] exact=prepared.copyBytes();int size=exact.length;Arrays.fill(exact,(byte)0);
+                SelectedPhoto value=new SelectedPhoto(expected,conversation,requestId,name,prepared,bitmap);
+                if(!selectedPhoto.compareAndSet(null,value))throw new IOException("Photo selection changed");
+                prepared=null;
+                if(!requestedPhoto.matches(requestId)||closed.get()||revoked.get()){
+                    if(selectedPhoto.compareAndSet(value,null))value.close();return;
+                }
+                PhotoSelection result=new PhotoSelection(name,value.prepared.mime,size,value.prepared.width,value.prepared.height,bitmap);
+                accepted=true;bitmap=null;port.photoSelected(conversation,requestId,result);
+            }catch(Exception ignored){}
+            finally{
+                if(original!=null)Arrays.fill(original,(byte)0);
+                if(prepared!=null)prepared.close();
+                if(bitmap!=null)bitmap.recycle();
+                if(!accepted&&requestedPhoto.matches(requestId)){cancelPhoto(requestId);port.photoSelected(conversation,requestId,null);}
+            }
+        });
+    }
+    void stagePreparedPhoto(Binding expected,String conversation,String requestId,String caption){
+        MEDIA.execute(()->{
+            byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED_CONSUMED;
+            String id=UUID.randomUUID().toString();
+            SelectedPhoto slot=selectedPhoto.get();
+            if(slot!=null&&requestId.equals(slot.requestId)&&requestedPhoto.matches(requestId)&&
+                    selectedPhoto.compareAndSet(slot,null)){
+                requestedPhoto.cancel(requestId);
+                try(SelectedPhoto ignored=slot){
+                    requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+                    if(!expected.same(slot.binding)||!conversation.equals(slot.conversation))throw new SecurityException("Photo scope changed");
+                    MediaDraftStore store=new MediaDraftStore(app,local);clear=slot.prepared.copyBytes();
+                    try(MediaCipher.Sealed sealed=MediaCipher.encrypt(clear)){
+                        requireActive();expected.require(enrollment.localSessionForCustody());
+                        ciphertext=sealed.ciphertext();
+                        store.stage(id,conversation,slot.name,caption==null?"":caption,sealed.clearBytes(),ciphertext,
+                            sealed.exportVaultMetadata(),slot.prepared.mime,slot.prepared.width,slot.prepared.height);
+                    }
+                    result=StageResult.ACCEPTED;
+                }catch(MediaDraftStore.UncertainStage uncertain){result=StageResult.UNCERTAIN;}
+                catch(Exception ignored){}
+            }
+            if(clear!=null)Arrays.fill(clear,(byte)0);if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);
+            port.stageResult(conversation,result);
+            if(result==StageResult.ACCEPTED){if(slot!=null)port.photoPreview(conversation,"draft:"+id,slot.preview);port.changed();drain(expected,id);}
+            else if(result==StageResult.UNCERTAIN)port.changed();
+            else port.transferError(conversation);
+        });
+    }
+    /** Created once by the authorized current controller; delayed workers never
+     * construct or reacquire a cache lease. */
+    void attachPhotoCache(PhotoCipherCache cache){
+        if(cache==null)throw new IllegalArgumentException("Photo cache required");
+        if(!available()||!photoCache.compareAndSet(null,cache)){cache.close();return;}
+        if(!available()&&photoCache.compareAndSet(cache,null))cache.close();
+    }
+    void cacheQueuedPhoto(Binding expected,String rowId,byte[] encrypted,int clearBytes){
+        PhotoCipherCache cache=photoCache.get();if(cache==null)return;
+        try{requireActive();expected.require(enrollment.localSessionForCustody());cache.put(rowId,encrypted,clearBytes+MediaCipher.OVERHEAD_BYTES);}
+        catch(Exception ignored){}
+    }
+    private byte[] cachedPhoto(PhotoCipherCache cache,String rowId,int length)throws IOException{
+        if(cache==null)return null;
+        return cache.get(rowId,length);
+    }
+    void previewPhoto(Binding expected,String conversation,String messageId,String authenticatedContent){
+        MEDIA.execute(()->{
+            byte[] encrypted=null,clear=null;Bitmap bitmap=null;boolean delivered=false;
+            try{
+                requireActive();expected.require(enrollment.localSessionForCustody());
+                try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(authenticatedContent,node.authority)){
+                    if(descriptor.kind()!=VerifiedFileAttachment.Kind.PHOTO)throw new SecurityException("Not a photo message");
+                    PhotoCipherCache cache=photoCache.get();
+                    if(cache!=null){try{encrypted=cachedPhoto(cache,messageId,descriptor.clearBytes()+MediaCipher.OVERHEAD_BYTES);}catch(IOException ignored){}}
+                    if(encrypted!=null){
+                        try{clear=MediaCipher.decrypt(descriptor,encrypted);}
+                        catch(SecurityException corrupt){Arrays.fill(encrypted,(byte)0);encrypted=null;try{cache.remove(messageId);}catch(IOException ignored){}}
+                    }
+                    // A valid encrypted cache entry works offline. Only a miss
+                    // needs fresh signed node/session establishment and network.
+                    if(encrypted==null)try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+                        FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed)){
+                        requireActive();expected.require(context.session);
+                        encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
+                    }
+                    bitmap=PhotoPreparation.authenticatedPreview(descriptor,clear);
+                    requireActive();expected.require(enrollment.localSessionForCustody());
+                    if(cache!=null){try{cache.put(messageId,encrypted,descriptor.clearBytes()+MediaCipher.OVERHEAD_BYTES);}catch(IOException ignored){}}
+                    requireActive();expected.require(enrollment.localSessionForCustody());
+                    port.photoPreview(conversation,messageId,bitmap);delivered=true;bitmap=null;
+                }
+            }catch(Exception ignored){}
+            finally{
+                if(clear!=null)Arrays.fill(clear,(byte)0);if(encrypted!=null)Arrays.fill(encrypted,(byte)0);
+                if(bitmap!=null)bitmap.recycle();
+                if(!delivered)port.photoPreview(conversation,messageId,null);
+            }
+        });
     }
     void stage(Binding expected,String conversation,Uri source,String fileName,long declared,String caption){
         MEDIA.execute(()->{
@@ -175,7 +334,7 @@ final class LoomFileTransfers {
                             ciphertext=store.ciphertext(draft);
                             try(MediaCipher.Sealed sealed=MediaCipher.restoreFromVault(ciphertext,draft.vaultAuthenticatedSeal())){
                                 FileAttachmentApi.Receipt receipt=api.upload(draft.conversation,ciphertext,draft.clearBytes);
-                                String wire=VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
+                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
                                 // A closed Activity may have a successor; preserve
                                 // its confirmed receipt if the device remains enrolled.
                                 if(revoked.get())throw new SecurityException("File transfer authorization ended");
@@ -200,9 +359,10 @@ final class LoomFileTransfers {
                 requireActive();expected.require(enrollment.localSessionForCustody());contentUri(destination);
                 try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
                     FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed);
-                    VerifiedFileAttachment descriptor=VerifiedFileAttachment.parse(authenticatedContent,node.authority)){
+                    VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(authenticatedContent,node.authority)){
                 requireActive();expected.require(context.session);contentUri(destination);
                 encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
+                if(descriptor.kind()==VerifiedFileAttachment.Kind.PHOTO)PhotoPreparation.validateAuthenticated(descriptor,clear);
                 // Recheck local enrollment before touching user-selected
                 // plaintext destination and serialize with explicit signout.
                 expected.require(enrollment.localSessionForCustody());requireActive();
