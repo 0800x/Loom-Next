@@ -17,6 +17,7 @@ public final class LoomNativeBridge {
         boolean back();
         default void configurationChanged(Configuration c) {}
         default void activityResult(int requestCode,int resultCode,Intent data) {}
+        default void permissionResult(int requestCode,String[] permissions,int[] grantResults) {}
     }
     private static volatile Factory factory;
     private LoomNativeBridge(){}

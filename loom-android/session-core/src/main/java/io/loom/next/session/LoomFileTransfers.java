@@ -2,6 +2,7 @@ package io.loom.next.session;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.media.MediaDataSource;
 import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -20,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** File-only Loom content-v1 worker. No clear file is persisted. Account/device
@@ -29,12 +31,14 @@ final class LoomFileTransfers {
     enum StageResult { ACCEPTED,REJECTED,REJECTED_CONSUMED,UNCERTAIN }
     interface Port {
         void stageResult(String conversation,StageResult result);
+        default void voiceStageResult(String conversation,long requestToken,StageResult result){stageResult(conversation,result);}
         void changed();
         void ready(String draftId,String conversation);
         void transferError(String conversation);
         void exportResult(String conversation,String messageId,boolean accepted);
         void photoSelected(String conversation,String requestId,PhotoSelection selection);
         void photoPreview(String conversation,String messageId,Bitmap preview);
+        default void voiceLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis){if(source!=null)try{source.close();}catch(IOException ignored){}}
     }
     static final class PhotoSelection {
         final String name,mime;final int size,width,height;final Bitmap preview;
@@ -90,6 +94,8 @@ final class LoomFileTransfers {
     private static final class PhotoRead {final String requestId;final Operation operation;PhotoRead(String requestId,Operation operation){this.requestId=requestId;this.operation=operation;}}
     private final AtomicReference<PhotoRead> photoRead=new AtomicReference<>();
     private final AtomicReference<SelectedPhoto> selectedPhoto=new AtomicReference<>();
+    private final AtomicLong voiceLoadToken=new AtomicLong(Long.MIN_VALUE);
+    private final AtomicReference<VoicePreparation.Prepared> pendingVoice=new AtomicReference<>();
     private final AtomicReference<PhotoCipherCache> photoCache=new AtomicReference<>();
     private final AtomicBoolean photoCacheCleared=new AtomicBoolean();
     // Process-wide barrier: a prior Activity may still be inside a provider write.
@@ -113,11 +119,11 @@ final class LoomFileTransfers {
     }
     /** Activity recreation stops a local file operation; durably staged file
      * transfers can be resumed by the new controller for the same device. */
-    void close(){closed.set(true);clearPhoto();PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
+    void close(){closed.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
     /** Explicit signout/recovery must not finish while old plaintext can still
      * be written. Fail without changing account credentials if provider won't stop. */
     void revokeAuthorization()throws IOException{
-        revoked.set(true);clearPhoto();Operation op=localOperation.get();if(op!=null)op.cancel();
+        revoked.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();Operation op=localOperation.get();if(op!=null)op.cancel();
         try{
             if(!EXPORT_BARRIER.cancelAndDrain(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
         }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("File export cancellation interrupted");}
@@ -281,6 +287,61 @@ final class LoomFileTransfers {
             }
         });
     }
+    /** Transfer ownership of the exact user-confirmed microphone take. */
+    void stageVoice(Binding expected,String conversation,VoicePreparation.Prepared prepared,long requestToken){
+        if(prepared==null)throw new IllegalArgumentException("Voice recording required");
+        if(!available()){prepared.close();port.voiceStageResult(conversation,requestToken,StageResult.REJECTED_CONSUMED);return;}
+        // Bound in-memory pending take; cancellation/revoke closes immediately,
+        // even if an earlier transfer occupies the media worker.
+        if(!pendingVoice.compareAndSet(null,prepared)){prepared.close();port.voiceStageResult(conversation,requestToken,StageResult.REJECTED_CONSUMED);return;}
+        if(!available()&&pendingVoice.compareAndSet(prepared,null)){prepared.close();port.voiceStageResult(conversation,requestToken,StageResult.REJECTED_CONSUMED);return;}
+        MEDIA.execute(()->{
+            byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED_CONSUMED;String id=UUID.randomUUID().toString();
+            if(pendingVoice.compareAndSet(prepared,null))try(VoicePreparation.Prepared owned=prepared){
+                requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+                clear=owned.copyBytes();int duration=VoicePreparation.validateAuthenticated(clear,owned.durationMillis());double[] waveform=owned.waveform();
+                MediaDraftStore store=new MediaDraftStore(app,local);
+                try(MediaCipher.Sealed sealed=MediaCipher.encrypt(clear)){
+                    requireActive();expected.require(enrollment.localSessionForCustody());ciphertext=sealed.ciphertext();
+                    store.stageVoice(id,conversation,"voice.m4a",sealed.clearBytes(),ciphertext,sealed.exportVaultMetadata(),duration,waveform);
+                }
+                result=StageResult.ACCEPTED;
+            }catch(MediaDraftStore.UncertainStage uncertain){result=StageResult.UNCERTAIN;}catch(Exception ignored){}
+            finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);}
+            port.voiceStageResult(conversation,requestToken,result);
+            if(result==StageResult.ACCEPTED){port.changed();drain(expected,id);}else if(result==StageResult.UNCERTAIN)port.changed();else port.transferError(conversation);
+        });
+    }
+    private void clearPendingVoice(){VoicePreparation.Prepared take=pendingVoice.getAndSet(null);if(take!=null)take.close();}
+    /** Load fully authenticated bounded audio; source ownership transfers to
+     * coordinator only after current enrollment recheck. Caller closes stale callbacks. */
+    void cancelVoiceLoad(long requestToken){voiceLoadToken.compareAndSet(requestToken,Long.MIN_VALUE);}
+    private void requireVoiceLoad(long requestToken)throws IOException{requireActive();if(voiceLoadToken.get()!=requestToken)throw new IOException("Voice playback request canceled");}
+    void loadVoice(Binding expected,String conversation,String messageId,String authenticatedContent,long requestToken){
+        if(requestToken==Long.MIN_VALUE)throw new IllegalArgumentException("Voice request token required");
+        voiceLoadToken.set(requestToken);
+        MEDIA.execute(()->{
+            byte[] encrypted=null,clear=null;MediaDataSource audio=null;boolean delivered=false;
+            try{
+                requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
+                try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(authenticatedContent,node.authority)){
+                    if(descriptor.kind()!=VerifiedFileAttachment.Kind.VOICE)throw new SecurityException("Not a voice message");
+                    PhotoCipherCache cache=photoCache.get();int size=descriptor.clearBytes()+MediaCipher.OVERHEAD_BYTES;
+                    if(cache!=null)try{encrypted=cache.get(messageId,size);}catch(IOException ignored){}
+                    if(encrypted!=null)try{clear=MediaCipher.decrypt(descriptor,encrypted);}catch(SecurityException corrupt){Arrays.fill(encrypted,(byte)0);encrypted=null;try{cache.remove(messageId);}catch(IOException ignored){}}
+                    if(encrypted==null)try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed)){
+                        requireVoiceLoad(requestToken);expected.require(context.session);encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
+                    }
+                    requireVoiceLoad(requestToken);audio=VoicePreparation.authenticatedSource(clear,descriptor.durationMillis());
+                    requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
+                    if(cache!=null)try{cache.put(messageId,encrypted,size);}catch(IOException ignored){}
+                    requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
+                    port.voiceLoaded(conversation,messageId,requestToken,audio,descriptor.durationMillis());delivered=true;audio=null;
+                }
+            }catch(Exception ignored){}
+            finally{if(encrypted!=null)Arrays.fill(encrypted,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);if(audio!=null)try{audio.close();}catch(IOException ignored){}if(!delivered)port.voiceLoaded(conversation,messageId,requestToken,null,0);}
+        });
+    }
     void stage(Binding expected,String conversation,Uri source,String fileName,long declared,String caption){
         MEDIA.execute(()->{
             byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED;String id=UUID.randomUUID().toString();
@@ -334,7 +395,7 @@ final class LoomFileTransfers {
                             ciphertext=store.ciphertext(draft);
                             try(MediaCipher.Sealed sealed=MediaCipher.restoreFromVault(ciphertext,draft.vaultAuthenticatedSeal())){
                                 FileAttachmentApi.Receipt receipt=api.upload(draft.conversation,ciphertext,draft.clearBytes);
-                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
+                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):draft.voice?VerifiedFileAttachment.encodeVoice(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
                                 // A closed Activity may have a successor; preserve
                                 // its confirmed receipt if the device remains enrolled.
                                 if(revoked.get())throw new SecurityException("File transfer authorization ended");
@@ -363,6 +424,7 @@ final class LoomFileTransfers {
                 requireActive();expected.require(context.session);contentUri(destination);
                 encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
                 if(descriptor.kind()==VerifiedFileAttachment.Kind.PHOTO)PhotoPreparation.validateAuthenticated(descriptor,clear);
+                else if(descriptor.kind()==VerifiedFileAttachment.Kind.VOICE)VoicePreparation.validateAuthenticated(clear,descriptor.durationMillis());
                 // Recheck local enrollment before touching user-selected
                 // plaintext destination and serialize with explicit signout.
                 expected.require(enrollment.localSessionForCustody());requireActive();

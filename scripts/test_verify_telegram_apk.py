@@ -29,6 +29,7 @@ MANIFEST='''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
  package="io.loom.next.telegrampreview" android:versionName="0.0.1-alpha-telegram-preview">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <application android:name="org.telegram.messenger.LoomApplicationLoader" android:allowBackup="false"
  android:usesCleartextTraffic="false" android:debuggable="true">
  <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true">

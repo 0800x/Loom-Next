@@ -209,6 +209,27 @@ public class RealNodeIntegrationTest {
         }finally{Arrays.fill(source,(byte)0);}
     }
 
+    private static void voiceRoundTrip(DiscoveryVerifier.Verified node,Person alice,Person bob,
+            ChatApi aliceChat,ChatApi bobChat,ChatApi.Peer aliceOwn,ChatApi.Peer bobPeer,
+            ChatApi.Peer bobOwn,ChatApi.Peer alicePeer,String conversation)throws Exception{
+        byte[] source;try(InputStream input=RealNodeIntegrationTest.class.getResourceAsStream("loom-voice-test.m4a")){assertNotNull(input);source=input.readAllBytes();}
+        double[] peaks={0,0.31,1,0.000002};
+        try(MediaCipher.Sealed sealed=MediaCipher.encrypt(source);FileAttachmentApi upload=new FileAttachmentApi(node,node.nodeId,alice.session,alice.signing);FileAttachmentApi download=new FileAttachmentApi(node,node.nodeId,bob.session,bob.signing)){
+            byte[] encrypted=sealed.ciphertext();try{
+                FileAttachmentApi.Receipt receipt=upload.upload(conversation,encrypted,source.length);
+                String content=VerifiedFileAttachment.encodeVoice("صدای واقعی", "voice.m4a",receipt.url,node.authority,sealed,1200,peaks);
+                String id=UUID.randomUUID().toString();ChatApi.PendingMessage pending=aliceChat.prepareText(conversation,aliceOwn,bobPeer,content,id,null);
+                ChatApi.SendReceipt send=aliceChat.send(pending);assertEquals(send.messageId,aliceChat.send(ChatApi.PendingMessage.restore(new JSONObject(pending.toJson().toString()))).messageId);
+                ChatApi.Event received=awaitEvent(bobChat,"message.created",id);assertFalse(received.payload.toString().contains(receipt.url));assertFalse(received.payload.toString().contains("voice.m4a"));
+                String decoded=bobChat.decryptText(received,bobOwn,alicePeer,bob.agreement);assertEquals(content,decoded);
+                try(VerifiedFileAttachment voice=VerifiedFileAttachment.parseMedia(decoded,node.authority)){
+                    assertEquals(VerifiedFileAttachment.Kind.VOICE,voice.kind());assertEquals(1200,voice.durationMillis());assertArrayEquals(peaks,voice.waveform(),0);
+                    byte[] actual=download.download(voice);try{assertArrayEquals(encrypted,actual);byte[] clear=MediaCipher.decrypt(voice,actual);try{assertArrayEquals(source,clear);}finally{Arrays.fill(clear,(byte)0);}}finally{Arrays.fill(actual,(byte)0);}
+                }
+            }finally{Arrays.fill(encrypted,(byte)0);}
+        }finally{Arrays.fill(source,(byte)0);}
+    }
+
     /** Actual signed own-profile traffic against the isolated original server.
      * Raw request seam below is test-only setup of an existing avatar; the public
      * production API intentionally does not expose arbitrary image upload. */
@@ -304,6 +325,7 @@ public class RealNodeIntegrationTest {
                 replyRoundTrip(alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation,clientId,plaintext,receipt,incoming);
                 fileRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
                 photoRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
+                voiceRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
                 bobChat.revokeCurrentDevice();
                 assertEquals(0,aliceChat.resolvePeer(bob.session.address).devices.size());
                 assertNotEquals(restored.deviceSet,ChatApi.deviceSet(aliceOwn,aliceChat.resolvePeer(bob.session.address)));

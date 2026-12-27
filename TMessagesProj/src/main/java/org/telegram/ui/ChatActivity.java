@@ -2612,6 +2612,18 @@ public class ChatActivity extends BaseFragment implements
             else throw new IllegalStateException("Loom photo selection not supported");
         }
         default void requestPhotoPreview(ChatActivity screen, String conversationId, String messageId) {}
+        default boolean supportsAudioPlayback(ChatActivity screen, String conversationId) { return false; }
+        default void toggleAudioPlayback(ChatActivity screen, String conversationId, String messageId) {}
+        default void seekAudio(ChatActivity screen, String conversationId, String messageId, float progress) {}
+        default boolean supportsVoice(ChatActivity screen, String conversationId) { return false; }
+        default void startVoice(ChatActivity screen, String conversationId, boolean locked) {}
+        default void stopVoice(ChatActivity screen, String conversationId) {}
+        default void cancelVoice(ChatActivity screen, String conversationId) {}
+        default void lockVoice(ChatActivity screen, String conversationId) {}
+        default void pauseVoice(ChatActivity screen, String conversationId) {}
+        default void resumeVoice(ChatActivity screen, String conversationId) {}
+        default void playVoiceDraft(ChatActivity screen, String conversationId) {}
+        default void sendVoiceDraft(ChatActivity screen, String conversationId) {}
         default void sendAttachment(ChatActivity screen, String conversationId, String caption) {}
         default void clearAttachment(ChatActivity screen, String conversationId) {}
         default void downloadAttachment(ChatActivity screen, String conversationId, String messageId) {}
@@ -2635,6 +2647,31 @@ public class ChatActivity extends BaseFragment implements
         });
         String value = safe.toString().trim();
         return value.isEmpty() || value.equals(".") || value.equals("..") ? LocaleController.getString(R.string.Files) : value;
+    }
+
+    /** Host-confirmed capture/preview state only; no recording path, key, audio bytes or fake timer in the view. */
+    public static final class LoomVoiceDraft {
+        public enum Phase { STARTING, RECORDING, PAUSED, STOPPING, READY, SENDING, FAILED }
+        public final Phase phase;
+        public final long elapsedMillis;
+        public final CharSequence status;
+        public final boolean locked, canPause, canPreview, playing;
+        public final float playbackProgress;
+        private final float[] peaks;
+        public LoomVoiceDraft(Phase phase, long elapsedMillis, CharSequence status, boolean locked, boolean canPause,
+                              boolean canPreview, boolean playing, float playbackProgress, float[] peaks) {
+            if (phase == null || elapsedMillis < 0 || elapsedMillis > 300000L || !Float.isFinite(playbackProgress)
+                    || playbackProgress < 0 || playbackProgress > 1 || (phase == Phase.READY && elapsedMillis < 700)
+                    || (canPreview && phase != Phase.READY) || (playing && !canPreview) || (peaks != null && peaks.length > 64))
+                throw new IllegalArgumentException("Invalid real Loom voice state");
+            this.peaks = peaks == null ? new float[0] : peaks.clone();
+            for (float v : this.peaks)
+                if (!Float.isFinite(v) || v < 0 || v > 1) throw new IllegalArgumentException("Invalid measured waveform");
+            this.phase = phase; this.elapsedMillis = elapsedMillis; this.status = status == null ? "" : status.toString();
+            this.locked = locked; this.canPause = canPause; this.canPreview = canPreview; this.playing = playing;
+            this.playbackProgress = playbackProgress;
+        }
+        public float[] waveform() { return peaks.clone(); }
     }
 
     public enum LoomAttachmentKind { FILE, PHOTO }
@@ -2729,6 +2766,29 @@ public class ChatActivity extends BaseFragment implements
     /** Verified coordinator delivery state; no inference from localized status strings. */
     public enum LoomDeliveryState { NONE, QUEUED, SENDING, SENT, DELIVERED, READ, FAILED }
 
+    public enum LoomAudioState { STOPPED, LOADING, PLAYING, PAUSED, FAILED }
+    /** Only authenticated metadata and actual player state; no URI, media capability or audio bytes. */
+    public static final class LoomAudioRow {
+        public final long durationMillis;
+        private final float[] peaks;
+        public final boolean music, canPlay;
+        public final LoomAudioState state;
+        public final float progress;
+        public LoomAudioRow(long durationMillis, float[] peaks, boolean music, boolean canPlay, LoomAudioState state, float progress) {
+            if (durationMillis <= 0 || durationMillis > 86400000L || peaks == null || peaks.length > 64
+                    || state == null || !Float.isFinite(progress) || progress < 0 || progress > 1)
+                throw new IllegalArgumentException("Invalid audio presentation");
+            for (float v : peaks) if (!Float.isFinite(v) || v < 0 || v > 1) throw new IllegalArgumentException("Invalid audio waveform");
+            this.durationMillis = durationMillis; this.peaks = peaks.clone(); this.music = music;
+            this.canPlay = canPlay; this.state = canPlay ? state : LoomAudioState.STOPPED;
+            this.progress = canPlay ? progress : 0f;
+        }
+        public float[] waveform() { return peaks.clone(); }
+        LoomAudioRow withPlayback(LoomAudioState state, float progress) {
+            return new LoomAudioRow(durationMillis, peaks, music, canPlay, state, progress);
+        }
+    }
+
     public static final class LoomMessageRow {
         public final String id, text;
         public final long epochMillis;
@@ -2737,6 +2797,7 @@ public class ChatActivity extends BaseFragment implements
         public final LoomAttachment attachment;
         public final LoomReplyRow reply;
         public final LoomDeliveryState deliveryState;
+        public final LoomAudioRow audio;
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus) {
             this(id, text, epochMillis, outgoing, deliveryStatus, null, false, null);
         }
@@ -2749,11 +2810,21 @@ public class ChatActivity extends BaseFragment implements
         }
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState) {
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, null);
+        }
+        public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
+                              LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio) {
             if (id == null || id.isEmpty() || text == null || deliveryState == null) throw new IllegalArgumentException("Invalid real Loom message");
             this.id = id; this.text = text; this.epochMillis = epochMillis; this.outgoing = outgoing;
             this.deliveryStatus = deliveryStatus == null ? "" : deliveryStatus.toString();
             this.attachment = attachment; this.canReply = canReply; this.reply = reply;
             this.deliveryState = outgoing ? deliveryState : LoomDeliveryState.NONE;
+            this.audio = audio;
+            if (audio != null && attachment != null && attachment.kind == LoomAttachmentKind.PHOTO)
+                throw new IllegalArgumentException("Audio cannot be a photo");
+        }
+        LoomMessageRow withAudio(LoomAudioRow value) {
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value);
         }
     }
 
@@ -2779,6 +2850,7 @@ public class ChatActivity extends BaseFragment implements
     private org.telegram.utils.glass.source.GlassSourceColor loomSideControlsColor;
     private boolean loomChatCanSend;
     private LoomAttachmentDraft loomAttachmentDraft;
+    private LoomVoiceDraft loomVoiceDraft;
     private LoomReplyRow loomReplyDraft;
     private String loomPendingReplyTarget;
     private SizeNotifierFrameLayout loomChatRoot;
@@ -2915,7 +2987,7 @@ public class ChatActivity extends BaseFragment implements
 
     private boolean loomCanReplyTo(LoomMessageRow row) {
         return row != null && row.canReply && loomChatSource != null && loomChatCanSend
-                && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null
+                && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null && loomVoiceDraft == null
                 && chatActivityEnterView != null && !chatActivityEnterView.isLoomSendPending();
     }
 
@@ -2948,7 +3020,7 @@ public class ChatActivity extends BaseFragment implements
 
     private boolean openLoomMessageOptions(ChatMessageCell cell, String opaqueId) {
         LoomMessageRow row = findLoomMessageRow(opaqueId);
-        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
+        if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row) && !loomCanExportAudio(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
                 || getParentActivity() == null || !AndroidUtilities.isSafeToShow(getParentActivity())) return false;
         dismissLoomMessageOptions();
         // Actual upstream popup and ActionBarMenuSubItem rendering through ItemOptions.
@@ -2961,10 +3033,10 @@ public class ChatActivity extends BaseFragment implements
             options.add(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), () -> selectLoomReply(opaqueId));
         if (!TextUtils.isEmpty(row.text))
             options.add(R.drawable.msg_copy, LocaleController.getString(R.string.Copy), () -> copyLoomMessageText(opaqueId));
-        if (loomCanOpenPhoto(row))
+        if (loomCanOpenPhoto(row) || loomCanExportAudio(row))
             options.add(R.drawable.msg_download, LocaleController.getString(R.string.Save), () -> {
                 LoomMessageRow current = findLoomMessageRow(opaqueId);
-                if (loomCanOpenPhoto(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
+                if (loomCanOpenPhoto(current) || loomCanExportAudio(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
             });
         loomMessageOptions = options;
         options.setOnDismiss(() -> { if (loomMessageOptions == options) loomMessageOptions = null; });
@@ -3073,6 +3145,40 @@ public class ChatActivity extends BaseFragment implements
         updateLoomChatState();
     }
 
+    private static final Object LOOM_AUDIO_PAYLOAD = new Object();
+    public void showLoomAudioPlayback(String conversationId, String messageId, LoomAudioState state, float progress) {
+        if (!isLoomTransport() || loomChatSource == null || !java.util.Objects.equals(conversationId, loomConversationId())) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Audio state must be main-thread");
+        if (!loomChatSource.supportsAudioPlayback(this, conversationId)) return;
+        LoomMessageRow row = findLoomMessageRow(messageId);
+        if (row == null || row.audio == null || !row.audio.canPlay) return;
+        LoomMessageRow updated = row.withAudio(row.audio.withPlayback(state, progress));
+        loomChatRows.set(loomChatRows.indexOf(row), updated);
+        for (int i = 0; i < loomRenderedRows.size(); i++) {
+            LoomRenderedRow rendered = loomRenderedRows.get(i);
+            if (rendered.message == null || !messageId.equals(rendered.message.id)) continue;
+            loomRenderedRows.set(i, new LoomRenderedRow(updated, rendered.dateKey, rendered.dateSeconds, rendered.pinnedTop, rendered.pinnedBottom));
+            // Payload-only bind preserves geometry/scroll and composer state; recycled cached holders also update.
+            if (loomChatAdapter != null && loomChatList != null && !loomChatList.isComputingLayout())
+                loomChatAdapter.notifyItemChanged(i, LOOM_AUDIO_PAYLOAD);
+            else if (loomChatList != null) loomChatList.post(() -> {
+                if (loomChatSource == null || loomChatAdapter == null) return;
+                for (int j = 0; j < loomRenderedRows.size(); j++) {
+                    LoomMessageRow current = loomRenderedRows.get(j).message;
+                    if (current != null && messageId.equals(current.id)) { loomChatAdapter.notifyItemChanged(j, LOOM_AUDIO_PAYLOAD); break; }
+                }
+            });
+            break;
+        }
+    }
+    private boolean loomCanPlayAudio(LoomMessageRow row) {
+        return row != null && row.audio != null && row.audio.canPlay && loomChatSource != null
+                && loomChatSource.supportsAudioPlayback(this, loomConversationId());
+    }
+    private boolean loomCanExportAudio(LoomMessageRow row) {
+        return row != null && row.audio != null && row.attachment != null && row.attachment.canDownload() && loomSupportsAttachments();
+    }
+
     public void finishLoomSend(String id, boolean accepted, CharSequence error) {
         if (!isLoomTransport() || !java.util.Objects.equals(id, loomConversationId())) return;
         if (loomPendingReplyTarget != null) {
@@ -3084,6 +3190,22 @@ public class ChatActivity extends BaseFragment implements
         updateLoomChatState();
     }
 
+    private boolean loomSupportsVoice() {
+        return loomChatSource != null && loomChatSource.supportsVoice(this, loomConversationId());
+    }
+
+    public void showLoomVoiceDraft(String conversationId, LoomVoiceDraft draft) {
+        if (!isLoomTransport() || loomChatSource == null || !java.util.Objects.equals(conversationId, loomConversationId())) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Loom voice snapshots must be applied on the main thread");
+        if (draft != null && (!loomSupportsVoice() || loomAttachmentDraft != null || loomReplyDraft != null)) {
+            loomChatSource.cancelVoice(this, conversationId);
+            return;
+        }
+        loomVoiceDraft = draft;
+        updateLoomChatState();
+    }
+
     private boolean loomSupportsAttachments() {
         return loomChatSource != null && loomChatSource.supportsAttachments(this, loomConversationId());
     }
@@ -3092,7 +3214,7 @@ public class ChatActivity extends BaseFragment implements
         if (!isLoomTransport() || !java.util.Objects.equals(id, loomConversationId()) || loomChatSource == null) return;
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
             throw new IllegalStateException("Loom snapshots must be applied on the main thread");
-        if (draft != null && loomPendingReplyTarget != null) {
+        if (draft != null && (loomPendingReplyTarget != null || loomVoiceDraft != null)) {
             loomChatSource.clearAttachment(this, id);
             return;
         }
@@ -3123,6 +3245,7 @@ public class ChatActivity extends BaseFragment implements
             chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomChatSource != null
                     && loomChatSource.supportsPhotos(this, loomConversationId()), loomAttachmentDraft);
             chatActivityEnterView.setLoomReplyDraft(loomReplyDraft, this::clearLoomReply);
+            chatActivityEnterView.setLoomVoiceState(loomSupportsVoice(), loomVoiceDraft);
         }
     }
 
@@ -3193,7 +3316,7 @@ public class ChatActivity extends BaseFragment implements
         });
         body.addView(listContainer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         chatActivityEnterView = ChatActivityEnterView.forLoom(getParentActivity(), loomChatRoot, this, getResourceProvider(), text -> {
-            if (loomChatSource == null || !loomChatCanSend) {
+            if (loomChatSource == null || !loomChatCanSend || loomVoiceDraft != null) {
                 chatActivityEnterView.finishLoomSend(false);
                 return;
             }
@@ -3215,7 +3338,7 @@ public class ChatActivity extends BaseFragment implements
         chatActivityEnterView.setLoomAttachmentActions(new ChatActivityEnterView.LoomAttachmentActions() {
             @Override public void pick() { pick(LoomAttachmentKind.FILE); }
             @Override public void pick(LoomAttachmentKind kind) {
-                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null
+                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomVoiceDraft == null
                         && (kind == LoomAttachmentKind.FILE || loomChatSource.supportsPhotos(ChatActivity.this, loomConversationId())))
                     loomChatSource.requestAttachment(ChatActivity.this, loomConversationId(), kind);
             }
@@ -3227,6 +3350,22 @@ public class ChatActivity extends BaseFragment implements
                 if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft != null && !loomAttachmentDraft.busy)
                     loomChatSource.sendAttachment(ChatActivity.this, loomConversationId(), caption);
                 else chatActivityEnterView.finishLoomSend(false);
+            }
+        });
+        chatActivityEnterView.setLoomVoiceActions(new ChatActivityEnterView.LoomVoiceActions() {
+            @Override public void start(boolean locked) {
+                if (loomSupportsVoice() && loomChatCanSend && loomVoiceDraft == null && loomAttachmentDraft == null && loomReplyDraft == null)
+                    loomChatSource.startVoice(ChatActivity.this, loomConversationId(), locked);
+            }
+            @Override public void stop() { if (loomSupportsVoice()) loomChatSource.stopVoice(ChatActivity.this, loomConversationId()); }
+            @Override public void cancel() { if (loomChatSource != null) loomChatSource.cancelVoice(ChatActivity.this, loomConversationId()); }
+            @Override public void lock() { if (loomSupportsVoice()) loomChatSource.lockVoice(ChatActivity.this, loomConversationId()); }
+            @Override public void pause() { if (loomSupportsVoice()) loomChatSource.pauseVoice(ChatActivity.this, loomConversationId()); }
+            @Override public void resume() { if (loomSupportsVoice()) loomChatSource.resumeVoice(ChatActivity.this, loomConversationId()); }
+            @Override public void playPreview() { if (loomSupportsVoice()) loomChatSource.playVoiceDraft(ChatActivity.this, loomConversationId()); }
+            @Override public void send() {
+                if (loomSupportsVoice() && loomChatCanSend && loomVoiceDraft != null && loomVoiceDraft.phase == LoomVoiceDraft.Phase.READY)
+                    loomChatSource.sendVoiceDraft(ChatActivity.this, loomConversationId());
             }
         });
         body.addView(chatActivityEnterView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -4061,6 +4200,7 @@ public class ChatActivity extends BaseFragment implements
             dismissLoomMessageOptions();
             dismissLoomReceivedPhoto();
             loomAttachmentDraft = null;
+            loomVoiceDraft = null;
             loomReplyDraft = null;
             loomPendingReplyTarget = null;
             loomChatRows.clear();
@@ -39889,6 +40029,19 @@ public class ChatActivity extends BaseFragment implements
         }
 
         @Override
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position, java.util.List<Object> payloads) {
+            if (isLoomTransport() && !payloads.isEmpty() && payloads.stream().allMatch(p -> p == LOOM_AUDIO_PAYLOAD)
+                    && position >= 0 && position < loomRenderedRows.size() && holder.itemView instanceof ChatMessageCell) {
+                LoomMessageRow row = loomRenderedRows.get(position).message;
+                if (row != null && row.audio != null) {
+                    ((ChatMessageCell) holder.itemView).updateLoomAudioPlayback(row.audio);
+                    return;
+                }
+            }
+            super.onBindViewHolder(holder, position, payloads);
+        }
+
+        @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             if (isLoomTransport()) {
                 LoomRenderedRow rendered = loomRenderedRows.get(position);
@@ -39898,7 +40051,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 LoomMessageRow row = rendered.message;
                 ChatMessageCell cell = (ChatMessageCell) holder.itemView;
-                cell.setLoomMessage(row.text, row.epochMillis, row.outgoing, row.deliveryStatus, row.attachment,
+                cell.setLoomMessage(row.text, row.epochMillis, row.outgoing, row.deliveryStatus, row.audio == null ? row.attachment : null,
                         loomSupportsAttachments() && row.attachment != null && row.attachment.kind == LoomAttachmentKind.FILE && row.attachment.canDownload() ? () -> {
                             LoomMessageRow current = findLoomMessageRow(row.id);
                             if (loomSupportsAttachments() && current != null && current.attachment != null && current.attachment.canDownload())
@@ -39906,12 +40059,21 @@ public class ChatActivity extends BaseFragment implements
                         } : null);
                 cell.setLoomPhotoAction(loomCanOpenPhoto(row) ? () -> openLoomReceivedPhoto(row.id) : null,
                         loomChatSource != null && loomChatSource.supportsPhotos(ChatActivity.this, loomConversationId()));
+                cell.setLoomAudio(row.audio, loomCanPlayAudio(row) ? () -> {
+                    LoomMessageRow current = findLoomMessageRow(row.id);
+                    if (loomCanPlayAudio(current) && current.audio.state != LoomAudioState.LOADING)
+                        loomChatSource.toggleAudioPlayback(ChatActivity.this, loomConversationId(), current.id);
+                } : null, loomCanPlayAudio(row) ? progress -> {
+                    LoomMessageRow current = findLoomMessageRow(row.id);
+                    if (loomCanPlayAudio(current) && (current.audio.state == LoomAudioState.PLAYING || current.audio.state == LoomAudioState.PAUSED))
+                        loomChatSource.seekAudio(ChatActivity.this, loomConversationId(), current.id, progress);
+                } : null);
                 cell.setLoomPresentationState(row.deliveryState, rendered.pinnedTop, rendered.pinnedBottom);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
                 cell.setOnLongClickListener(null);
                 cell.setLongClickable(false);
-                if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row)) {
+                if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row) || loomCanExportAudio(row)) {
                     cell.setOnLongClickListener(v -> openLoomMessageOptions(cell, row.id));
                     cell.setFocusable(true);
                 }

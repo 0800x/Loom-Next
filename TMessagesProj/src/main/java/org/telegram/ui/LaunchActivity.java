@@ -6895,7 +6895,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (BuildConfig.LOOM_NATIVE) return;
+        if (BuildConfig.LOOM_NATIVE) {
+            if (loomHost != null) loomHost.permissionResult(requestCode, permissions, grantResults);
+            return;
+        }
         if (!checkPermissionsResult(requestCode, permissions, grantResults)) return;
         if (ApplicationLoader.applicationLoaderInstance != null && ApplicationLoader.applicationLoaderInstance.checkRequestPermissionResult(requestCode, permissions, grantResults)) return;
 

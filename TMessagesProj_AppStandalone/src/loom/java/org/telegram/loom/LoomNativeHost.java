@@ -89,6 +89,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private DiscoveryVerifier.Verified node;
     private AccountEnrollment enrollment;
     private LoomMessengerCoordinator coordinator;
+    private final io.loom.next.session.VoiceDraftController voiceDraft;
+    private static final int VOICE_PERMISSION_REQUEST=7404;
+    private String awaitingVoicePermission;
     private boolean destroyed,foreground,revealWhenResumed;
     private AlertDialog sensitiveDialog;
     private boolean awaitingRecoveryAuthentication;
@@ -109,6 +112,13 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
 
     public LoomNativeHost(LaunchActivity activity){
         this.activity=activity;
+        voiceDraft=new io.loom.next.session.VoiceDraftController(activity,activity::runOnUiThread,new io.loom.next.session.VoiceDraftController.Port(){
+            @Override public void changed(String conversation,io.loom.next.session.VoiceDraftController.Snapshot snapshot){renderVoiceDraft(conversation,snapshot);}
+            @Override public void stage(String conversation,long token,io.loom.next.session.VoicePreparation.Prepared prepared){
+                if(destroyed||!foreground||chat==null||!conversation.equals(chat.loomConversationId())||coordinator==null){prepared.close();voiceDraft.finishSend(conversation,token,false);return;}
+                coordinator.stageVoice(conversation,token,prepared);
+            }
+        });
         pins=activity.getSharedPreferences("loom_public_node_pins",Context.MODE_PRIVATE);
         AndroidUtilities.checkDisplaySize(activity,activity.getResources().getConfiguration());
         AndroidUtilities.fillStatusBarHeight(activity,false);
@@ -143,6 +153,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
+        voiceDraft.cancelCurrent();awaitingVoicePermission=null;
         if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;peerProfile=null;
         root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         // Sign-out/recovery must not retain an earlier authenticated fragment under admission.
@@ -397,8 +408,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             case EDIT_DISPLAY_NAME:coordinator.openProfileEditor();break;
             case BACKUP_RECOVERY:revealBackup();break;
             case IDENTITY_FINGERPRINT:coordinator.showOwnIdentity();break;
-            case RECOVER_SESSION:coordinator.recoverSession();break;
-            case SIGN_OUT:coordinator.signOut();break;
+            case RECOVER_SESSION:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.recoverSession();});break;
+            case SIGN_OUT:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.signOut();});break;
         }
     }
     @Override public void closed(SettingsActivity screen){if(settings==screen)settings=null;}
@@ -496,7 +507,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
     }
-    @Override public void closed(ChatActivity screen,String id){if(screen==chat){chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
     @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
         return coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
     }
@@ -512,6 +523,54 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         selectedFile=null;selectedFileName=null;selectedFileConversation=null;selectedFileSize=-1;fileBusy=false;
     }
     @Override public boolean supportsPhotos(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation);}
+    @Override public boolean supportsVoice(ChatActivity screen,String conversation){
+        return screen==chat&&coordinator!=null&&foreground&&fileAllowed&&conversation.equals(screen.loomConversationId())
+            &&!fileBusy&&selectedFileConversation==null&&activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE);
+    }
+    private CharSequence voiceLabel(int id){return activity.getString(id);}
+    private void renderVoiceDraft(String conversation,io.loom.next.session.VoiceDraftController.Snapshot snap){
+        if(destroyed||chat==null||!conversation.equals(chat.loomConversationId()))return;
+        if(snap==null){chat.showLoomVoiceDraft(conversation,null);return;}
+        CharSequence status="";
+        switch(snap.phase){
+            case STARTING:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_starting);break;
+            case STOPPING:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_processing);break;
+            case FAILED:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_failed);break;
+            case SENDING:status=voiceLabel(io.loom.next.session.core.R.string.loom_file_queued);break;
+            default:break;
+        }
+        chat.showLoomVoiceDraft(conversation,new ChatActivity.LoomVoiceDraft(ChatActivity.LoomVoiceDraft.Phase.valueOf(snap.phase.name()),snap.durationMillis,status,snap.locked,false,snap.canPreview,snap.playing,snap.progress,snap.peaks));
+    }
+    @Override public void startVoice(ChatActivity screen,String conversation,boolean locked){
+        if(!supportsVoice(screen,conversation)||voiceDraft.active(conversation))return;
+        if(activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            awaitingVoicePermission=conversation;
+            activity.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},VOICE_PERMISSION_REQUEST);
+            return;
+        }
+        if(coordinator!=null)coordinator.stopVoicePlayback();
+        voiceDraft.start(conversation,locked);
+    }
+    @Override public void permissionResult(int requestCode,String[] permissions,int[] grantResults){
+        if(requestCode!=VOICE_PERMISSION_REQUEST)return;
+        String conversation=awaitingVoicePermission;awaitingVoicePermission=null;
+        if(destroyed||conversation==null||chat==null||!conversation.equals(chat.loomConversationId()))return;
+        boolean granted=permissions!=null&&permissions.length==1&&android.Manifest.permission.RECORD_AUDIO.equals(permissions[0])&&grantResults!=null&&grantResults.length==1&&grantResults[0]==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        // Permission dialog ends the original hold gesture. Require a fresh,
+        // explicit tap/hold instead of remotely starting microphone capture.
+        android.widget.Toast.makeText(activity,voiceLabel(granted?io.loom.next.session.core.R.string.loom_voice_permission_ready:io.loom.next.session.core.R.string.loom_voice_permission_denied),android.widget.Toast.LENGTH_SHORT).show();
+    }
+    @Override public void stopVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.stop(conversation);}
+    @Override public void cancelVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.cancel(conversation);}
+    @Override public void lockVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.lock(conversation);}
+    @Override public void playVoiceDraft(ChatActivity screen,String conversation){if(screen==chat&&foreground)voiceDraft.togglePreview(conversation);}
+    @Override public void sendVoiceDraft(ChatActivity screen,String conversation){if(supportsVoice(screen,conversation))voiceDraft.send(conversation);}
+    @Override public void voiceStageFinished(String conversation,long token,boolean accepted,CharSequence error){voiceDraft.finishSend(conversation,token,accepted);}
+    @Override public boolean supportsAudioPlayback(ChatActivity screen,String conversation){return screen==chat&&coordinator!=null&&foreground&&conversation.equals(screen.loomConversationId());}
+    @Override public void toggleAudioPlayback(ChatActivity screen,String conversation,String messageId){if(supportsAudioPlayback(screen,conversation)&&!voiceDraft.active(conversation))coordinator.toggleVoicePlayback(conversation,messageId);}
+    @Override public void seekAudio(ChatActivity screen,String conversation,String messageId,float fraction){if(supportsAudioPlayback(screen,conversation))coordinator.seekVoicePlayback(conversation,messageId,fraction);}
+    @Override public void voicePlaybackChanged(String conversation,String messageId,io.loom.next.session.VoiceMessagePlayer.State state,float progress){if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.showLoomAudioPlayback(conversation,messageId,ChatActivity.LoomAudioState.valueOf(state.name()),progress);}
+
     @Override public void requestAttachment(ChatActivity screen,String conversation){requestAttachment(screen,conversation,ChatActivity.LoomAttachmentKind.FILE);}
     @Override public void requestAttachment(ChatActivity screen,String conversation,ChatActivity.LoomAttachmentKind kind){
         if(!supportsAttachments(screen,conversation)||!fileAllowed||!foreground||pendingPickConversation!=null||kind==null||
@@ -636,7 +695,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(attachment.state==LoomMessengerCoordinator.AttachmentState.TRANSFERRING||attachment.state==LoomMessengerCoordinator.AttachmentState.UNAVAILABLE)return;
         pendingExportConversation=conversation;pendingExportMessage=messageId;
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(attachment.kind==LoomMessengerCoordinator.AttachmentKind.PHOTO&&attachment.mime!=null?attachment.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            .setType(attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE?"audio/mp4":attachment.kind==LoomMessengerCoordinator.AttachmentKind.PHOTO&&attachment.mime!=null?attachment.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try{activity.startActivityForResult(intent,FILE_EXPORT_REQUEST);}
         catch(Exception e){pendingExportConversation=null;pendingExportMessage=null;fileMessage(io.loom.next.session.core.R.string.loom_file_export_failed);}
     }
@@ -654,31 +713,38 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void showConversation(String id,CharSequence title,List<LoomMessengerCoordinator.MessageRow> messages,boolean loading,CharSequence error,boolean canSend){
         if(chat==null||!id.equals(chat.loomConversationId()))return;
         fileAllowed=canSend&&coordinator!=null&&coordinator.attachmentsAllowed();
+        if(!fileAllowed)voiceDraft.cancel(id);
         List<ChatActivity.LoomMessageRow> rows=null;
         if(messages!=null){rows=new ArrayList<>();latestAttachments.clear();for(LoomMessengerCoordinator.MessageRow m:messages){
-            ChatActivity.LoomAttachment attachment=null;
+            ChatActivity.LoomAttachment attachment=null;ChatActivity.LoomAudioRow audio=null;
             if(m.attachment!=null){
                 latestAttachments.put(m.id,m.attachment);
-                attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
+                if(m.attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE){
+                    float[] peaks=new float[m.attachment.waveform.length];for(int i=0;i<peaks.length;i++)peaks[i]=(float)m.attachment.waveform[i];
+                    boolean playable=!m.id.startsWith("draft:")&&canSend&&m.attachment.state!=LoomMessengerCoordinator.AttachmentState.UNAVAILABLE;
+                    audio=new ChatActivity.LoomAudioRow(m.attachment.durationMillis,peaks,false,playable,ChatActivity.LoomAudioState.STOPPED,0);
+                    attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,ChatActivity.LoomAttachmentKind.FILE,null);
+                }else attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
                     ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,
                     ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name()),m.attachment.preview);
             }
             ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
             ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;
-            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState));
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState,audio));
         }}
         CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
         chat.showLoomMessages(id,title,rows,status,canSend);
     }
     @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
     @Override public void clearSensitiveState(){
+        voiceDraft.cancelCurrent();awaitingVoicePermission=null;
         clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
     @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
-    @Override public void pause(){foreground=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
+    @Override public void pause(){foreground=false;voiceDraft.cancelCurrent();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
+    @Override public void destroy(){destroyed=true;foreground=false;voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 

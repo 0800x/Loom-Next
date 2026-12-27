@@ -1858,6 +1858,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private int loomBubbleType = MessageDrawable.TYPE_TEXT;
     private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
     private Bitmap loomPhotoBitmap;
+    private org.telegram.ui.ChatActivity.LoomAudioRow loomAudio;
+    private MediaActionDrawable loomAudioIcon;
+    private SeekBarWaveform loomAudioWaveform;
+    private Runnable loomAudioToggle;
+    private java.util.function.Consumer<Float> loomAudioSeek;
+    private final RectF loomAudioSeekRect = new RectF();
+    private final RectF loomAudioPlayRect = new RectF();
+    public float getLoomAudioPlayHitX() { return loomAudioPlayRect.centerX(); }
+    public float getLoomAudioPlayHitY() { return loomAudioPlayRect.centerY(); }
+    private final Paint loomAudioCircle = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean loomAudioSeeking;
+    public org.telegram.ui.ChatActivity.LoomAudioState getLoomAudioState() { return loomAudio == null ? null : loomAudio.state; }
+    public float getLoomAudioProgress() { return loomAudio == null ? 0f : loomAudio.progress; }
     private Runnable loomPhotoAction;
     private int loomPhotoWidth, loomPhotoHeight;
     private final Paint loomPhotoPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -1894,6 +1907,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
         loomAttachment = attachment;
+        loomAudio = null;
+        loomAudioToggle = null;
+        loomAudioSeek = null;
+        loomAudioSeeking = false;
+        loomAudioSeekRect.setEmpty();
+        loomAudioPlayRect.setEmpty();
         loomPhotoBitmap = null;
         loomPhotoAction = null;
         loomPhotoWidth = loomPhotoHeight = 0;
@@ -1968,6 +1987,48 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
     }
 
+    /** Actual Telegram audio icon and waveform, driven only by the authenticated local player. */
+    public void setLoomAudio(org.telegram.ui.ChatActivity.LoomAudioRow audio, Runnable toggle, java.util.function.Consumer<Float> seek) {
+        if (!loomPresentation) throw new IllegalStateException("Loom presentation only");
+        loomAudio = audio;
+        loomAudioToggle = toggle;
+        loomAudioSeek = seek;
+        if (audio == null) return;
+        if (loomAudioIcon == null) {
+            loomAudioIcon = new MediaActionDrawable();
+            loomAudioIcon.setDelegate(this::invalidate);
+            loomAudioWaveform = SeekBarWaveform.forLoom(getContext());
+            loomAudioWaveform.setParentView(this);
+        }
+        if (toggle != null) {
+            setOnClickListener(v -> { if (loomAudioToggle != null && loomAudio != null && loomAudio.state != org.telegram.ui.ChatActivity.LoomAudioState.LOADING) loomAudioToggle.run(); });
+            setFocusable(true);
+        }
+        updateLoomAudioPlayback(audio);
+        updateLoomCellDescription();
+        requestLayout();
+    }
+
+    public void updateLoomAudioPlayback(org.telegram.ui.ChatActivity.LoomAudioRow audio) {
+        if (!loomPresentation || loomAudio == null || audio == null || loomAudioWaveform == null) return;
+        boolean stateChanged = loomAudio.state != audio.state;
+        loomAudio = audio;
+        loomAudioIcon.setIcon(audio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING ? MediaActionDrawable.ICON_PAUSE
+                : audio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING ? MediaActionDrawable.ICON_EMPTY
+                : MediaActionDrawable.ICON_PLAY, false);
+        loomAudioWaveform.setLoomNormalizedWaveform(audio.waveform(), audio.progress,
+                audio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING);
+        if (stateChanged) updateLoomCellDescription();
+        invalidate();
+    }
+
+    private String loomAudioTime() {
+        long seconds = loomAudio.durationMillis / 1000;
+        if (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING || loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PAUSED)
+            seconds = (long) (loomAudio.durationMillis * loomAudio.progress / 1000);
+        return String.format(java.util.Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+    }
+
     /** Authentic quote metadata projected by the verified Loom conversation store. */
     public void setLoomReply(org.telegram.ui.ChatActivity.LoomReplyRow reply, Runnable onOpenReply) {
         if (!loomPresentation) throw new IllegalStateException("Loom presentation cell only");
@@ -1985,8 +2046,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private void updateLoomCellDescription() {
         String quote = loomReply == null ? "" : LocaleController.getString(R.string.AccDescrReplying) + " "
                 + loomReply.sender + ": " + loomReply.preview + ". ";
+        String audio = loomAudio == null ? "" : LocaleController.getString(loomAudio.music ? R.string.AttachMusic : R.string.AccDescrVoiceMessage) + " · " + loomAudioTime()
+                + (loomAudioToggle == null ? "" : " · " + LocaleController.getString(loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING
+                ? R.string.AccActionPause : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING ? R.string.Loading
+                : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.FAILED ? R.string.Retry : R.string.AccActionPlay)) + ". ";
         String photoAction = loomPhotoAction == null ? "" : LocaleController.getString(R.string.Open) + ". ";
-        setContentDescription(quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + loomText
+        setContentDescription(quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + audio + loomText
                 + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
                 + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
     }
@@ -2098,6 +2163,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
         int target = Math.max(loomPhotoWidth, Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()) + loomDeliveryIconWidth()))));
+        if (loomAudio != null) target = Math.max(target, dp(208));
         loomReplyHeight = 0;
         loomReplyNameLayout = loomReplyPreviewLayout = null;
         if (loomReply != null) {
@@ -2132,7 +2198,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomBubbleWidth = textWidth + dp(36) + iconWidth;
         int textHeight = photo && loomText.isEmpty() ? 0 : loomTextLayout.getHeight();
         int photoHeight = photo ? loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6)) : 0;
-        setMeasuredDimension(width, loomReplyHeight + photoHeight
+        int audioHeight = loomAudio == null ? 0 : dp(54);
+        if (loomAudio != null && loomText.isEmpty()) textHeight = 0;
+        setMeasuredDimension(width, loomReplyHeight + photoHeight + audioHeight
                 + Math.max(textHeight, loomAttachment == null || photo ? 0 : dp(32))
                 + dp(34 - (loomPinnedTop ? 1 : 0) - (loomPinnedBottom ? 1 : 0)));
     }
@@ -2174,6 +2242,33 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             canvas.restore();
             textTop += loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6));
         } else loomPhotoRect.setEmpty();
+        if (loomAudio != null && loomAudioIcon != null && loomAudioWaveform != null) {
+            int color = getThemedColor(loomOutgoing ? Theme.key_chat_outAudioProgress : Theme.key_chat_inAudioProgress);
+            int fill = getThemedColor(loomOutgoing ? Theme.key_chat_outVoiceSeekbarFill : Theme.key_chat_inVoiceSeekbarFill);
+            int inactive = getThemedColor(loomOutgoing ? Theme.key_chat_outVoiceSeekbar : Theme.key_chat_inVoiceSeekbar);
+            int cx = textLeft + dp(22), cy = textTop + dp(22);
+            loomAudioCircle.setColor(color);
+            loomAudioCircle.setAlpha(loomAudioToggle == null ? 100 : 255);
+            canvas.drawCircle(cx, cy, dp(22), loomAudioCircle);
+            loomAudioIcon.setColor(android.graphics.Color.WHITE);
+            loomAudioPlayRect.set(cx - dp(22), cy - dp(22), cx + dp(22), cy + dp(22));
+            loomAudioIcon.setBounds(cx - dp(22), cy - dp(22), cx + dp(22), cy + dp(22));
+            loomAudioIcon.draw(canvas);
+            int waveX = textLeft + dp(52);
+            int waveWidth = Math.max(1, right - dp(20) - waveX);
+            loomAudioWaveform.setColors(inactive, fill, fill);
+            loomAudioWaveform.setSize(waveWidth, dp(28));
+            loomAudioSeekRect.set(waveX, textTop, waveX + waveWidth, textTop + dp(32));
+            canvas.save();
+            canvas.translate(waveX, textTop);
+            loomAudioWaveform.draw(canvas, this);
+            canvas.restore();
+            String duration = loomAudioTime();
+            if (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.FAILED) duration += " · " + LocaleController.getString(R.string.Retry);
+            if (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING) duration += " · " + LocaleController.getString(R.string.Loading);
+            canvas.drawText(TextUtils.ellipsize(duration, loomMetaPaint, waveWidth, TextUtils.TruncateAt.END).toString(), waveX, textTop + dp(44), loomMetaPaint);
+            textTop += dp(54);
+        } else { loomAudioSeekRect.setEmpty(); loomAudioPlayRect.setEmpty(); }
         if (loomAttachmentIcon != null) {
             loomAttachmentIcon.setColorFilter(new PorterDuffColorFilter(loomTextPaint.getColor(), PorterDuff.Mode.SRC_IN));
             loomAttachmentIcon.setBounds(textLeft, textTop + dp(3), textLeft + dp(24), textTop + dp(27));
@@ -2182,7 +2277,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         canvas.save();
         canvas.translate(textLeft, textTop);
-        if (loomPhotoHeight == 0 || !loomText.isEmpty()) loomTextLayout.draw(canvas);
+        if ((loomAudio == null && loomPhotoHeight == 0) || !loomText.isEmpty()) loomTextLayout.draw(canvas);
         canvas.restore();
         int deliveryWidth = loomDeliveryIconWidth();
         String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, Math.max(1, loomBubbleWidth - dp(36) - deliveryWidth), TextUtils.TruncateAt.END).toString();
@@ -4716,6 +4811,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (loomPresentation) {
+            if (loomAudio != null && loomAudioSeek != null && (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING
+                    || loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PAUSED)) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN && loomAudioSeekRect.contains(event.getX(), event.getY())) {
+                    loomAudioSeeking = true;
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                if (loomAudioSeeking) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        loomAudioSeeking = false;
+                        loomAudioSeek.accept(Math.max(0f, Math.min(1f, (event.getX() - loomAudioSeekRect.left) / Math.max(1f, loomAudioSeekRect.width()))));
+                    } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) loomAudioSeeking = false;
+                    if (!loomAudioSeeking && getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                    return true;
+                }
+            } else loomAudioSeeking = false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 loomReplyTouch = loomOpenReply != null && loomReplyRect.contains(event.getX(), event.getY());
                 loomReplyTouchCancelled = false;

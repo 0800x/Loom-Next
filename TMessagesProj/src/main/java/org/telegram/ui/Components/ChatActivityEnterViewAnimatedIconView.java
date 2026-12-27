@@ -47,6 +47,15 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
         this.sizeDp = sizeDp;
     }
 
+    /** Genuine original voice glyph without constructing the RLottie transition/JNI state. */
+    public void setLoomVoiceIcon() {
+        currentState = State.VOICE;
+        animatingState = null;
+        clearAnimationDrawable();
+        setImageResource(R.drawable.input_mic);
+        setContentDescription(LocaleController.getString(R.string.AccDescrVoiceMessage));
+    }
+
     public void setState(State state, boolean animate) {
         if (animate && state == currentState) {
             return;

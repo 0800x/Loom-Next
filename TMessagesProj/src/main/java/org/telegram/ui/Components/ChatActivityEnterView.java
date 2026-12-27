@@ -1209,6 +1209,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         private boolean isIncr;
         boolean attachedToWindow;
         boolean playing;
+        private final boolean loomLocal;
+        private boolean loomDotRunning;
         RLottieDrawable drawable;
         private boolean enterAnimation;
         private boolean externalFrameClock;
@@ -1218,6 +1220,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             attachedToWindow = true;
+            if (loomLocal) return;
             if (playing) {
                 drawable.start();
             }
@@ -1228,12 +1231,22 @@ public class ChatActivityEnterView extends FrameLayout implements
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
             attachedToWindow = false;
+            if (loomLocal) return;
             drawable.stop();
             drawable.setMasterParent(null);
         }
 
         public RecordDot(Context context) {
+            this(context, false);
+        }
+
+        private RecordDot(Context context, boolean loomLocal) {
             super(context);
+            this.loomLocal = loomLocal;
+            if (loomLocal) {
+                redDotPaint.setColor(getThemedColor(Theme.key_chat_recordedVoiceDot));
+                return;
+            }
             int resId = R.raw.chat_audio_record_delete_2;
             drawable = new RLottieDrawable(resId, dp(28), dp(28), false, null);
             drawable.setInvalidateOnProgressSet(true);
@@ -1245,6 +1258,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             int background = getThemedColor(Theme.key_chat_messagePanelBackground);
             int greyColor = getThemedColor(Theme.key_chat_messagePanelVoiceDelete);
             redDotPaint.setColor(dotColor);
+            if (loomLocal) return;
             drawable.beginApplyLayerColors();
             // [DICTATION] no red bin: the red recording dot cross-fades into a grey bin (see onDraw)
             drawable.setLayerColor("Cup Red", greyColor);
@@ -1430,8 +1444,31 @@ public class ChatActivityEnterView extends FrameLayout implements
             return 0.5f + 0.5f * (float) Math.cos(ph * Math.PI * 2);
         }
 
+        void setLoomDotRunning(boolean running) {
+            if (!loomLocal) return;
+            if (loomDotRunning != running) pulseStartMs = -1L;
+            loomDotRunning = running;
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
+            if (loomLocal) {
+                // Original RecordDot pulse/halo without the Telegram RLottie trash animation.
+                long now = SystemClock.uptimeMillis();
+                if (pulseStartMs < 0L) pulseStartMs = now;
+                float pulse = loomDotRunning ? dotPulse(now - pulseStartMs) : 1f;
+                float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                float radius = dp(5) * lerp(.85f, 1f, pulse);
+                redDotPaint.setColor(getThemedColor(Theme.key_chat_recordedVoiceDot));
+                dotGlowPaint.setColor(redDotPaint.getColor());
+                dotGlowPaint.setAlpha((int) (255 * .16f * pulse));
+                canvas.drawCircle(cx, cy, radius * lerp(1.35f, 1.75f, pulse), dotGlowPaint);
+                redDotPaint.setAlpha((int) (255 * lerp(.6f, 1f, pulse)));
+                canvas.drawCircle(cx, cy, radius, redDotPaint);
+                if (loomDotRunning) postInvalidateOnAnimation();
+                return;
+            }
             if (vtMode) { // [VOICE-TRASH]
                 drawTrash(canvas);
                 return;
@@ -3944,7 +3981,32 @@ public class ChatActivityEnterView extends FrameLayout implements
         void clear();
         void send(String caption);
     }
+    public interface LoomVoiceActions {
+        void start(boolean locked);
+        void stop();
+        void cancel();
+        void lock();
+        void pause();
+        void resume();
+        void playPreview();
+        void send();
+    }
     private final boolean loomTextOnly;
+    private LoomVoiceActions loomVoiceActions;
+    private ChatActivity.LoomVoiceDraft loomVoiceDraft;
+    private boolean loomVoiceSupported;
+    private LinearLayout loomComposerRow, loomVoicePanel;
+    private ChatActivityEnterViewAnimatedIconView loomMic;
+    private RecordDot loomVoiceDot;
+    private TimerView loomVoiceTimer;
+    private TextView loomVoiceStatus;
+    private LoomVoiceWaveformView loomVoiceWaveform;
+    private ImageView loomVoiceDelete, loomVoiceStop, loomVoicePause, loomVoicePlay;
+    private SendButton loomVoiceSend;
+    private MediaActionDrawable loomVoiceStopDrawable, loomVoicePauseDrawable, loomVoicePlayDrawable;
+    private float loomVoiceDownX, loomVoiceDownY;
+    private boolean loomVoiceTouchActive, loomVoiceHoldStarted, loomVoiceGestureLocked, loomVoiceGestureCanceled;
+    private Runnable loomVoiceHoldRunnable;
     private LoomTextSender loomSender;
     private boolean loomCanSend;
     private String loomPendingDraft;
@@ -4087,7 +4149,26 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         });
         row.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        column.addView(row, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        loomComposerRow = row;
+        // Actual upstream animated-icon component in its static original microphone mode; no RLottie JNI.
+        loomMic = new ChatActivityEnterViewAnimatedIconView(context, 24);
+        loomMic.setLoomVoiceIcon();
+        loomMic.setScaleType(ImageView.ScaleType.CENTER);
+        ThemeBind.colorFilter(loomMic, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+        loomMic.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        loomMic.setFocusable(true);
+        loomMic.setVisibility(GONE);
+        loomMic.setOnClickListener(v -> {
+            // Accessibility / a deliberate tap starts a locked recording. A real host owns permission and capture.
+            if (loomMayStartVoice()) loomVoiceActions.start(true);
+        });
+        loomMic.setOnTouchListener((v, event) -> loomVoiceTouch(event));
+        row.addView(loomMic, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        FrameLayout composer = new FrameLayout(context);
+        composer.addView(row, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        createLoomVoicePanel(context);
+        composer.addView(loomVoicePanel, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        column.addView(composer, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         addView(column, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         messageEditText.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -4099,7 +4180,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private void updateLoomSendButton() {
         if (!loomTextOnly || messageEditText == null || sendButton == null) return;
-        boolean enabled = loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
+        boolean enabled = loomVoiceDraft == null && loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
                 ? !messageEditText.getText().toString().trim().isEmpty()
                 : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null
                 && (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.FILE
@@ -4108,7 +4189,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         sendButton.setIconDimmed(!enabled);
         messageEditText.setEnabled(loomCanSend);
         if (loomAttachButton != null) {
-            boolean pickAllowed = loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
+            boolean pickAllowed = loomVoiceDraft == null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
             loomAttachButton.setVisibility(loomAttachmentSupported ? VISIBLE : GONE);
             loomAttachButton.setEnabled(pickAllowed);
             loomAttachButton.setAlpha(pickAllowed ? 1f : .45f);
@@ -4145,11 +4226,211 @@ public class ChatActivityEnterView extends FrameLayout implements
                 loomSelectedPhotoThumb.setVisibility(GONE);
             }
         }
+        updateLoomVoiceControls();
 
     }
 
+    private boolean loomMayStartVoice() {
+        return loomVoiceSupported && loomVoiceActions != null && loomVoiceDraft == null && loomCanSend
+                && loomPendingDraft == null && loomAttachmentDraft == null && loomReplyDraft == null
+                && loomAttachmentSheet == null && messageEditText != null && messageEditText.getText().toString().trim().isEmpty();
+    }
+
+    private boolean loomVoiceTouch(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (!loomMayStartVoice()) return false;
+                loomVoiceTouchActive = true;
+                loomVoiceHoldStarted = loomVoiceGestureLocked = loomVoiceGestureCanceled = false;
+                loomVoiceDownX = event.getRawX();
+                loomVoiceDownY = event.getRawY();
+                loomVoiceHoldRunnable = () -> {
+                    loomVoiceHoldRunnable = null;
+                    if (loomVoiceTouchActive && loomMayStartVoice()) {
+                        loomVoiceHoldStarted = true;
+                        loomVoiceActions.start(false);
+                    }
+                };
+                postDelayed(loomVoiceHoldRunnable, 180);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!loomVoiceTouchActive) return false;
+                if (loomVoiceHoldStarted && !loomVoiceGestureLocked && !loomVoiceGestureCanceled && loomVoiceActions != null) {
+                    float cancelDistance = (event.getRawX() - loomVoiceDownX) * (LocaleController.isRTL ? 1f : -1f);
+                    if (cancelDistance >= dp(80)) {
+                        loomVoiceGestureCanceled = true;
+                        loomVoiceActions.cancel();
+                    } else if (loomVoiceDownY - event.getRawY() >= dp(80)) {
+                        loomVoiceGestureLocked = true;
+                        loomVoiceActions.lock();
+                    }
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (!loomVoiceTouchActive) return false;
+                if (loomVoiceHoldRunnable != null) removeCallbacks(loomVoiceHoldRunnable);
+                loomVoiceHoldRunnable = null;
+                loomVoiceTouchActive = false;
+                if (loomVoiceHoldStarted && !loomVoiceGestureCanceled && !loomVoiceGestureLocked && loomVoiceActions != null) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) loomVoiceActions.cancel();
+                    else loomVoiceActions.stop(); // release creates a real preview; never auto-send
+                } else if (!loomVoiceHoldStarted && event.getActionMasked() == MotionEvent.ACTION_UP && loomMic != null) {
+                    loomMic.performClick();
+                }
+                updateLoomVoiceControls();
+                return true;
+            default:
+                return loomVoiceTouchActive;
+        }
+    }
+
+    private ImageView loomVoiceIconButton(Context context, Drawable drawable, CharSequence label, Runnable action) {
+        ImageView view = new ImageView(context);
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setImageDrawable(drawable);
+        view.setContentDescription(label);
+        view.setFocusable(true);
+        view.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    private MediaActionDrawable loomVoiceActionDrawable(int icon) {
+        MediaActionDrawable drawable = new MediaActionDrawable();
+        drawable.setColor(getThemedColor(Theme.key_chat_messagePanelVoiceBackground));
+        drawable.setIcon(icon, false);
+        return drawable;
+    }
+
+    private void createLoomVoicePanel(Context context) {
+        // Original RecordDot + TimerView and original MediaActionDrawable action icons, inside actual composer.
+        loomVoicePanel = new LinearLayout(context);
+        loomVoicePanel.setOrientation(LinearLayout.VERTICAL);
+        loomVoicePanel.setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+        loomVoicePanel.setVisibility(GONE);
+        loomVoiceStatus = new TextView(context);
+        loomVoiceStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        loomVoiceStatus.setGravity(Gravity.CENTER);
+        loomVoiceStatus.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        loomVoiceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        loomVoicePanel.addView(loomVoiceStatus, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(8), 0, dp(8), 0);
+        loomVoiceDot = new RecordDot(context, true);
+        row.addView(loomVoiceDot, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        loomVoiceTimer = new TimerView(context);
+        row.addView(loomVoiceTimer, new LinearLayout.LayoutParams(dp(84), dp(48)));
+        loomVoiceWaveform = new LoomVoiceWaveformView(context);
+        row.addView(loomVoiceWaveform, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Drawable delete = getResources().getDrawable(R.drawable.msg_delete).mutate();
+        delete.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_chat_messagePanelVoiceDelete), PorterDuff.Mode.SRC_IN));
+        loomVoiceDelete = loomVoiceIconButton(context, delete, getString(R.string.DiscardVoiceMessageAction), () -> {
+            if (loomVoiceActions != null) loomVoiceActions.cancel();
+        });
+        row.addView(loomVoiceDelete, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        loomVoicePauseDrawable = loomVoiceActionDrawable(MediaActionDrawable.ICON_PAUSE);
+        loomVoicePause = loomVoiceIconButton(context, loomVoicePauseDrawable, getString(R.string.AccActionPause), () -> {
+            if (loomVoiceActions == null || loomVoiceDraft == null || !loomVoiceDraft.canPause) return;
+            if (loomVoiceDraft.phase == ChatActivity.LoomVoiceDraft.Phase.PAUSED) loomVoiceActions.resume();
+            else if (loomVoiceDraft.phase == ChatActivity.LoomVoiceDraft.Phase.RECORDING) loomVoiceActions.pause();
+        });
+        row.addView(loomVoicePause, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        loomVoiceStopDrawable = loomVoiceActionDrawable(MediaActionDrawable.ICON_CANCEL_FILL);
+        loomVoiceStop = loomVoiceIconButton(context, loomVoiceStopDrawable, getString(R.string.AccDescrStopRecording), () -> {
+            if (loomVoiceActions != null) loomVoiceActions.stop();
+        });
+        row.addView(loomVoiceStop, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        loomVoicePlayDrawable = loomVoiceActionDrawable(MediaActionDrawable.ICON_PLAY);
+        loomVoicePlay = loomVoiceIconButton(context, loomVoicePlayDrawable, getString(R.string.AccActionPlay), () -> {
+            if (loomVoiceActions != null && loomVoiceDraft != null && loomVoiceDraft.canPreview) loomVoiceActions.playPreview();
+        });
+        row.addView(loomVoicePlay, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        loomVoiceSend = new SendButton(context, R.drawable.send_plane_24, resourcesProvider, true);
+        loomVoiceSend.setContentDescription(getString(R.string.Send));
+        loomVoiceSend.setFocusable(true);
+        loomVoiceSend.setOnClickListener(v -> {
+            if (loomVoiceActions != null && loomVoiceDraft != null && loomVoiceDraft.phase == ChatActivity.LoomVoiceDraft.Phase.READY && loomCanSend)
+                loomVoiceActions.send();
+        });
+        row.addView(loomVoiceSend, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        loomVoicePanel.addView(row, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, dp(48)));
+    }
+
+    private final class LoomVoiceWaveformView extends View {
+        private final SeekBarWaveform waveform = SeekBarWaveform.forLoom(getContext());
+        LoomVoiceWaveformView(Context context) {
+            super(context);
+            waveform.setParentView(this);
+            waveform.setColors(getThemedColor(Theme.key_chat_recordedVoiceBackground),
+                    getThemedColor(Theme.key_chat_messagePanelVoiceBackground),
+                    getThemedColor(Theme.key_chat_messagePanelVoiceBackground));
+        }
+        void setDraft(ChatActivity.LoomVoiceDraft draft) {
+            waveform.setLoomNormalizedWaveform(draft == null ? new float[0] : draft.waveform(),
+                    draft == null ? 0f : draft.playbackProgress, draft != null && draft.playing);
+            invalidate();
+        }
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            waveform.setSize(w, h);
+        }
+        @Override protected void onDraw(Canvas canvas) { waveform.draw(canvas, this); }
+    }
+
+    private void updateLoomVoiceControls() {
+        if (loomVoicePanel == null || loomComposerRow == null || loomMic == null) return;
+        ChatActivity.LoomVoiceDraft draft = loomVoiceDraft;
+        boolean active = loomVoiceSupported && draft != null;
+        boolean showMic = loomMayStartVoice() || loomVoiceTouchActive;
+        loomMic.setVisibility(showMic ? VISIBLE : GONE);
+        loomMic.setEnabled(showMic);
+        sendButton.setVisibility(showMic ? GONE : VISIBLE);
+        // Keep the original mic touch target attached during hold/slide/lock; overlay actual recorder panel.
+        loomComposerRow.setVisibility(active && !loomVoiceTouchActive ? GONE : VISIBLE);
+        loomVoicePanel.setVisibility(active ? VISIBLE : GONE);
+        if (!active) {
+            loomVoiceTimer.setLoomDuration(0, false);
+            loomVoiceWaveform.setDraft(null);
+            return;
+        }
+        boolean recording = draft.phase == ChatActivity.LoomVoiceDraft.Phase.RECORDING;
+        boolean paused = draft.phase == ChatActivity.LoomVoiceDraft.Phase.PAUSED;
+        boolean ready = draft.phase == ChatActivity.LoomVoiceDraft.Phase.READY;
+        boolean sending = draft.phase == ChatActivity.LoomVoiceDraft.Phase.SENDING;
+        loomVoiceDot.setVisibility(recording || paused ? VISIBLE : GONE);
+        loomVoiceDot.setLoomDotRunning(recording);
+        loomVoiceTimer.setLoomDuration(draft.elapsedMillis, recording);
+        loomVoiceStatus.setText(draft.status);
+        loomVoiceStatus.setVisibility(TextUtils.isEmpty(draft.status) ? GONE : VISIBLE);
+        loomVoiceWaveform.setDraft(draft);
+        loomVoiceDelete.setVisibility(sending ? GONE : VISIBLE);
+        loomVoiceStop.setVisibility(recording || paused ? VISIBLE : GONE);
+        loomVoicePause.setVisibility((recording || paused) && draft.canPause ? VISIBLE : GONE);
+        loomVoicePauseDrawable.setIcon(paused ? MediaActionDrawable.ICON_PLAY : MediaActionDrawable.ICON_PAUSE, false);
+        loomVoicePause.setContentDescription(getString(paused ? R.string.AccActionPlay : R.string.AccActionPause));
+        loomVoicePlay.setVisibility(ready && draft.canPreview ? VISIBLE : GONE);
+        loomVoicePlayDrawable.setIcon(draft.playing ? MediaActionDrawable.ICON_PAUSE : MediaActionDrawable.ICON_PLAY, false);
+        loomVoicePlay.setContentDescription(getString(draft.playing ? R.string.AccActionPause : R.string.AccActionPlay));
+        loomVoiceSend.setVisibility(ready ? VISIBLE : GONE);
+        loomVoiceSend.setEnabled(ready && loomCanSend);
+    }
+
+    public void setLoomVoiceActions(LoomVoiceActions actions) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomVoiceActions = actions;
+        updateLoomVoiceControls();
+    }
+
+    public void setLoomVoiceState(boolean supported, ChatActivity.LoomVoiceDraft draft) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomVoiceSupported = supported;
+        loomVoiceDraft = supported ? draft : null;
+        updateLoomSendButton();
+    }
+
     private void loomPickMedia(ChatActivity.LoomAttachmentKind kind) {
-        if (loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
+        if (loomVoiceDraft == null && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
                 && loomReplyDraft == null && loomPendingDraft == null
                 && (kind == ChatActivity.LoomAttachmentKind.FILE || loomPhotosSupported))
             loomAttachmentActions.pick(kind);
@@ -11206,6 +11487,14 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomAttachmentActions = null;
             loomReplyDraft = null;
             loomReplyCancel = null;
+            loomVoiceSupported = false;
+            loomVoiceDraft = null;
+            loomVoiceActions = null;
+            loomVoiceTouchActive = false;
+            if (loomVoiceHoldRunnable != null) {
+                removeCallbacks(loomVoiceHoldRunnable);
+                loomVoiceHoldRunnable = null;
+            }
             if (loomAttachmentSheet != null) {
                 loomAttachmentSheet.dismiss();
                 loomAttachmentSheet = null;
@@ -19504,6 +19793,14 @@ public class ChatActivityEnterView extends FrameLayout implements
             super(context);
         }
 
+        public void setLoomDuration(long elapsedMillis, boolean recording) {
+            if (!loomTextOnly) throw new IllegalStateException("Loom recording timer only");
+            externalFrameClock = true;
+            externalElapsedMs = Math.max(0, elapsedMillis);
+            isRunning = recording;
+            invalidate();
+        }
+
         public void start(long milliseconds) {
             isRunning = true;
             startTime = System.currentTimeMillis() - milliseconds;
@@ -19546,13 +19843,13 @@ public class ChatActivityEnterView extends FrameLayout implements
                 textPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
             }
             long currentTimeMillis = System.currentTimeMillis();
-            long t = isRunning
+            long t = loomTextOnly && externalFrameClock ? externalElapsedMs : isRunning
                     ? externalFrameClock ? externalElapsedMs : currentTimeMillis - startTime
                     : stopTime - startTime;
             long time = t / 1000;
             int ms = (int) (t % 1000L) / 10;
 
-            if (isInVideoMode()) {
+            if (!loomTextOnly && isInVideoMode()) {
                 if (t >= 59500 && !stoppedInternal) {
                     startedDraggingX = -1;
                     delegate.needStartRecordVideo(3, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
@@ -19561,7 +19858,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
             }
 
-            if (isRunning && currentTimeMillis > lastSendTypingTime + 5000) {
+            if (!loomTextOnly && isRunning && currentTimeMillis > lastSendTypingTime + 5000) {
                 lastSendTypingTime = currentTimeMillis;
                 MessagesController.getInstance(currentAccount).sendTyping(dialog_id, getThreadMessageId(), isInVideoMode() ? 7 : 1, 0);
             }

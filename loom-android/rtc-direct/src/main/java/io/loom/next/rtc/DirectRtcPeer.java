@@ -118,9 +118,10 @@ public final class DirectRtcPeer implements AutoCloseable {
     private CompletableFuture<DirectRtcPeer> start(DirectCallSignalApi.RtcConfiguration config){
         CompletableFuture<DirectRtcPeer> result=new CompletableFuture<>();
         post(()->{
+            String phase="authorization";
             try{
-                requireActive();initialize(app);
-                List<PeerConnection.IceServer> servers=new ArrayList<>();
+                requireActive();phase="native-initialize";initialize(app);
+                phase="ice-policy";List<PeerConnection.IceServer> servers=new ArrayList<>();
                 if(!testOnly){
                     if(config.expiresAtMillis<=System.currentTimeMillis())throw new SecurityException("RTC configuration expired");
                     for(DirectCallSignalApi.IceServer item:config.iceServers){
@@ -130,24 +131,25 @@ public final class DirectRtcPeer implements AutoCloseable {
                         servers.add(b.createIceServer());
                     }
                 }
-                audio=JavaAudioDeviceModule.builder(app).setEnableVolumeLogger(false)
+                phase="audio-module";audio=JavaAudioDeviceModule.builder(app).setEnableVolumeLogger(false)
                         .setAudioRecordErrorCallback(new JavaAudioDeviceModule.AudioRecordErrorCallback(){
                             public void onWebRtcAudioRecordInitError(String e){if(microphone)failAsync(Failure.MEDIA);}
                             public void onWebRtcAudioRecordStartError(JavaAudioDeviceModule.AudioRecordStartErrorCode code,String e){if(microphone)failAsync(Failure.MEDIA);}
                             public void onWebRtcAudioRecordError(String e){if(microphone)failAsync(Failure.MEDIA);}
                         }).createAudioDeviceModule();
                 audio.setAudioRecordEnabled(false);audio.setMicrophoneMute(true);audio.setSpeakerMute(true);
-                PeerConnectionFactory.Options options=new PeerConnectionFactory.Options();options.disableEncryption=false;
+                phase="peer-factory";PeerConnectionFactory.Options options=new PeerConnectionFactory.Options();options.disableEncryption=false;
                 PeerConnectionFactory.Builder builder=PeerConnectionFactory.builder().setOptions(options).setAudioDeviceModule(audio);
                 if(video){egl=EglBase.create();builder.setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true)).setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));}
                 factory=builder.createPeerConnectionFactory();if(factory==null)throw new IOException("Native RTC unavailable");
-                PeerConnection.RTCConfiguration rtc=new PeerConnection.RTCConfiguration(servers);
+                phase="peer-connection";PeerConnection.RTCConfiguration rtc=new PeerConnection.RTCConfiguration(servers);
                 rtc.sdpSemantics=PeerConnection.SdpSemantics.UNIFIED_PLAN;rtc.bundlePolicy=PeerConnection.BundlePolicy.MAXBUNDLE;
                 rtc.rtcpMuxPolicy=PeerConnection.RtcpMuxPolicy.REQUIRE;rtc.continualGatheringPolicy=PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY;
                 peer=factory.createPeerConnection(rtc,new Observer());if(peer==null)throw new IOException("Peer connection unavailable");
-                peer.setAudioRecording(false);peer.setAudioPlayout(false);requireActive();
+                phase="capture-disabled";peer.setAudioRecording(false);peer.setAudioPlayout(false);requireActive();
                 // Negotiate slots with no attached local track. Never create
                 // AudioSource, AudioTrack or camera before explicit OS+user grant.
+                phase="media-slots";
                 if(!testOnly){
                     RtpTransceiver mic=peer.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,new RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV));
                     if(mic==null)throw new IOException("Audio transceiver unavailable");micSender=mic.getSender();
@@ -156,7 +158,16 @@ public final class DirectRtcPeer implements AutoCloseable {
                 }
                 worker.scheduleAtFixedRate(this::checkAuthority,200,200,TimeUnit.MILLISECONDS);
                 result.complete(this);
-            }catch(Throwable failure){result.completeExceptionally(new IOException("Direct native RTC unavailable"));fail(Failure.NATIVE_UNAVAILABLE);}
+            }catch(Throwable failure){
+                // Only fixed stage and JVM exception class leave production RTC.
+                // Never include the raw exception message/cause (may contain SDP,
+                // ICE endpoints or user/network information). Local test fixture
+                // has no production call, ICE servers or credentials, so preserve
+                // the original cause in its JUnit failure for engineering diagnosis.
+                String detail="Direct native RTC unavailable ["+phase+", "+failure.getClass().getSimpleName()+"]";
+                result.completeExceptionally(testOnly?new IOException(detail,failure):new IOException(detail));
+                fail(Failure.NATIVE_UNAVAILABLE);
+            }
         },result);
         return result;
     }
@@ -166,9 +177,12 @@ public final class DirectRtcPeer implements AutoCloseable {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app)
                 .setNativeLibraryName("lkjingle_peerconnection_so")
                 .setNativeLibraryLoader(name->{if(!"lkjingle_peerconnection_so".equals(name))return false;
-                    try{System.loadLibrary(name);return true;}catch(UnsatisfiedLinkError unavailable){return false;}})
+                    System.loadLibrary(name);return true;})
                 .setEnableInternalTracer(false).setInjectableLogger((message,severity,tag)->{},Logging.Severity.LS_NONE).createInitializationOptions());
-        Logging.enableLogToDebugOutput(Logging.Severity.LS_NONE);initialized=true;
+        // The exact relocated SDK rejects enableLogToDebugOutput whenever
+        // an injected Loggable is registered. Keep only the silent injected
+        // logger above: neither duplicate native output nor raw media logs.
+        initialized=true;
     }
     public State state(){return state;}
     public boolean captureActive(){return microphone||camera;}

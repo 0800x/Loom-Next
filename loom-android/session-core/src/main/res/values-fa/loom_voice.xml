@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_voice_starting">در حال آماده‌سازی میکروفون…</string>
+    <string name="loom_voice_processing">در حال آماده‌سازی ضبط…</string>
+    <string name="loom_voice_failed">ضبط انجام نشد. دوباره تلاش کنید.</string>
+    <string name="loom_voice_permission_ready">میکروفون آماده است. برای ضبط روی میکروفون بزنید یا نگه دارید.</string>
+    <string name="loom_voice_permission_denied">مجوز میکروفون داده نشد.</string>
+</resources>

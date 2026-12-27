@@ -29,6 +29,11 @@ REQUIRED_CLASSES = {
     "Lorg/telegram/ui/Components/RecyclerListView;",
     "Lorg/telegram/ui/Cells/DialogCell;",
     "Lorg/telegram/ui/Cells/ChatMessageCell;",
+    "Lorg/telegram/ui/Components/ChatActivityEnterViewAnimatedIconView;",
+    "Lorg/telegram/ui/Components/SeekBarWaveform;",
+    "Lio/loom/next/session/VoicePreparation;",
+    "Lio/loom/next/session/VoiceDraftController;",
+    "Lio/loom/next/session/VoiceMessagePlayer;",
 }
 CREDS = {"APP_HASH","SAFETYNET_KEY","GOOGLE_AUTH_CLIENT_ID","HUAWEI_APP_ID"}
 BAD_COMPONENT = re.compile(r"(firebase|gcm|fcm|cloudmessaging|telegram\.messenger\.(?:push|gcm|firebase)|huawei\.hms)",re.I)
@@ -99,7 +104,8 @@ def main():
     require(attr(app,"networkSecurityConfig") is None,"Preview must not override platform trust (test trust stays in instrumentation)")
     permission_names=[attr(x,"name") for x in manifest if x.tag.startswith("uses-permission")]
     require("android.permission.INTERNET" in permission_names,"Loom Node requires INTERNET")
-    allowed_permissions={"android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE"}
+    require("android.permission.RECORD_AUDIO" in permission_names,"Actual voice capture requires microphone permission")
+    allowed_permissions={"android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.RECORD_AUDIO"}
     # AndroidX may generate a package-local dynamic receiver guard. It is safe
     # only if the same manifest declares it as signature-protected.
     self_permission=args.package+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"

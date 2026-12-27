@@ -14,6 +14,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import io.loom.next.auth.VerifiedFileAttachment;
 
 /**
  * Durable, device-scoped file-transfer staging. The vault contains only
@@ -33,7 +35,9 @@ final class MediaDraftStore {
 
     static final class Draft {
         final String id,conversation,name,caption,sha256,content,mime;
-        final boolean photo;
+        final boolean photo,voice;
+        final int durationMillis;
+        final double[] waveform;
         final int width,height;
         final int clearBytes;
         final long createdAt;
@@ -42,11 +46,13 @@ final class MediaDraftStore {
         Draft(JSONObject record)throws Exception{
             id=record.getString("id");conversation=record.getString("conversation");
             name=record.getString("name");caption=record.getString("caption");
-            String kind=record.optString("kind","file");photo="image".equals(kind);
-            if(!photo&&!"file".equals(kind))throw new SecurityException("Unknown stored media kind");
+            String kind=record.optString("kind","file");photo="image".equals(kind);voice="audio".equals(kind);
+            if(!photo&&!voice&&!"file".equals(kind))throw new SecurityException("Unknown stored media kind");
             mime=photo?record.getString("mime"):null;width=photo?record.getInt("width"):0;height=photo?record.getInt("height"):0;
             if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION))throw new SecurityException("Invalid normalized photo draft");
             clearBytes=record.getInt("clearBytes");sha256=record.getString("sha256");
+            durationMillis=voice?record.getInt("durationMs"):0;waveform=voice?readWaveform(record.getJSONArray("waveform")):new double[0];
+            if(voice)VerifiedFileAttachment.requireVoiceInfo(clearBytes,durationMillis,waveform);
             createdAt=record.getLong("createdAt");failed=record.optBoolean("failed",false);
             content=record.isNull("content")?null:record.getString("content");
             sealMetadata=new JSONObject(record.getJSONObject("sealed").toString());
@@ -107,11 +113,31 @@ final class MediaDraftStore {
            ||encrypted==null||encrypted.length!=clearBytes+OVERHEAD||metadata==null||metadata.toString().length()>2048)
             throw new IllegalArgumentException("Invalid bounded file draft");
     }
+    private static double[] readWaveform(JSONArray array)throws Exception{
+        if(array.length()>VerifiedFileAttachment.MAX_WAVEFORM)throw new SecurityException("Invalid voice draft waveform");
+        double[] values=new double[array.length()];for(int i=0;i<values.length;i++){
+            Object value=array.get(i);if(!(value instanceof Number))throw new SecurityException("Invalid voice draft sample");values[i]=((Number)value).doubleValue();
+            if(!Double.isFinite(values[i])||values[i]<0||values[i]>1)throw new SecurityException("Invalid voice draft sample");
+        }return values;
+    }
+    private static JSONArray waveformJson(double[] waveform)throws Exception{
+        JSONArray json=new JSONArray();for(double value:waveform)json.put(value);return json;
+    }
+    void stageVoice(String id,String conversation,String name,int clearBytes,byte[] encrypted,JSONObject metadata,int durationMillis,double[] waveform)throws Exception{
+        if(waveform==null)throw new IllegalArgumentException("Voice metadata required");
+        stage(id,conversation,name,"",clearBytes,encrypted,metadata,null,0,0,durationMillis,waveform.clone());
+    }
     void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata)throws Exception{
         stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,0,0);
     }
     void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height)throws Exception{
-        boolean photo=mime!=null;
+        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,mime,width,height,0,new double[0]);
+    }
+    private void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height,int durationMillis,double[] waveform)throws Exception{
+        boolean photo=mime!=null,voice=durationMillis!=0;
+        if(voice){if(photo||!caption.isEmpty())throw new IllegalArgumentException("Invalid voice draft");VerifiedFileAttachment.requireVoiceInfo(clearBytes,durationMillis,waveform);}
+        else if(waveform.length!=0)throw new IllegalArgumentException("Unexpected voice metadata");
+        String kind=photo?"image":voice?"audio":"file";
         if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION)||!photo&&(width!=0||height!=0))
             throw new IllegalArgumentException("Invalid photo draft metadata");
         checkDraft(conversation,name,caption,clearBytes,encrypted,metadata);id(id);
@@ -137,8 +163,9 @@ final class MediaDraftStore {
                 drafts.put(id,new JSONObject().put("id",id).put("conversation",conversation).put("name",name)
                     .put("caption",caption).put("clearBytes",clearBytes).put("sha256",digest)
                     .put("sealed",new JSONObject(metadata.toString())).put("content",JSONObject.NULL)
-                    .put("createdAt",System.currentTimeMillis()).put("failed",false).put("kind",photo?"image":"file")
-                    .put("mime",photo?mime:JSONObject.NULL).put("width",width).put("height",height));
+                    .put("createdAt",System.currentTimeMillis()).put("failed",false).put("kind",kind)
+                    .put("mime",photo?mime:JSONObject.NULL).put("width",width).put("height",height)
+                    .put("durationMs",durationMillis).put("waveform",waveformJson(waveform)));
                 try{save(root);committed=true;}
                 catch(Exception failure){
                     // Distinguish a definite failed save from a committed write
@@ -147,7 +174,7 @@ final class MediaDraftStore {
                     try{actual=read().getJSONObject("drafts").optJSONObject(id);}
                     catch(Exception unreadable){throw new UncertainStage();}
                     if(actual==null)throw failure;
-                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes")||!(photo?"image":"file").equals(actual.optString("kind","file"))||photo&&(!mime.equals(actual.optString("mime"))||width!=actual.optInt("width")||height!=actual.optInt("height")))
+                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes")||!kind.equals(actual.optString("kind","file"))||photo&&(!mime.equals(actual.optString("mime"))||width!=actual.optInt("width")||height!=actual.optInt("height"))||voice&&(durationMillis!=actual.optInt("durationMs")||!Arrays.equals(waveform,readWaveform(actual.getJSONArray("waveform")))))
                         throw new SecurityException("Uncertain draft record differs");
                     committed=true;
                 }

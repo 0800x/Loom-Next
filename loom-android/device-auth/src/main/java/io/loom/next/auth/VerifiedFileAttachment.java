@@ -3,6 +3,9 @@ package io.loom.next.auth;
 import java.net.URI;
 import java.text.Normalizer;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -20,20 +23,25 @@ public final class VerifiedFileAttachment implements AutoCloseable {
     public static final String PREFIX="\u2063loom.content.v1:";
     public static final int MAX_CONTENT_BYTES=64*1024;
     public static final int MAX_CAPTION_BYTES=32*1024;
-    public enum Kind { FILE,PHOTO }
+    public enum Kind { FILE,PHOTO,VOICE }
+    public static final int MAX_VOICE_BYTES=4*1024*1024, MIN_VOICE_MS=700, MAX_VOICE_MS=300000, MAX_WAVEFORM=64;
     private final String name,caption,mime;
     private final Kind kind;
-    private final int width,height;
+    private final int width,height,durationMillis;
+    private final double[] waveform;
     private final URI uri;
     private final int clearBytes;
     private byte[] key;
-    private VerifiedFileAttachment(String name,String caption,URI uri,int size,byte[] key,Kind kind,String mime,int width,int height){
+    private VerifiedFileAttachment(String name,String caption,URI uri,int size,byte[] key,Kind kind,String mime,int width,int height,int durationMillis,double[] waveform){
+        this.durationMillis=durationMillis;this.waveform=waveform.clone();
         this.name=name;this.caption=caption;this.uri=uri;this.clearBytes=size;this.key=key;this.kind=kind;this.mime=mime;this.width=width;this.height=height;
     }
     public Kind kind(){return kind;}
     public String mime(){return mime;}
     public int width(){return width;}
     public int height(){return height;}
+    public int durationMillis(){return durationMillis;}
+    public double[] waveform(){return waveform.clone();}
     public String name(){return name;}
     public String caption(){return caption;}
     public int clearBytes(){return clearBytes;}
@@ -72,6 +80,26 @@ public final class VerifiedFileAttachment implements AutoCloseable {
             ",\"mime\":"+DirectWire.q(mime)+",\"width\":"+width+",\"height\":"+height+"}}";
         requireContentSize(content);return content;
     }
+    /** Exact original Flutter audio content frame, voice-only (not music). */
+    public static String encodeVoice(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,int durationMillis,double[] waveform){
+        if(sealed==null)throw DirectWire.fail("Missing sealed voice draft");
+        requireVoiceInfo(sealed.clearBytes(),durationMillis,waveform);
+        String text=validateCaption(caption),name=sanitizeName(fileName);URI url=trustedUri(capabilityUrl,pinnedAuthority);
+        StringBuilder peaks=new StringBuilder("[");
+        for(double sample:waveform){if(peaks.length()>1)peaks.append(',');peaks.append(Double.toString(sample));}
+        peaks.append(']');
+        String content=PREFIX+"{\"v\":1,\"text\":"+DirectWire.q(text)+
+            ",\"attachment\":{\"kind\":\"audio\",\"url\":"+DirectWire.q(url.toString())+
+            ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
+            ",\"name\":"+DirectWire.q(name)+",\"music\":false,\"durationMs\":"+durationMillis+
+            (waveform.length==0?"":",\"waveform\":"+peaks)+"}}";
+        requireContentSize(content);return content;
+    }
+    public static void requireVoiceInfo(int size,int durationMillis,double[] waveform){
+        if(size<1||size>MAX_VOICE_BYTES||durationMillis<MIN_VOICE_MS||durationMillis>MAX_VOICE_MS||waveform==null||waveform.length>MAX_WAVEFORM)
+            throw DirectWire.fail("Unsupported bounded voice metadata");
+        for(double value:waveform)if(!Double.isFinite(value)||value<0||value>1)throw DirectWire.fail("Invalid voice waveform");
+    }
     private static void requirePhotoInfo(String mime,int w,int h,boolean allowUnknown){
         if(mime!=null&&!mime.equals("image/jpeg")&&!mime.equals("image/png")&&!mime.equals("image/webp"))
             throw DirectWire.fail("Unsupported static photo MIME");
@@ -106,7 +134,7 @@ public final class VerifiedFileAttachment implements AutoCloseable {
             Map<String,Object> media=object(doc.get("attachment"));
             if(!(media.get("bytes") instanceof Integer))throw DirectWire.fail("Invalid media length");
             int size=(Integer)media.get("bytes");MediaCipher.requireClearLength(size);
-            String name,mime=null;int width=0,height=0;Kind kind;
+            String name,mime=null;int width=0,height=0,durationMillis=0;double[] waveform=new double[0];Kind kind;
             if("file".equals(media.get("kind"))){
                 only(media,"kind","url","key","bytes","name");
                 if(media.size()!=5)throw DirectWire.fail("Invalid file descriptor");
@@ -133,11 +161,26 @@ public final class VerifiedFileAttachment implements AutoCloseable {
                 name=media.containsKey("name")?sanitizeName(requireText(media,"name",200,false)):
                     ("image/png".equals(mime)?"photo.png":"image/webp".equals(mime)?"photo.webp":"image/jpeg".equals(mime)?"photo.jpg":"photo");
                 kind=Kind.PHOTO;
+            }else if(allowPhoto&&"audio".equals(media.get("kind"))){
+                only(media,"kind","url","key","bytes","name","music","durationMs","waveform");
+                if(!Boolean.FALSE.equals(media.get("music"))||!(media.get("durationMs") instanceof Integer))throw DirectWire.fail("Only bounded voice messages supported");
+                name=sanitizeName(requireText(media,"name",200,false));durationMillis=(Integer)media.get("durationMs");
+                if(media.containsKey("waveform")){
+                    Object raw=media.get("waveform");if(!(raw instanceof List)||((List<?>)raw).size()>MAX_WAVEFORM)throw DirectWire.fail("Invalid voice waveform");
+                    List<?> values=(List<?>)raw;waveform=new double[values.size()];
+                    for(int i=0;i<values.size();i++){
+                        Object value=values.get(i);if(!(value instanceof Integer)&&!(value instanceof BigDecimal))throw DirectWire.fail("Invalid voice sample");
+                        BigDecimal exact=value instanceof Integer?BigDecimal.valueOf((Integer)value):(BigDecimal)value;
+                        if(exact.compareTo(BigDecimal.ZERO)<0||exact.compareTo(BigDecimal.ONE)>0)throw DirectWire.fail("Invalid voice sample");
+                        waveform[i]=exact.doubleValue();
+                    }
+                }
+                requireVoiceInfo(size,durationMillis,waveform);kind=Kind.VOICE;
             }else throw DirectWire.fail("Unsupported attachment kind");
             String caption=validateCaption((String)doc.get("text"));
             URI uri=trustedUri(requireText(media,"url",1024,false),pinnedAuthority);
             byte[] key=MediaCipher.decodeKey(requireText(media,"key",44,false));
-            return new VerifiedFileAttachment(name,caption,uri,size,key,kind,mime,width,height);
+            return new VerifiedFileAttachment(name,caption,uri,size,key,kind,mime,width,height,durationMillis,waveform);
         }catch(RuntimeException e){throw DirectWire.fail("Invalid authenticated file descriptor");}
     }
     @SuppressWarnings("unchecked")
@@ -218,8 +261,8 @@ public final class VerifiedFileAttachment implements AutoCloseable {
     }
 
     /** Minimal bounded strict JSON reader: only objects, strings, nonnegative
-     * integers and booleans. Rejects duplicate keys, trailing bytes, lenient
-     * Android JSON syntax, arrays and deeply nested authenticated hostile input. */
+     * integers, bounded waveform decimals/arrays and booleans. Rejects duplicate keys, trailing bytes, lenient
+     * Android JSON syntax, nested arrays and deeply nested authenticated hostile input. */
     private static final class StrictJson {
         private final String s;private int p;
         StrictJson(String s){this.s=s;}
@@ -240,14 +283,25 @@ public final class VerifiedFileAttachment implements AutoCloseable {
             char c=s.charAt(p);
             if(c=='{')return readObject(depth+1);
             if(c=='"')return string();
-            if(c>='0'&&c<='9'){
-                int start=p++;while(p<s.length()&&s.charAt(p)>='0'&&s.charAt(p)<='9')p++;
-                if(p-start>10||(p-start>1&&s.charAt(start)=='0'))bad();
-                try{return Integer.valueOf(s.substring(start,p));}catch(NumberFormatException e){bad();}
+            if(c=='['){
+                // Only numeric waveform arrays are accepted; never nested arrays or objects.
+                if(depth!=2)bad();p++;List<Object> values=new ArrayList<>();space();if(peek(']')){p++;return values;}
+                while(true){if(values.size()>=MAX_WAVEFORM)bad();space();values.add(number());space();if(peek(']')){p++;return values;}take(',');}
             }
+            if(c=='-'||c>='0'&&c<='9')return number();
             if(s.startsWith("true",p)){p+=4;return Boolean.TRUE;}
             if(s.startsWith("false",p)){p+=5;return Boolean.FALSE;}
             bad();return null;
+        }
+        private boolean digit(){return p<s.length()&&s.charAt(p)>='0'&&s.charAt(p)<='9';}
+        private Object number(){
+            int start=p;boolean negative=peek('-');if(negative)p++;
+            if(!digit())bad();int integral=p++;while(digit())p++;
+            if(p-integral>1&&s.charAt(integral)=='0')bad();boolean fraction=false;
+            if(peek('.')){fraction=true;p++;if(!digit())bad();while(digit())p++;}
+            if(peek('e')||peek('E')){fraction=true;p++;if(peek('+')||peek('-'))p++;int exp=p;if(!digit())bad();while(digit())p++;if(p-exp>3)bad();}
+            if(p-start>64)bad();String token=s.substring(start,p);
+            try{if(!fraction&&!negative)return Integer.valueOf(token);return new BigDecimal(token);}catch(NumberFormatException invalid){bad();return null;}
         }
         private String string(){
             take('"');StringBuilder result=new StringBuilder();

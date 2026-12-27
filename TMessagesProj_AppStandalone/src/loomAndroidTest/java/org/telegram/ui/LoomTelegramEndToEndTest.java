@@ -593,6 +593,7 @@ public class LoomTelegramEndToEndTest {
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(replyBack)),withContentDescription(containsString(replyText))));
                 fileRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation,nativeReply.payload.getLong("serverOrder"));
                 photoRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);
+                LoomVoiceEndToEnd.run(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);
                 // Exercise real upstream grouping/date row, stable IDs and original page-down control
                 // with genuine Node messages (no fixture-only rows in the UI).
                 for(int index=0;index<10;index++)peerApi.send(peerApi.prepareText(conversation,own,nativePeer,"CI scroll message "+index,UUID.randomUUID().toString(),null));
@@ -631,7 +632,7 @@ public class LoomTelegramEndToEndTest {
                 assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
                     peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
                 Bundle markers=new Bundle();
-                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip","LoomGateRecoveryLater","LoomGateVisualLayout","LoomGateOwnProfileUpdate","LoomGateAuthenticatedReply","LoomGateContactsAdapter","LoomGateLoginActivity","LoomGatePeerProfile","LoomGateChatFidelity","LoomGateAuthenticatedPhotoRoundtrip"})markers.putString(marker,"pass");
+                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip","LoomGateRecoveryLater","LoomGateVisualLayout","LoomGateOwnProfileUpdate","LoomGateAuthenticatedReply","LoomGateContactsAdapter","LoomGateLoginActivity","LoomGatePeerProfile","LoomGateChatFidelity","LoomGateAuthenticatedPhotoRoundtrip","LoomGateAuthenticatedVoiceRoundtrip"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
             }
         }finally{HttpsURLConnection.setDefaultSSLSocketFactory(prior);Arrays.fill(remoteIdentity,(byte)0);Arrays.fill(remoteSign,(byte)0);Arrays.fill(remoteAgree,(byte)0);}

@@ -66,6 +66,8 @@ public class SeekBarWaveform {
     private Path path;
     private Path alphaPath;
     private boolean loading;
+    private boolean loomLocal, loomPlaying;
+    private float[] loomPeaks;
     private long loadingStart;
     private AnimatedFloat loadingFloat = new AnimatedFloat(150, CubicBezierInterpolator.DEFAULT);
     private Paint loadingPaint;
@@ -84,6 +86,30 @@ public class SeekBarWaveform {
             paintInner.setStyle(Paint.Style.FILL);
             paintOuter.setStyle(Paint.Style.FILL);
         }
+    }
+
+    /** Reuse upstream waveform path/geometry with actual normalized measured Loom samples, not Telegram audio objects. */
+    public static SeekBarWaveform forLoom(Context context) {
+        SeekBarWaveform waveform = new SeekBarWaveform(context);
+        waveform.loomLocal = true;
+        return waveform;
+    }
+
+    public void setLoomNormalizedWaveform(float[] peaks, float progress, boolean playing) {
+        if (!loomLocal || peaks == null || peaks.length > 64 || !Float.isFinite(progress) || progress < 0 || progress > 1)
+            throw new IllegalArgumentException("Invalid local waveform presentation");
+        float[] copy = peaks.clone();
+        for (float sample : copy)
+            if (!Float.isFinite(sample) || sample < 0 || sample > 1) throw new IllegalArgumentException("Invalid waveform sample");
+        loomPlaying = playing;
+        this.progress = progress;
+        boolean changed = !java.util.Arrays.equals(loomPeaks, copy);
+        loomPeaks = copy;
+        if (changed) {
+            heights = calculateHeights((int) (width / AndroidUtilities.dpf2(3)));
+            fromHeights = toHeights = null;
+        }
+        invalidate();
     }
 
     public void setDelegate(SeekBar.SeekBarDelegate seekBarDelegate) {
@@ -243,12 +269,12 @@ public class SeekBarWaveform {
     }
 
     private float[] calculateHeights(int count) {
-        if (waveformBytes == null || count <= 0) {
+        if ((loomLocal ? loomPeaks == null || loomPeaks.length == 0 : waveformBytes == null) || count <= 0) {
             return null;
         }
         float[] heights = new float[count];
         byte value;
-        int samplesCount = (waveformBytes.length * 8 / 5);
+        int samplesCount = loomLocal ? loomPeaks.length : (waveformBytes.length * 8 / 5);
         float samplesPerBar = samplesCount / (float) count;
         float barCounter = 0;
         int nextBarNum = 0;
@@ -268,15 +294,19 @@ public class SeekBarWaveform {
                 drawBarCount++;
             }
 
-            int bitPointer = a * 5;
-            int byteNum = bitPointer / 8;
-            int byteBitOffset = bitPointer - byteNum * 8;
-            int currentByteCount = 8 - byteBitOffset;
-            int nextByteRest = 5 - currentByteCount;
-            value = (byte) ((waveformBytes[byteNum] >> byteBitOffset) & ((2 << (Math.min(5, currentByteCount) - 1)) - 1));
-            if (nextByteRest > 0 && byteNum + 1 < waveformBytes.length) {
-                value <<= nextByteRest;
-                value |= waveformBytes[byteNum + 1] & ((2 << (nextByteRest - 1)) - 1);
+            if (loomLocal) {
+                value = (byte) Math.round(loomPeaks[a] * 31f);
+            } else {
+                int bitPointer = a * 5;
+                int byteNum = bitPointer / 8;
+                int byteBitOffset = bitPointer - byteNum * 8;
+                int currentByteCount = 8 - byteBitOffset;
+                int nextByteRest = 5 - currentByteCount;
+                value = (byte) ((waveformBytes[byteNum] >> byteBitOffset) & ((2 << (Math.min(5, currentByteCount) - 1)) - 1));
+                if (nextByteRest > 0 && byteNum + 1 < waveformBytes.length) {
+                    value <<= nextByteRest;
+                    value |= waveformBytes[byteNum + 1] & ((2 << (nextByteRest - 1)) - 1);
+                }
             }
 
             for (int b = 0; b < drawBarCount; b++) {
@@ -312,7 +342,7 @@ public class SeekBarWaveform {
     private Particles particles;
 
     public void draw(Canvas canvas, View parentView) {
-        if (waveformBytes == null || width == 0 || alpha <= 0) {
+        if ((loomLocal ? loomPeaks == null || loomPeaks.length == 0 : waveformBytes == null) || width == 0 || alpha <= 0) {
             return;
         }
         float totalBarsCount = width / AndroidUtilities.dpf2(3);
@@ -440,7 +470,7 @@ public class SeekBarWaveform {
         paintOuter.setColor(outerColor);
 
         loadingFloat.setParent(parentView);
-        boolean isPlaying = MediaController.getInstance().isPlayingMessage(messageObject);
+        boolean isPlaying = loomLocal ? loomPlaying : MediaController.getInstance().isPlayingMessage(messageObject);
         float loadingT = loadingFloat.set(loading && !isPlaying ? 1f : 0f);
         paintInner.setColor(ColorUtils.blendARGB(paintInner.getColor(), innerColor, loadingT));
         paintOuter.setAlpha((int) (paintOuter.getAlpha() * (1f - loadingT) * alpha));

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_voice_starting">Preparing microphone…</string>
+    <string name="loom_voice_processing">Preparing recording…</string>
+    <string name="loom_voice_failed">Recording failed. Try again.</string>
+    <string name="loom_voice_permission_ready">Microphone available. Tap or hold the microphone to record.</string>
+    <string name="loom_voice_permission_denied">Microphone permission denied.</string>
+</resources>

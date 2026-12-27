@@ -41,16 +41,20 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             this.address=address;this.displayName=displayName;this.conversationId=conversationId;this.blocked=blocked;
         }
     }
-    public enum AttachmentKind { FILE,PHOTO }
+    public enum AttachmentKind { FILE,PHOTO,VOICE }
     public enum AttachmentState { AVAILABLE,TRANSFERRING,FAILED,SAVED,UNAVAILABLE }
     /** Presentation metadata only: no capability URL, file key or raw content. */
     public static final class AttachmentRow {
         public final String displayName,status;public final long sizeBytes;public final AttachmentState state;
         public final int progressPercent;
         public final AttachmentKind kind;public final Bitmap preview;public final String mime;
+        public final int durationMillis;public final double[] waveform;
         AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status){this(displayName,sizeBytes,state,progressPercent,status,AttachmentKind.FILE,null,null);}
         AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime){
-            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;this.kind=kind;this.preview=preview;this.mime=mime;
+            this(displayName,sizeBytes,state,progressPercent,status,kind,preview,mime,0,new double[0]);
+        }
+        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime,int durationMillis,double[] waveform){
+            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;this.kind=kind;this.preview=preview;this.mime=mime;this.durationMillis=durationMillis;this.waveform=waveform.clone();
         }
     }
     /** Local, verified quoted-message projection. The targetId is an opaque
@@ -82,6 +86,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
         default void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error) {}
         default void photoSelected(String conversation,String requestId,AttachmentRow photo) {}
+        default void voiceStageFinished(String conversation,long token,boolean accepted,CharSequence error) {}
+        default void voicePlaybackChanged(String conversation,String messageId,VoiceMessagePlayer.State state,float progress) {}
     }
     private final Activity activity;
     private final DiscoveryVerifier.Verified node;
@@ -90,6 +96,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final Runnable signedOut;
     private final Port view;
     private final LoomFileTransfers files;
+    private final VoiceMessagePlayer voicePlayer;
+    private final java.util.concurrent.atomic.AtomicLong voiceLoadToken=new java.util.concurrent.atomic.AtomicLong();
     private MediaDraftStore mediaStore;
     private LoomFileTransfers.Binding binding;
     private final java.util.HashMap<String,AttachmentState> exportStates=new java.util.HashMap<>();
@@ -112,8 +120,11 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final Runnable tick=new Runnable(){@Override public void run(){if(active&&!closed){synchronize();main.postDelayed(this,8000);}}};
     public LoomMessengerCoordinator(Activity activity,DiscoveryVerifier.Verified node,String pin,AccountEnrollment enrollment,Runnable signedOut,Port view){
         this.activity=activity;this.node=node;this.pin=pin;this.enrollment=enrollment;this.signedOut=signedOut;this.view=java.util.Objects.requireNonNull(view);
+        voicePlayer=new VoiceMessagePlayer(r->WORKER.execute(r),(conversation,messageId,state,progress)->ui(()->{if(conversation.equals(selected))view.voicePlaybackChanged(conversation,messageId,state,progress);}));
         files=new LoomFileTransfers(activity,node,pin,enrollment,new LoomFileTransfers.Port(){
             @Override public void stageResult(String conversation,LoomFileTransfers.StageResult result){ui(()->view.fileDraftFinished(conversation,result==LoomFileTransfers.StageResult.ACCEPTED,result!=LoomFileTransfers.StageResult.REJECTED,result==LoomFileTransfers.StageResult.ACCEPTED?null:label(result==LoomFileTransfers.StageResult.UNCERTAIN?R.string.loom_file_stage_uncertain:R.string.loom_file_failed)));}
+            @Override public void voiceStageResult(String conversation,long token,LoomFileTransfers.StageResult result){ui(()->view.voiceStageFinished(conversation,token,result==LoomFileTransfers.StageResult.ACCEPTED,result==LoomFileTransfers.StageResult.ACCEPTED?null:label(result==LoomFileTransfers.StageResult.UNCERTAIN?R.string.loom_file_stage_uncertain:R.string.loom_file_failed)));}
+            @Override public void voiceLoaded(String conversation,String messageId,long token,android.media.MediaDataSource source,int durationMillis){voiceLoadToken.compareAndSet(token,0);voicePlayer.loaded(token,conversation,messageId,source,durationMillis);}
             @Override public void changed(){submit(()->safeRender(null));}
             @Override public void ready(String id,String conversation){submit(()->queueUploaded(id,conversation));}
             @Override public void transferError(String conversation){submit(()->safeRender(label(R.string.loom_file_failed)));}
@@ -137,7 +148,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void start(){active=true;main.removeCallbacks(tick);main.post(tick);submit(()->{
         try{store(enrollment.localSessionForCustody());files.resume(binding);}catch(Exception ignored){}
     });}
-    public void pause(){active=false;main.removeCallbacks(tick);}
+    public void pause(){active=false;main.removeCallbacks(tick);stopVoicePlayback();}
     private void ui(Runnable r){main.post(()->{if(!closed&&!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
     private String label(int res){return activity.getString(res);}
     private void submit(Runnable r){if(!closed)WORKER.submit(()->{if(!closed)r.run();});}
@@ -176,10 +187,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     }
     private boolean local(String address){try{return address!=null&&address.equals(address(address));}catch(Exception e){return false;}}
     public boolean attachmentsAllowed(){return files.available();}
-    public void refreshChats(){selected=null;submit(()->{photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
-    public void refreshContacts(){contactsOpen=true;selected=null;submit(()->{try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
+    public void refreshChats(){stopVoicePlayback();selected=null;submit(()->{photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
+    public void refreshContacts(){stopVoicePlayback();contactsOpen=true;selected=null;submit(()->{try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
     public void closeContacts(){contactsOpen=false;}
-    public void refreshMessages(String conversationId){selected=conversationId;synchronize();}
+    public void refreshMessages(String conversationId){if(!java.util.Objects.equals(selected,conversationId))stopVoicePlayback();selected=conversationId;synchronize();}
     private void synchronize(){
         if(closed||!active||!syncRunning.compareAndSet(false,true))return;
         submit(()->{
@@ -304,7 +315,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         ui(()->view.navigateToConversation(conversation.id,peer.displayName));
     }
     public void openChat(String conversationId){
-        boolean changed=!java.util.Objects.equals(selected,conversationId);selected=conversationId;
+        boolean changed=!java.util.Objects.equals(selected,conversationId);if(changed)stopVoicePlayback();selected=conversationId;
         submit(()->{
             if(changed){photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
@@ -416,12 +427,48 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         while(photoPreviews.size()>3)photoPreviews.remove(photoPreviews.keySet().iterator().next());
     }
     private void retainSentPhoto(MediaDraftStore.Draft draft,JSONObject message)throws Exception{
-        if(!draft.photo||message==null)return;
+        if((!draft.photo&&!draft.voice)||message==null)return;
         String rowId=message.getString("id");byte[] ciphertext=null;
         try{ciphertext=mediaStore.ciphertext(draft);files.cacheQueuedPhoto(binding,rowId,ciphertext,draft.clearBytes);}
         catch(Exception ignored){}finally{if(ciphertext!=null)java.util.Arrays.fill(ciphertext,(byte)0);}
         Bitmap preview=photoPreviews.remove("draft:"+draft.id);if(preview!=null)rememberPhoto(rowId,preview);
     }
+    public void stageVoice(String conversation,long token,VoicePreparation.Prepared take){
+        if(take==null)return;
+        if(closed||!active||!conversation.equals(selected)){take.close();ui(()->view.voiceStageFinished(conversation,token,false,label(R.string.loom_file_failed)));return;}
+        WORKER.execute(()->{
+            boolean handed=false;
+            try{
+                if(closed||!active||!conversation.equals(selected))throw new SecurityException("Voice selection expired");
+                store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);
+                if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)
+                    throw new SecurityException("Verified voice conversation required");
+                files.stageVoice(binding,conversation,take,token);handed=true;
+            }catch(Exception e){ui(()->view.voiceStageFinished(conversation,token,false,label(R.string.loom_file_failed)));}
+            finally{if(!handed)take.close();}
+        });
+    }
+    public void toggleVoicePlayback(String conversation,String messageId){
+        if(closed||!active||!conversation.equals(selected)||messageId==null||messageId.startsWith("draft:"))return;
+        if(voicePlayer.toggle(conversation,messageId))return;
+        long pending=voiceLoadToken.getAndSet(0);if(pending>0)files.cancelVoiceLoad(pending);
+        long token=voicePlayer.request(conversation,messageId);voiceLoadToken.set(token);
+        submit(()->{
+            try{
+                if(!conversation.equals(selected)||voicePlayer.generation(conversation,messageId)!=token)return;
+                store(enrollment.localSessionForCustody());JSONObject message=store.message(messageId),c=store.conversation(conversation);
+                if(message==null||c==null||!conversation.equals(message.getString("conversation"))||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))
+                    throw new SecurityException("Unknown verified voice");
+                String content=message.getString("text");
+                try(VerifiedFileAttachment voice=VerifiedFileAttachment.parseMedia(content,node.authority)){
+                    if(voice.kind()!=VerifiedFileAttachment.Kind.VOICE)throw new SecurityException("Not a voice message");
+                }
+                files.loadVoice(binding,conversation,messageId,content,token);
+            }catch(Exception e){voicePlayer.loaded(token,conversation,messageId,null,0);}
+        });
+    }
+    public void seekVoicePlayback(String conversation,String messageId,float fraction){if(active&&!closed&&conversation.equals(selected))voicePlayer.seek(conversation,messageId,fraction);}
+    public void stopVoicePlayback(){long token=voiceLoadToken.getAndSet(0);if(token>0)files.cancelVoiceLoad(token);voicePlayer.stop();}
     public void sendAttachment(String conversationId,Uri source,String fileName,long declared,String caption){
         if(!active||closed){ui(()->view.fileDraftFinished(conversationId,false,false,label(R.string.loom_chat_connection_error)));return;}
         submit(()->{
@@ -444,7 +491,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             store(context.session);MediaDraftStore.Draft draft=draft(id);
             if(draft==null||draft.content==null||!conversation.equals(draft.conversation))return;
             try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(draft.content,node.authority)){
-                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name)||draft.photo!=(file.kind()==VerifiedFileAttachment.Kind.PHOTO)||draft.photo&&(!draft.mime.equals(file.mime())||draft.width!=file.width()||draft.height!=file.height()))throw new SecurityException("Media draft does not match verified descriptor");
+                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name)||draft.photo!=(file.kind()==VerifiedFileAttachment.Kind.PHOTO)||draft.voice!=(file.kind()==VerifiedFileAttachment.Kind.VOICE)||draft.photo&&(!draft.mime.equals(file.mime())||draft.width!=file.width()||draft.height!=file.height())||draft.voice&&(draft.durationMillis!=file.durationMillis()||!java.util.Arrays.equals(draft.waveform,file.waveform())))throw new SecurityException("Media draft does not match verified descriptor");
             }
             JSONObject existing=store.outgoing(id);
             if(existing!=null){
@@ -562,10 +609,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(raw,node.authority)){
                         AttachmentState state=exportStates.get(mid);
                         if(state==null)state=AttachmentState.AVAILABLE;
-                        boolean photo=file.kind()==VerifiedFileAttachment.Kind.PHOTO;
+                        boolean photo=file.kind()==VerifiedFileAttachment.Kind.PHOTO,voice=file.kind()==VerifiedFileAttachment.Kind.VOICE;
                         if(photo&&photoLoading.contains(mid))state=AttachmentState.TRANSFERRING;
                         else if(photo&&photoFailed.contains(mid)&&state==AttachmentState.AVAILABLE)state=AttachmentState.FAILED;
-                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state),photo?AttachmentKind.PHOTO:AttachmentKind.FILE,photo?photoPreviews.get(mid):null,file.mime());
+                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state),photo?AttachmentKind.PHOTO:voice?AttachmentKind.VOICE:AttachmentKind.FILE,photo?photoPreviews.get(mid):null,file.mime(),file.durationMillis(),file.waveform());
                         projected=file.caption();
                     }catch(IllegalArgumentException|SecurityException ignored){}
                 }
@@ -579,7 +626,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             for(MediaDraftStore.Draft draft:drafts){
                 if(!conversation.equals(draft.conversation)||store.outgoing(draft.id)!=null)continue;
                 AttachmentState state=draft.failed?AttachmentState.FAILED:AttachmentState.TRANSFERRING;
-                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued),draft.photo?AttachmentKind.PHOTO:AttachmentKind.FILE,draft.photo?photoPreviews.get("draft:"+draft.id):null,draft.mime);
+                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued),draft.photo?AttachmentKind.PHOTO:draft.voice?AttachmentKind.VOICE:AttachmentKind.FILE,draft.photo?photoPreviews.get("draft:"+draft.id):null,draft.mime,draft.durationMillis,draft.waveform);
                 if(draft.createdAt>=latest){latest=draft.createdAt;preview=label(R.string.loom_content_attachment)+" "+draft.name;}
                 if(conversation.equals(id))visible.add(new MessageRow("draft:"+draft.id,draft.caption,draft.createdAt,true,draft.failed?Status.FAILED:Status.QUEUED,attachment));
             }
@@ -659,27 +706,28 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }catch(Exception e){safeRender(label(R.string.loom_chat_security_blocked));}
         });
     }
+    private void stopVoiceAndThen(Runnable completion){long token=voiceLoadToken.getAndSet(0);if(token>0)files.cancelVoiceLoad(token);voicePlayer.stopAndThen(completion);}
     public void recoverSession(){
         new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session)
              .setMessage(R.string.loom_chat_recovery_confirm)
-             .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->submit(()->{
+             .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->stopVoiceAndThen(()->submit(()->{
                  try{files.revokeAuthorization();enrollment.prepareDeviceRecovery();ui(()->{view.clearSensitiveState();signedOut.run();});}
                  catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
-             })).setNegativeButton(android.R.string.cancel,null).show();
+             }))).setNegativeButton(android.R.string.cancel,null).show();
     }
     public void signOut(){
         // Second, explicit confirmation describes the consequences. No destructive
         // removal of local history; revoke this device and remove its auth receipt.
         new AlertDialog.Builder(activity).setTitle(R.string.loom_msg_sign_out)
              .setMessage(R.string.loom_chat_revoke_confirm)
-             .setPositiveButton(R.string.loom_chat_revoke,(d,w)->submit(()->{
+             .setPositiveButton(R.string.loom_chat_revoke,(d,w)->stopVoiceAndThen(()->submit(()->{
                  try{
                      files.revokeAuthorization();
                      enrollment.revokeCurrentDevice(node,pin);
                      ui(()->{view.clearSensitiveState();signedOut.run();});
                  }catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
-             }))
+             })))
              .setNegativeButton(android.R.string.cancel,null).show();
     }
-    @Override public void close(){closed=true;files.close();pause();}
+    @Override public void close(){closed=true;voicePlayer.close();files.close();pause();}
 }
