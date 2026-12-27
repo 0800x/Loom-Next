@@ -2,6 +2,7 @@ package io.loom.next.session;
 
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceProofSigner;
+import io.loom.next.auth.DeviceBundle;
 import io.loom.next.identity.DiscoveryVerifier;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -30,20 +31,21 @@ public final class AccountApi {
         Response(int status,JSONObject body) { this.status=status; this.body=body; }
     }
     interface Exchange {
-        Response post(URI target, byte[] body, Map<String,String> headers, boolean allowCreated) throws IOException, JSONException;
+        Response request(String method, URI target, byte[] body, Map<String,String> headers, boolean allowCreated) throws IOException, JSONException;
     }
     public AccountApi(DiscoveryVerifier.Verified node, String confirmedPin) {
-        this(node,confirmedPin,AccountApi::httpsPost);
+        this(node,confirmedPin,AccountApi::httpsRequest);
     }
     AccountApi(DiscoveryVerifier.Verified node, String confirmedPin, Exchange exchange) {
         if (node==null || !DiscoveryVerifier.matchesPin(node,confirmedPin)) throw new SecurityException("Confirm the node identity first");
         this.node=node; this.exchange=exchange;
     }
     public static final class Session {
-        public final String accountId, deviceId, address, identityId;
+        public final String accountId, deviceId, address, identityId, nodeId;
         public final String accessToken, refreshToken;
         public final int expiresInSeconds;
-        private Session(JSONObject obj,String address,String expectedIdentity,boolean requireIdentity) throws JSONException, IOException {
+        private Session(JSONObject obj,String address,String expectedIdentity,boolean requireIdentity,String nodeId) throws JSONException, IOException {
+            this.nodeId=nodeId;
             accountId=text(obj,"accountId",512);
             deviceId=text(obj,"deviceId",256);
             this.address=text(obj,"address",512);
@@ -68,7 +70,7 @@ public final class AccountApi {
         byte[] nonce=new byte[32]; new SecureRandom().nextBytes(nonce);
         // Java test runtime cannot use Android's Base64 implementation; encode URL-safe manually.
         String challenge=base64Url(nonce);
-        Response proof=exchange.post(path("/api/v1/server/challenge"),encode(new JSONObject().put("challenge",challenge)),Collections.emptyMap(),false);
+        Response proof=exchange.request("POST",path("/api/v1/server/challenge"),encode(new JSONObject().put("challenge",challenge)),Collections.emptyMap(),false);
         if(proof.status!=200) throw new IOException("Node challenge failed");
         DiscoveryVerifier.verifyChallenge(node,challenge,text(proof.body,"nodeId",256),text(proof.body,"challenge",512),text(proof.body,"signature",128));
     }
@@ -86,10 +88,10 @@ public final class AccountApi {
         JSONObject publicIdentity=new JSONObject().put("identityId",identity.identityId).put("publicKey",identity.publicKey).put("fingerprint",identity.fingerprint);
         JSONObject request=new JSONObject().put("username",username).put("displayName",displayName.trim()).put("password",password).put("deviceName",deviceName.trim()).put("identity",publicIdentity).put("protocolVersion","Loom-Identity-v1");
         verifyLiveNode();
-        Response response=exchange.post(path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true);
+        Response response=exchange.request("POST",path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true);
         if(response.status==202) return new Registration(null,text(response.body,"requestId",256),text(response.body,"status",80));
         if(response.status!=200 && response.status!=201) throw new IOException("Registration failed");
-        return new Registration(new Session(response.body,address(username),identity.identityId,false),null,null);
+        return new Registration(new Session(response.body,address(username),identity.identityId,false,node.nodeId),null,null);
     }
     public Session login(String username,String password) throws IOException, JSONException {
         if(username==null) throw new IllegalArgumentException("Invalid username");
@@ -98,18 +100,37 @@ public final class AccountApi {
         if(password==null || password.length()<10 || password.length()>512) throw new IllegalArgumentException("Invalid password");
         JSONObject request=new JSONObject().put("username",normalized).put("password",password);
         verifyLiveNode();
-        Response response=exchange.post(path("/api/v1/auth/login"),encode(request),Collections.emptyMap(),false);
+        Response response=exchange.request("POST",path("/api/v1/auth/login"),encode(request),Collections.emptyMap(),false);
         if(response.status!=200) throw new IOException("Login failed");
-        return new Session(response.body,address(normalized),null,true);
+        return new Session(response.body,address(normalized),null,true,node.nodeId);
     }
-    public Session refresh(Session previous,byte[] deviceSigningSeed) throws IOException, JSONException {
+    /** Issued after an actual successful bootstrap publication; not equivalent to login. */
+    public static final class PublishedDevice {
+        private final String nodeId,identityId,deviceId,signingPublicKey;
+        private PublishedDevice(String nodeId,DeviceBundle b) {
+            this.nodeId=nodeId;identityId=b.identityId;deviceId=b.deviceId;signingPublicKey=b.signingPublicKey;
+        }
+    }
+    public PublishedDevice publishInitialBundle(Session session,DeviceBundle bundle) throws IOException,JSONException {
+        if(session==null || bundle==null || !node.nodeId.equals(session.nodeId) || !bundle.identityId.equals(session.identityId) || !bundle.deviceId.equals(session.deviceId))
+            throw new SecurityException("Device bundle does not match the account session");
+        verifyLiveNode();
+        Response response=exchange.request("PUT",path("/api/v1/devices/"+bundle.deviceId+"/key-bundle"),bundle.wireBytes(),
+            Collections.singletonMap("Authorization","Bearer "+session.accessToken),false);
+        if(response.status!=200 && response.status!=204) throw new IOException("Device enrollment failed");
+        return new PublishedDevice(node.nodeId,bundle);
+    }
+    public Session refresh(Session previous,PublishedDevice device,byte[] deviceSigningSeed) throws IOException, JSONException {
+        if(previous==null || device==null || !node.nodeId.equals(previous.nodeId) || !node.nodeId.equals(device.nodeId) || !previous.identityId.equals(device.identityId) ||
+                !previous.deviceId.equals(device.deviceId) || !AccountIdentity.fromEntropy(deviceSigningSeed).publicKey.equals(device.signingPublicKey))
+            throw new SecurityException("A matching enrolled device is required");
         verifyLiveNode();
         URI target=path("/api/v1/auth/refresh");
         byte[] body=encode(new JSONObject().put("refreshToken",previous.refreshToken));
         Map<String,String> proof=DeviceProofSigner.headers(deviceSigningSeed,"POST",target,body,previous.deviceId,previous.refreshToken);
-        Response response=exchange.post(target,body,proof,false);
+        Response response=exchange.request("POST",target,body,proof,false);
         if(response.status!=200) throw new IOException("Session refresh failed");
-        Session next=new Session(response.body,previous.address,previous.identityId,false);
+        Session next=new Session(response.body,previous.address,previous.identityId,false,node.nodeId);
         if(!next.accountId.equals(previous.accountId) || !next.deviceId.equals(previous.deviceId)) throw new IOException("Unexpected refreshed session");
         return next;
     }
@@ -126,17 +147,18 @@ public final class AccountApi {
         if(s.isEmpty() || s.length()>max || !s.equals(s.trim()) || s.matches("(?s).*[\\r\\n].*")) throw new IOException("Invalid session response");
         return s;
     }
-    private static Response httpsPost(URI uri,byte[] body,Map<String,String> headers,boolean allowCreated) throws IOException,JSONException {
+    private static Response httpsRequest(String method,URI uri,byte[] body,Map<String,String> headers,boolean allowCreated) throws IOException,JSONException {
         HttpsURLConnection c=(HttpsURLConnection)uri.toURL().openConnection();
         c.setConnectTimeout(8000); c.setReadTimeout(12000);
         c.setInstanceFollowRedirects(false); c.setUseCaches(false);
-        c.setRequestMethod("POST"); c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length);
+        c.setRequestMethod(method); c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length);
         c.setRequestProperty("Accept","application/json"); c.setRequestProperty("Content-Type","application/json");
         for(Map.Entry<String,String> h:headers.entrySet()) c.setRequestProperty(h.getKey(),h.getValue());
         try {
             try(OutputStream out=c.getOutputStream()) { out.write(body); }
             int status=c.getResponseCode();
-            if(status!=200 && !(allowCreated && (status==201 || status==202))) throw new IOException("Account request failed: HTTP "+status);
+            if(status!=200 && !("PUT".equals(method) && status==204) && !(allowCreated && (status==201 || status==202))) throw new IOException("Account request failed: HTTP "+status);
+            if("PUT".equals(method)) return new Response(status,new JSONObject());
             String type=c.getContentType();
             if(type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()) || c.getContentLength()>MAX_BYTES) throw new IOException("Invalid account response");
             ByteArrayOutputStream out=new ByteArrayOutputStream();

@@ -1,6 +1,7 @@
 package io.loom.next.session;
 
 import io.loom.next.auth.AccountIdentity;
+import io.loom.next.auth.DeviceBundle;
 import io.loom.next.identity.DiscoveryVerifier;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ public class AccountApiTest {
     @Test public void refusesUnpinnedEndpoint() { assertThrows(SecurityException.class,()->new AccountApi(node(),null)); }
     @Test public void emitsRegistrationWireFieldsAndValidatesReceipt() throws Exception {
         AccountIdentity key=AccountIdentity.fromEntropy(new byte[32]);
-        AccountApi client=new AccountApi(node(),PIN,(uri,body,h,created)->{
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->{
             if(uri.getPath().endsWith("/challenge")) return challenge(body);
             assertEquals("/api/v1/auth/register",uri.getPath()); assertTrue(h.isEmpty()); assertTrue(created);
             JSONObject json=new JSONObject(new String(body,StandardCharsets.UTF_8));
@@ -40,14 +41,23 @@ public class AccountApiTest {
         });
         assertEquals(key.identityId,client.register("alice","Alice","test-password-long","Android",key).session.identityId);
     }
-    @Test public void loginThenRefreshUsesDeviceProofAndSameSession() throws Exception {
-        AccountApi client=new AccountApi(node(),PIN,(uri,body,h,created)->{
+    @Test public void loginThenBundleThenRefreshChecksDeviceBinding() throws Exception {
+        byte[] identity=new byte[32], signing=new byte[32], agreement=new byte[32];
+        signing[0]=1; agreement[0]=2;
+        String identityId=AccountIdentity.fromEntropy(identity).identityId;
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->{
             if(uri.getPath().endsWith("/challenge")) return challenge(body);
             assertFalse(created);
             if(uri.getPath().endsWith("/login")) {
                 assertTrue(h.isEmpty());
                 assertEquals("alice",new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("username"));
-                return new AccountApi.Response(200,response().put("identityId","chn:example"));
+                return new AccountApi.Response(200,response().put("identityId",identityId));
+            }
+            if("PUT".equals(method)) {
+                assertEquals("/api/v1/devices/dev_00000000-0000-0000-0000-000000000001/key-bundle",uri.getPath());
+                assertEquals("Bearer access-example",h.get("Authorization"));
+                assertEquals(identityId,new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("identityId"));
+                return new AccountApi.Response(204,new JSONObject());
             }
             assertEquals("/api/v1/auth/refresh",uri.getPath());
             assertEquals("refresh-example",new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("refreshToken"));
@@ -55,21 +65,25 @@ public class AccountApiTest {
             return new AccountApi.Response(200,response().put("accessToken","replacement"));
         });
         AccountApi.Session session=client.login(" Alice ","test-password-long");
-        assertEquals("replacement",client.refresh(session,new byte[32]).accessToken);
+        assertThrows(SecurityException.class,()->client.refresh(session,null,signing));
+        DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,session.deviceId,"Loom Android",1760000000123L);
+        AccountApi.PublishedDevice enrolled=client.publishInitialBundle(session,bundle);
+        assertThrows(SecurityException.class,()->client.refresh(session,enrolled,agreement));
+        assertEquals("replacement",client.refresh(session,enrolled,signing).accessToken);
     }
     @Test public void rejectsWrongAddressAndLifetime() throws Exception {
-        AccountApi client=new AccountApi(node(),PIN,(uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(200,response().put("identityId","chn:test").put("address","@mallory:node.example:8443")));
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(200,response().put("identityId","chn:test").put("address","@mallory:node.example:8443")));
         assertThrows(IOException.class,()->client.login("alice","test-password-long"));
-        AccountApi invalid=new AccountApi(node(),PIN,(uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(200,response().put("identityId","chn:test").put("accessTokenExpiresInSeconds",1.5)));
+        AccountApi invalid=new AccountApi(node(),PIN,(method,uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(200,response().put("identityId","chn:test").put("accessTokenExpiresInSeconds",1.5)));
         assertThrows(IOException.class,()->invalid.login("alice","test-password-long"));
     }
     @Test public void pendingRegistrationIsNotSession() throws Exception {
-        AccountApi client=new AccountApi(node(),PIN,(uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(202,new JSONObject().put("requestId","request-example").put("status","pending")));
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(202,new JSONObject().put("requestId","request-example").put("status","pending")));
         AccountApi.Registration r=client.register("alice","Alice","test-password-long","Android",AccountIdentity.fromEntropy(new byte[32]));
         assertNull(r.session); assertEquals("request-example",r.requestId); assertEquals("pending",r.status);
     }
     @Test public void invalidChallengeBlocksCredentialRequest() {
-        AccountApi client=new AccountApi(node(),PIN,(uri,body,h,created)->{
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->{
             assertEquals("/api/v1/server/challenge",uri.getPath());
             return new AccountApi.Response(200,new JSONObject().put("nodeId",PIN).put("challenge","replayed").put("signature",SIG));
         });
