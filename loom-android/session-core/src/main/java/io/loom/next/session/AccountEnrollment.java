@@ -16,8 +16,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Single-account enrollment state machine. Mutations serialized; encrypted record written
- * before irreversible network steps. No passwords persisted. Recovery must be explicitly
- * confirmed by the UI before register. Do not use from the UI/main thread.
+ * before irreversible network steps. No passwords persisted. Recovery backup may be explicitly deferred; identity custody is still
+ * durable and encrypted before registration. Do not use from the UI/main thread.
  */
 public final class AccountEnrollment {
     private final KeystoreVault vault;
@@ -25,6 +25,7 @@ public final class AccountEnrollment {
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
     public enum State { PREPARED, PREPARED_RESELECT, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED, SIGNED_OUT, RECOVERY_REQUIRED }
+    public enum RecoveryBackup { NOT_CONFIRMED, DEFERRED, CONFIRMED }
     public static final class Result {
         public final State state; public final String requestId;
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
@@ -51,37 +52,64 @@ public final class AccountEnrollment {
         if(bytes.length!=32){Arrays.fill(bytes,(byte)0);throw new SecurityException("Invalid stored identity entropy");}
         return bytes;
     }
-    /** Create and save identity before displaying recovery words. Never replaces existing custody. */
-    public List<String> prepareRegistration(String username) throws IOException,GeneralSecurityException,JSONException {
+    /** Create/save identity without revealing words; existing matching PREPARED records are idempotent. */
+    public void prepareRegistrationIdentity(String username) throws IOException,GeneralSecurityException,JSONException {
         if(username==null || !username.matches("[a-z0-9_][a-z0-9_.-]{2,31}"))throw new IllegalArgumentException("Invalid username");
         synchronized(LOCK){
             JSONObject existing=read();
             if(existing!=null){
-                if(!State.PREPARED_RESELECT.name().equals(existing.getString("state")))throw new IllegalStateException("Existing local account preparation cannot be overwritten");
-                byte[] local=entropy(existing);
-                try{existing.put("username",username).put("state",State.PREPARED.name());save(existing);return RecoveryPhrase.encode(local);}
-                finally{Arrays.fill(local,(byte)0);}
+                State state=State.valueOf(existing.getString("state"));
+                if(state==State.PREPARED&&username.equals(existing.getString("username")))return;
+                if(state!=State.PREPARED_RESELECT)throw new IllegalStateException("Existing local account preparation cannot be overwritten");
+                existing.put("username",username).put("state",State.PREPARED.name());save(existing);return;
             }
             byte[] secret=DeviceBundle.generateSecret();
             try{
                 JSONObject record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",username)
-                        .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name());
-                save(record);return RecoveryPhrase.encode(secret);
+                    .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name()).put("recoveryBackup",RecoveryBackup.NOT_CONFIRMED.name());
+                save(record);
             }finally{Arrays.fill(secret,(byte)0);}
         }
     }
+    /** Compatibility entry point for callers who explicitly choose to view the phrase. */
+    public List<String> prepareRegistration(String username) throws IOException,GeneralSecurityException,JSONException {
+        synchronized(LOCK){prepareRegistrationIdentity(username);return recoveryWords();}
+    }
     public Result register(String username,String displayName,char[] password,String deviceName,String confirmedPhrase)
+            throws IOException,GeneralSecurityException,JSONException{
+        return registerInternal(username,displayName,password,deviceName,confirmedPhrase,false);
+    }
+    /** The caller must explain the risk and obtain an explicit "back up later" choice.
+     * This defers backup only; it does not skip encrypted persistence, signed node verification,
+     * registration approval, or device bundle publication. */
+    public Result registerDeferred(String username,String displayName,char[] password,String deviceName)
+            throws IOException,GeneralSecurityException,JSONException{
+        return registerInternal(username,displayName,password,deviceName,null,true);
+    }
+    private static RecoveryBackup backup(JSONObject record)throws JSONException{
+        if(!record.has("recoveryBackup"))return RecoveryBackup.NOT_CONFIRMED; // safe legacy migration
+        return RecoveryBackup.valueOf(record.getString("recoveryBackup"));
+    }
+    private Result registerInternal(String username,String displayName,char[] password,String deviceName,String confirmedPhrase,boolean deferred)
             throws IOException,GeneralSecurityException,JSONException{
         synchronized(LOCK){
             byte[] local=null, confirmed=null;
             try{
                 JSONObject record=read();
                 if(record==null || !State.PREPARED.name().equals(record.getString("state")) || !username.equals(record.getString("username")))
-                    throw new IllegalStateException("Prepare and confirm a new identity before registration");
+                    throw new IllegalStateException("Prepare a new identity before registration");
                 if(displayName==null || displayName.trim().isEmpty() || displayName.trim().length()>80 || password==null || password.length<12 || password.length>256 || deviceName==null || deviceName.trim().isEmpty() || deviceName.length()>80)
                     throw new IllegalArgumentException("Invalid registration data");
-                local=entropy(record);confirmed=RecoveryPhrase.decode(confirmedPhrase);
-                if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
+                local=entropy(record);
+                if(deferred){
+                    if(backup(record)!=RecoveryBackup.CONFIRMED)record.put("recoveryBackup",RecoveryBackup.DEFERRED.name());
+                }else{
+                    confirmed=RecoveryPhrase.decode(confirmedPhrase);
+                    if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
+                    record.put("recoveryBackup",RecoveryBackup.CONFIRMED.name());
+                }
+                // Persist the user's backup choice before any network request, including challenge.
+                save(record);
                 AccountApi.Registration response;
                 try{response=api.register(username,displayName,new String(password),deviceName,AccountIdentity.fromEntropy(local),()->{
                     record.put("state",State.REGISTRATION_REQUESTED.name());save(record);
@@ -113,11 +141,29 @@ public final class AccountEnrollment {
         State state="approved".equals(status)?State.APPROVED:"rejected".equals(status)?State.REJECTED:State.PENDING_APPROVAL;
         record.put("state",state.name());save(record);return new Result(state,id);
     }
-    /** Restore the existing identity before login; no new identity generated for that account.
-     * An already enrolled record is never replaced by this flow. Pending approvals should use
-     * the same recovered identity and username after approval rather than resubmitting register.
-     */
+    /** Fresh installs and explicit imports still require the existing recovery phrase. */
     public Result login(String username,char[] password,String deviceName,String recoveryPhrase)
+            throws IOException,GeneralSecurityException,JSONException {
+        return loginInternal(username,password,deviceName,recoveryPhrase,false);
+    }
+    private static boolean savedLoginState(State state){
+        return state==State.PREPARED||state==State.REGISTRATION_REQUESTED||state==State.PENDING_APPROVAL||
+            state==State.APPROVED||state==State.SIGNED_OUT||state==State.RECOVERY_REQUIRED;
+    }
+    /** Only matching local generated/previously restored custody can skip typing the phrase.
+     * This never creates/replaces an identity, and still checks the node's identity receipt. */
+    public boolean canUseSavedIdentity(String username)throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject r=read();
+            return r!=null&&username!=null&&username.trim().toLowerCase(Locale.ROOT).equals(r.getString("username"))&&
+                savedLoginState(State.valueOf(r.getString("state")));
+        }
+    }
+    public Result loginWithSavedIdentity(String username,char[] password,String deviceName)
+            throws IOException,GeneralSecurityException,JSONException{
+        return loginInternal(username,password,deviceName,null,true);
+    }
+    private Result loginInternal(String username,char[] password,String deviceName,String recoveryPhrase,boolean useSaved)
             throws IOException,GeneralSecurityException,JSONException {
         synchronized(LOCK){
             byte[] secret=null, prior=null;
@@ -125,28 +171,39 @@ public final class AccountEnrollment {
                 String normalized=username.trim().toLowerCase(Locale.ROOT);
                 if(!normalized.matches("[a-z0-9_][a-z0-9_.-]{2,31}")||password==null||password.length<10||password.length>512)
                     throw new IllegalArgumentException("Invalid login data");
-                secret=RecoveryPhrase.decode(recoveryPhrase);
                 JSONObject record=read();
-                if(record!=null){
-                    String state=record.getString("state");
-                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state) && !State.SIGNED_OUT.name().equals(state) && !State.RECOVERY_REQUIRED.name().equals(state))
-                        throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
-                    prior=entropy(record);
-                    if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret)){
-                        // Only an explicitly unconfirmed restoration can be corrected
-                        // by the user. Never replace a generated/confirmed identity.
-                        if(!State.RESTORE_PREPARED.name().equals(state))throw new SecurityException("Recovery does not match saved account");
-                        record.put("username",normalized).put("identityEntropy",encode(secret));save(record);
-                    }
-                    if(State.PENDING_APPROVAL.name().equals(state) && poll(record).state!=State.APPROVED)
-                        throw new IllegalStateException("Operator approval not granted");
+                if(useSaved){
+                    if(record==null||!normalized.equals(record.getString("username"))||!savedLoginState(State.valueOf(record.getString("state"))))
+                        throw new SecurityException("No matching reusable local identity; restore the recovery phrase");
+                    secret=entropy(record);
                 }else{
-                    record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",normalized)
-                            .put("identityEntropy",encode(secret)).put("state",State.RESTORE_PREPARED.name());save(record);
+                    secret=RecoveryPhrase.decode(recoveryPhrase);
+                    if(record!=null){
+                        State state=State.valueOf(record.getString("state"));
+                        if(!savedLoginState(state)&&state!=State.RESTORE_PREPARED)
+                            throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
+                        prior=entropy(record);
+                        if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret)){
+                            // Only an explicitly unconfirmed restoration can be corrected.
+                            if(state!=State.RESTORE_PREPARED)throw new SecurityException("Recovery does not match saved account");
+                            record.put("username",normalized).put("identityEntropy",encode(secret));save(record);
+                        }
+                    }else{
+                        record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",normalized)
+                            .put("identityEntropy",encode(secret)).put("state",State.RESTORE_PREPARED.name())
+                            .put("recoveryBackup",RecoveryBackup.NOT_CONFIRMED.name());save(record);
+                    }
                 }
+                if(State.PENDING_APPROVAL.name().equals(record.getString("state"))&&poll(record).state!=State.APPROVED)
+                    throw new IllegalStateException("Operator approval not granted");
                 AccountApi.Session session=api.login(normalized,new String(password));
                 if(!AccountIdentity.fromEntropy(secret).identityId.equals(session.identityId))
                     throw new SecurityException("Recovered identity does not match server account");
+                if(!useSaved){
+                    // The phrase matched the server's real identity, not merely a tentative import.
+                    record.put("recoveryBackup",RecoveryBackup.CONFIRMED.name());
+                    // enroll() atomically commits the validated backup status with DEVICE_KEYS_SAVED.
+                }
                 return enroll(record,session,secret,deviceName);
             }finally{if(secret!=null)Arrays.fill(secret,(byte)0);if(prior!=null)Arrays.fill(prior,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
         }
@@ -158,11 +215,37 @@ public final class AccountEnrollment {
     public String username() throws IOException,GeneralSecurityException,JSONException {
         synchronized(LOCK){JSONObject r=read();return r==null?null:r.getString("username");}
     }
-    /** Explicitly invoked on the protected recovery screen; no new entropy is generated. */
+    /** Safe status for a settings badge; it reveals neither words nor keys. */
+    public RecoveryBackup backupState()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject r=read();return r==null?RecoveryBackup.NOT_CONFIRMED:backup(r);
+        }
+    }
+    private JSONObject recoveryRecord()throws IOException,GeneralSecurityException,JSONException{
+        JSONObject r=read();
+        if(r==null||State.RESTORE_PREPARED.name().equals(r.getString("state")))
+            throw new IllegalStateException("No verified or locally generated identity to back up");
+        return r;
+    }
+    /** Call only on explicit user action in a FLAG_SECURE, non-autofill backup screen.
+     * Never copy words to analytics, clipboard, logs, Bundles, or network. */
     public List<String> recoveryWords() throws IOException,GeneralSecurityException,JSONException {
         synchronized(LOCK){
-            JSONObject r=read();if(r==null || !State.PREPARED.name().equals(r.getString("state")))throw new IllegalStateException("No prepared identity");
-            byte[] local=entropy(r);try{return RecoveryPhrase.encode(local);}finally{Arrays.fill(local,(byte)0);}
+            byte[] local=entropy(recoveryRecord());
+            try{return RecoveryPhrase.encode(local);}finally{Arrays.fill(local,(byte)0);}
+        }
+    }
+    /** Confirmation is optional for enrollment, but this status can only become CONFIRMED
+     * after the provided phrase exactly reconstructs the already persisted identity. */
+    public void confirmRecoveryBackup(String phrase)throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            byte[] local=null,entered=null;
+            try{
+                JSONObject r=recoveryRecord();
+                local=entropy(r);entered=RecoveryPhrase.decode(phrase);
+                if(!MessageDigest.isEqual(local,entered))throw new SecurityException("Recovery confirmation does not match");
+                r.put("recoveryBackup",RecoveryBackup.CONFIRMED.name());save(r);
+            }finally{if(local!=null)Arrays.fill(local,(byte)0);if(entered!=null)Arrays.fill(entered,(byte)0);}
         }
     }
     /** Restore the same saved bundle, checking the cryptographic fields against its seeds. */

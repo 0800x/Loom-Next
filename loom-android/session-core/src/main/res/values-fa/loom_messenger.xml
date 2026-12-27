@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_msg_chats">گفت‌وگوها</string>
+    <string name="loom_msg_conversation">گفت‌وگوی لوم</string>
+    <string name="loom_msg_menu">منو</string>
+    <string name="loom_msg_more">بیشتر</string>
+    <string name="loom_msg_back">بازگشت</string>
+    <string name="loom_msg_search">جست‌وجوی گفت‌وگوها</string>
+    <string name="loom_msg_find_user">یافتن کاربر</string>
+    <string name="loom_msg_refresh">تازه‌سازی</string>
+    <string name="loom_msg_sign_out">خروج از حساب</string>
+    <string name="loom_msg_sign_out_confirm">از این حساب خارج می‌شوید؟</string>
+    <string name="loom_msg_loading">در حال بارگیری…</string>
+    <string name="loom_msg_empty_chats">هنوز گفت‌وگویی ندارید. برای یافتن افراد جست‌وجو کنید.</string>
+    <string name="loom_msg_empty_messages">هنوز پیامی وجود ندارد.</string>
+    <string name="loom_msg_empty_search">گفت‌وگویی پیدا نشد. برای یافتن کاربر در سرور، روی جست‌وجو بزنید.</string>
+    <string name="loom_msg_empty_error">بارگیری انجام نشد. دوباره تلاش کنید.</string>
+    <string name="loom_msg_send_failed">پیام پذیرفته نشد. متن نوشته‌شده همچنان باقی است.</string>
+    <string name="loom_msg_hint">پیام</string>
+    <string name="loom_msg_send">ارسال پیام</string>
+    <string name="loom_msg_queued">در صف</string>
+    <string name="loom_msg_sending">در حال ارسال…</string>
+    <string name="loom_msg_sent">ارسال شد</string>
+    <string name="loom_msg_failed">ارسال نشد</string>
+    <string name="loom_msg_received">دریافت شد</string>
+    <string name="loom_msg_unread">%1$d خوانده‌نشده</string>
+
+<string name="loom_msg_delivered">✓✓</string>
+<string name="loom_msg_read">✓✓ خوانده شد</string>
+<string name="loom_chat_security_blocked">هویت یا پیام تأیید نشد. ارسال رمزگذاری‌شده تا تأیید هویت مسدود است.</string>
+<string name="loom_chat_connection_error">عملیات شبکه کامل نشد. پیام‌های ذخیره‌شده در صف می‌مانند؛ برای تلاش دوباره تازه‌سازی کنید.</string>
+<string name="loom_chat_lookup_failed">کاربر تأییدشده‌ای در این سرور لوم پیدا نشد. نام کاربری یا نشانی دقیق را وارد کنید.</string>
+<string name="loom_chat_verify_peer">تأیید هویت مخاطب</string>
+<string name="loom_chat_peer_fingerprint">پیش از فعال‌سازی پیام‌های رمزگذاری‌شده، اثرانگشت زیر را از راهی مستقل و مطمئن با %1$s مقایسه کنید.\n\n%2$s</string>
+<string name="loom_chat_pin_peer">اثرانگشت مطابقت دارد</string>
+<string name="loom_chat_revoke_confirm">دسترسی این دستگاه به سرور لغو و کلیدهای نشست حذف شود؟ تاریخچهٔ موجود به‌صورت رمزگذاری‌شده روی دستگاه می‌ماند. برای ثبت دوباره به کلمات بازیابی و گذرواژه نیاز دارید.</string>
+<string name="loom_chat_revoke">لغو دسترسی و خروج</string>
+<string name="loom_chat_signout_failed">لغو دسترسی دستگاه تأیید نشد. کلیدهای محلی حذف نشده‌اند.</string>
+<string name="loom_chat_storage_full">فضای تاریخچهٔ رمزگذاری‌شده پر شده است. همگام‌سازی متوقف شده و پیام‌های موجود و صف حفظ شده‌اند.</string>
+<string name="loom_chat_own_identity">هویت عمومی من</string>
+<string name="loom_chat_copy_fingerprint">کپی اثرانگشت عمومی</string>
+<string name="loom_chat_recover_session">بازیابی نشست محلی</string>
+<string name="loom_chat_recovery_confirm">فقط زمانی استفاده کنید که راه‌اندازی یا خروج کامل نمی‌شود. نشست و کلیدهای دستگاه محلی حذف می‌شوند تا دستگاه دوباره ثبت شود. هویت و تاریخچهٔ رمزگذاری‌شده حفظ می‌شوند. این کار تأیید لغو دسترسی در سرور نیست؛ شاید دستگاه قبلی هنوز ثبت شده باشد. به کلمات بازیابی و گذرواژه نیاز دارید.</string>
+<string name="loom_chat_quarantined">برخی پیام‌ها تأیید نشدند. پنهان می‌مانند و خوانده‌شده علامت نمی‌خورند.</string>
+</resources>

@@ -150,4 +150,104 @@ public class KeystoreEnrollmentTest {
         assertEquals(AccountEnrollment.State.ENROLLED,enrollment.login("alice","correct-password".toCharArray(),"Android",p.toString()).state);
         assertEquals(identity[0],enrollment.session().identityId);
     }
+
+    @Test public void deferredBackupRetainsExactIdentityAcrossRestartAndCanBeConfirmedLater()throws Exception{
+        String ns=namespace();KeystoreVault vault=new KeystoreVault(context(),ns,"deferred-enrollment-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        String[] identity={null};int[] requests={0};byte[][] bundleBody={null};
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            if(uri.getPath().endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            JSONObject wire=new JSONObject(new String(body,StandardCharsets.UTF_8));
+            assertFalse(wire.has("recoveryPhrase"));assertFalse(wire.has("identityEntropy"));
+            if(uri.getPath().endsWith("/register")){
+                requests[0]++;
+                identity[0]=wire.getJSONObject("identity").getString("identityId");
+                return new AccountApi.Response(201,response("a","r"));
+            }
+            if(uri.getPath().endsWith("/key-bundle")){
+                assertNotNull(h.get("X-Loom-Request-Signature"));
+                assertEquals(identity[0],wire.getString("identityId"));
+                if(bundleBody[0]==null){bundleBody[0]=body.clone();throw new IOException("lost publication receipt");}
+                assertArrayEquals(bundleBody[0],body);return new AccountApi.Response(200,new JSONObject());
+            }
+            throw new IOException("Unexpected operation");
+        });
+        AccountEnrollment first=new AccountEnrollment(vault,api);
+        first.prepareRegistrationIdentity("alice");
+        assertEquals(AccountEnrollment.RecoveryBackup.NOT_CONFIRMED,first.backupState());
+        char[] password="correct-password".toCharArray();
+        try{first.registerDeferred("alice","Alice",password,"Android");fail("Expected lost response");}catch(IOException expected){}
+        assertEquals(1,requests[0]);assertEquals(AccountEnrollment.State.DEVICE_KEYS_SAVED,first.state());
+        assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,first.backupState());
+        for(char c:password)assertEquals('\0',c);
+        AccountEnrollment reopened=new AccountEnrollment(new KeystoreVault(context(),ns,"deferred-enrollment-test",64*1024),api);
+        assertEquals(AccountEnrollment.State.ENROLLED,reopened.resumePublication().state);
+        assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,reopened.backupState());
+        String actualPhrase=android.text.TextUtils.join(" ",reopened.recoveryWords());
+        byte[] actual=io.loom.next.auth.RecoveryPhrase.decode(actualPhrase);
+        try{assertEquals(identity[0],AccountIdentity.fromEntropy(actual).identityId);}
+        finally{Arrays.fill(actual,(byte)0);}
+        byte[] wrong=new byte[32];wrong[0]=1;
+        try{reopened.confirmRecoveryBackup(phrase(wrong));fail("Accepted unrelated identity");}catch(SecurityException expected){}
+        assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,reopened.backupState());
+        reopened.confirmRecoveryBackup(actualPhrase);
+        AccountEnrollment finalRestart=new AccountEnrollment(new KeystoreVault(context(),ns,"deferred-enrollment-test",64*1024),api);
+        assertEquals(AccountEnrollment.RecoveryBackup.CONFIRMED,finalRestart.backupState());
+        assertEquals(actualPhrase,android.text.TextUtils.join(" ",finalRestart.recoveryWords()));
+        assertEquals(identity[0],finalRestart.session().identityId);
+        byte[] record=vault.load();
+        try{assertFalse(new String(record,StandardCharsets.UTF_8).contains(actualPhrase));assertFalse(new String(record,StandardCharsets.UTF_8).contains("correct-password"));}
+        finally{Arrays.fill(record,(byte)0);}
+        byte[] disk;try(RandomAccessFile f=new RandomAccessFile(new File(context().getNoBackupFilesDir(),"loom-"+ns+"-v1.enc"),"r")){disk=new byte[(int)f.length()];f.readFully(disk);}
+        assertFalse(new String(disk,StandardCharsets.UTF_8).contains("identityEntropy"));
+    }
+    @Test public void deferredPendingApprovalAndLocalLoginNeverRequirePhraseOrReplaceIdentity()throws Exception{
+        String ns=namespace();KeystoreVault vault=new KeystoreVault(context(),ns,"deferred-pending-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        int[] registrations={0},logins={0};boolean[] approved={false},wrongIdentity={false};String[] identity={null};
+        String requestId="reg_00000000-0000-0000-0000-000000000001";
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            String path=uri.getPath();
+            if(path.endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(path.endsWith("/register")){
+                registrations[0]++;
+                identity[0]=new JSONObject(new String(body,StandardCharsets.UTF_8)).getJSONObject("identity").getString("identityId");
+                return new AccountApi.Response(202,new JSONObject().put("requestId",requestId).put("status","pending").put("username","alice"));
+            }
+            if(path.endsWith("/"+requestId)){
+                JSONObject reply=new JSONObject().put("requestId",requestId).put("status",approved[0]?"approved":"pending").put("username","alice");
+                if(approved[0])reply.put("address","@alice:node.example:8443");
+                return new AccountApi.Response(200,reply);
+            }
+            if(path.endsWith("/login")){
+                logins[0]++;
+                return new AccountApi.Response(200,response("a","r").put("identityId",wrongIdentity[0]?"chn:wrong":identity[0]));
+            }
+            if(path.endsWith("/key-bundle")){
+                assertEquals(identity[0],new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("identityId"));
+                return new AccountApi.Response(200,new JSONObject());
+            }
+            throw new IOException("Unexpected operation");
+        });
+        AccountEnrollment first=new AccountEnrollment(vault,api);
+        assertFalse(first.canUseSavedIdentity("alice"));
+        try{first.loginWithSavedIdentity("alice","correct-password".toCharArray(),"Android");fail("No local identity available");}catch(SecurityException expected){}
+        first.prepareRegistrationIdentity("alice");
+        assertEquals(AccountEnrollment.State.PENDING_APPROVAL,first.registerDeferred("alice","Alice","correct-password".toCharArray(),"Android").state);
+        AccountEnrollment restarted=new AccountEnrollment(new KeystoreVault(context(),ns,"deferred-pending-test",64*1024),api);
+        assertTrue(restarted.canUseSavedIdentity("alice"));assertFalse(restarted.canUseSavedIdentity("other"));
+        try{restarted.loginWithSavedIdentity("alice","correct-password".toCharArray(),"Android");fail("Approval bypass");}catch(IllegalStateException expected){}
+        assertEquals(0,logins[0]);approved[0]=true;wrongIdentity[0]=true;
+        try{restarted.loginWithSavedIdentity("alice","correct-password".toCharArray(),"Android");fail("Server identity mismatch accepted");}catch(SecurityException expected){}
+        assertEquals(AccountEnrollment.State.APPROVED,restarted.state());wrongIdentity[0]=false;
+        assertEquals(AccountEnrollment.State.ENROLLED,restarted.loginWithSavedIdentity("alice","correct-password".toCharArray(),"Android").state);
+        assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,restarted.backupState());
+        assertEquals(identity[0],restarted.session().identityId);
+        assertEquals(1,registrations[0]);assertEquals(2,logins[0]);
+        restarted.prepareDeviceRecovery();
+        assertTrue(restarted.canUseSavedIdentity("alice"));
+        assertEquals(AccountEnrollment.State.ENROLLED,restarted.loginWithSavedIdentity("alice","correct-password".toCharArray(),"Android").state);
+        assertEquals(identity[0],restarted.session().identityId);
+        assertEquals(AccountEnrollment.RecoveryBackup.DEFERRED,restarted.backupState());
+    }
 }
