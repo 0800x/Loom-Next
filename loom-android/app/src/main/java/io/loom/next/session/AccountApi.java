@@ -91,9 +91,27 @@ public final class AccountApi {
         JSONObject request=new JSONObject().put("username",username).put("displayName",displayName.trim()).put("password",password).put("deviceName",deviceName.trim()).put("identity",publicIdentity).put("protocolVersion","Loom-Identity-v1");
         verifyLiveNode();
         Response response=exchange.request("POST",path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true);
-        if(response.status==202) return new Registration(null,text(response.body,"requestId",256),text(response.body,"status",80));
+        if(response.status==202) {
+            String id=text(response.body,"requestId",256);
+            String status=text(response.body,"status",80);
+            if(!validRegistrationId(id) || !"pending".equals(status) || !username.equals(text(response.body,"username",32))) throw new IOException("Invalid pending registration receipt");
+            return new Registration(null,id,status);
+        }
         if(response.status!=200 && response.status!=201) throw new IOException("Registration failed");
         return new Registration(new Session(response.body,address(username),identity.identityId,false,node.nodeId),null,null);
+    }
+    private static boolean validRegistrationId(String id) {return id!=null && id.matches("reg_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");}
+    /** Approval status is read-only and never grants a session. */
+    public String registrationStatus(String requestId,String username)throws IOException,JSONException {
+        if(!validRegistrationId(requestId))throw new IllegalArgumentException("Invalid registration request ID");
+        validateUsername(username);verifyLiveNode();
+        Response response=exchange.request("GET",path("/api/v1/auth/registrations/"+requestId),new byte[0],Collections.emptyMap(),false);
+        if(response.status!=200 || !requestId.equals(text(response.body,"requestId",256)) || !username.equals(text(response.body,"username",32)))
+            throw new IOException("Unexpected registration status response");
+        String status=text(response.body,"status",32);
+        if(!"pending".equals(status) && !"approved".equals(status) && !"rejected".equals(status))throw new IOException("Invalid registration status");
+        if("approved".equals(status) && !address(username).equalsIgnoreCase(text(response.body,"address",512)))throw new IOException("Unexpected approved account address");
+        return status;
     }
     public Session login(String username,String password) throws IOException, JSONException {
         if(username==null) throw new IllegalArgumentException("Invalid username");
@@ -153,11 +171,12 @@ public final class AccountApi {
         HttpsURLConnection c=(HttpsURLConnection)uri.toURL().openConnection();
         c.setConnectTimeout(8000); c.setReadTimeout(12000);
         c.setInstanceFollowRedirects(false); c.setUseCaches(false);
-        c.setRequestMethod(method); c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length);
+        c.setRequestMethod(method);
+        if(!"GET".equals(method)) {c.setDoOutput(true); c.setFixedLengthStreamingMode(body.length);}
         c.setRequestProperty("Accept","application/json"); c.setRequestProperty("Content-Type","application/json");
         for(Map.Entry<String,String> h:headers.entrySet()) c.setRequestProperty(h.getKey(),h.getValue());
         try {
-            try(OutputStream out=c.getOutputStream()) { out.write(body); }
+            if(!"GET".equals(method)) {try(OutputStream out=c.getOutputStream()) { out.write(body); }}
             int status=c.getResponseCode();
             if(status!=200 && !("PUT".equals(method) && status==204) && !(allowCreated && (status==201 || status==202))) throw new IOException("Account request failed: HTTP "+status);
             if("PUT".equals(method)) return new Response(status,new JSONObject());

@@ -78,9 +78,18 @@ public class AccountApiTest {
         assertThrows(IOException.class,()->invalid.login("alice","test-password-long"));
     }
     @Test public void pendingRegistrationIsNotSession() throws Exception {
-        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(202,new JSONObject().put("requestId","request-example").put("status","pending")));
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->uri.getPath().endsWith("/challenge")?challenge(body):new AccountApi.Response(202,new JSONObject().put("requestId","reg_00000000-0000-0000-0000-000000000001").put("status","pending").put("username","alice")));
         AccountApi.Registration r=client.register("alice","Alice","test-password-long","Android",AccountIdentity.fromEntropy(new byte[32]));
-        assertNull(r.session); assertEquals("request-example",r.requestId); assertEquals("pending",r.status);
+        assertNull(r.session); assertEquals("reg_00000000-0000-0000-0000-000000000001",r.requestId); assertEquals("pending",r.status);
+    }
+    @Test public void pollsExistingApprovalWithoutRegisteringAgain() throws Exception {
+        String id="reg_00000000-0000-0000-0000-000000000001";
+        AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->{
+            if(uri.getPath().endsWith("/challenge"))return challenge(body);
+            assertEquals("GET",method); assertEquals(0,body.length);assertEquals("/api/v1/auth/registrations/"+id,uri.getPath());
+            return new AccountApi.Response(200,new JSONObject().put("requestId",id).put("username","alice").put("status","approved").put("address","@alice:node.example:8443"));
+        });
+        assertEquals("approved",client.registrationStatus(id,"alice"));
     }
     @Test public void invalidChallengeBlocksCredentialRequest() {
         AccountApi client=new AccountApi(node(),PIN,(method,uri,body,h,created)->{

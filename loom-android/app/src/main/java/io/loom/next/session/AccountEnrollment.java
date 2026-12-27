@@ -23,7 +23,7 @@ public final class AccountEnrollment {
     private final AccountApi api;
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
-    public enum State { PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, DEVICE_KEYS_SAVED, ENROLLED }
+    public enum State { PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED }
     public static final class Result {
         public final State state; public final String requestId;
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
@@ -83,6 +83,19 @@ public final class AccountEnrollment {
             }finally{if(local!=null)Arrays.fill(local,(byte)0);if(confirmed!=null)Arrays.fill(confirmed,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
         }
     }
+    public Result pollPending()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject record=read();
+            if(record==null || !State.PENDING_APPROVAL.name().equals(record.getString("state")))throw new IllegalStateException("No pending registration");
+            return poll(record);
+        }
+    }
+    private Result poll(JSONObject record)throws IOException,GeneralSecurityException,JSONException{
+        String id=record.getString("registrationRequestId");
+        String status=api.registrationStatus(id,record.getString("username"));
+        State state="approved".equals(status)?State.APPROVED:"rejected".equals(status)?State.REJECTED:State.PENDING_APPROVAL;
+        record.put("state",state.name());save(record);return new Result(state,id);
+    }
     /** Restore the existing identity before login; no new identity generated for that account.
      * An already enrolled record is never replaced by this flow. Pending approvals should use
      * the same recovered identity and username after approval rather than resubmitting register.
@@ -97,11 +110,13 @@ public final class AccountEnrollment {
                 JSONObject record=read();
                 if(record!=null){
                     String state=record.getString("state");
-                    if(!State.PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state))
+                    if(!State.PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state))
                         throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
                     prior=entropy(record);
                     if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret))
                         throw new SecurityException("Recovery does not match saved account");
+                    if(State.PENDING_APPROVAL.name().equals(state) && poll(record).state!=State.APPROVED)
+                        throw new IllegalStateException("Operator approval not granted");
                 }else{
                     record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",normalized)
                             .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name());save(record);
