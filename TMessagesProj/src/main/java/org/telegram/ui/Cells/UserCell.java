@@ -144,6 +144,9 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     }
 
     /** The actual UserCell's original contact-list geometry, from a verified Loom row. */
+    public static UserCell forLoomGroup(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new UserCell(context, 0, 0, false, false, resourcesProvider, true);
+    }
     public static UserCell forLoom(Context context, Theme.ResourcesProvider resourcesProvider) {
         return new UserCell(context, 58, 0, false, false, resourcesProvider, true);
     }
@@ -373,6 +376,32 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         return nameTextView.getText();
     }
 
+    public void setLoomGroupMember(String opaqueId, CharSequence label, CharSequence role, boolean divider) {
+        if (!loomPresentation || TextUtils.isEmpty(opaqueId) || label == null || role == null)
+            throw new IllegalStateException("Dedicated authenticated MLS member cell required");
+        loomBlocked = false;
+        currentName = label; currentStatus = role;
+        nameTextView.setText(label);
+        statusTextView.setText(role);
+        setContentDescription(label + ", " + role);
+        statusTextView.setTextColor(statusColor);
+        avatarDrawable.setInfo(opaqueId.hashCode(), label.toString(), null);
+        loomAvatarView.setImageDrawable(avatarDrawable);
+        loomAvatarView.invalidate();
+        if (needDivider != divider) requestLayout();
+        needDivider = divider;
+        setEnabled(true);
+        setWillNotDraw(!divider);
+        invalidate();
+    }
+    public void clearLoomGroupMember() {
+        if (!loomPresentation) return;
+        currentName = currentStatus = "";
+        nameTextView.setText("");
+        statusTextView.setText("");
+        loomAvatarView.setImageDrawable(null);
+        setTag(null); setContentDescription(null);
+    }
     public void setLoomContact(String address, String displayName, boolean blocked, boolean divider) {
         if (!loomPresentation || address == null || address.isEmpty() || displayName == null) {
             throw new IllegalStateException("Dedicated authenticated Loom contact cell required");

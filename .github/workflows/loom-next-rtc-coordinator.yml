@@ -1,0 +1,87 @@
+name: Loom Next isolated real Node and native call coordinator
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/rtc-direct/**'
+      - 'loom-android/rtc-harness/**'
+      - 'loom-android/call-signaling/**'
+      - 'loom-android/session-core/**'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'scripts/with-staging-call-node.sh'
+      - 'scripts/staging-call-tls-proxy.mjs'
+      - 'scripts/rtc-coordinator-device-stage.sh'
+      - 'scripts/verify-rtc-native.py'
+      - 'scripts/verify-rtc-coordinator.py'
+      - '.github/workflows/loom-next-rtc-coordinator.yml'
+permissions:
+  contents: read
+jobs:
+  native-coordinator:
+    name: Actual original Node ${{ matrix.version }} native direct calls (no capture)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.10.18'
+            pin: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          - version: '0.10.19'
+            pin: f8e6fe326bc33d8ec6da04e8b7a6225cd6849825
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: .staging-call-node
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install original pinned disposable Node
+        run: npm ci --prefix .staging-call-node/services/loom_server
+      - name: Android SDK and isolated compile
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          ./gradlew -p loom-android/rtc-harness :rtc-direct:compileDebugJavaWithJavac :rtc-direct:compileDebugAndroidTestJavaWithJavac :rtc-direct:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify exact downloaded AAR and both native ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t aars < <(find "$HOME/.gradle/caches/modules-2/files-2.1/io.github.webrtc-sdk/android-prefixed/150.7871.10" -name '*.aar' -type f)
+          test "${#aars[@]}" = 1
+          python3 scripts/verify-rtc-native.py --aar "${aars[0]}" --apk-dir loom-android/rtc-direct/build/outputs/apk
+          find loom-android/rtc-direct/build/outputs/apk -type f -name '*.apk' -print0 | xargs -0 -r -n1 "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real signed Node and real Android coordinator DTLS, acceptance and drain
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/with-staging-call-node.sh .staging-call-node bash scripts/rtc-coordinator-device-stage.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-rtc-coordinator-${{ matrix.version }}-junit-${{ github.sha }}
+          path: loom-android/rtc-direct/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7

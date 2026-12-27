@@ -32,6 +32,104 @@ import static org.telegram.ui.LoomTelegramEndToEndTest.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class LoomTelegramGroupEndToEndTest {
+    private static org.hamcrest.Matcher<android.view.View> memberRow(String label){
+        return allOf(isAssignableFrom(org.telegram.ui.Cells.UserCell.class),withContentDescription(label));
+    }
+    private static void scrollToRosterEnd(ActivityScenario<LaunchActivity> app){
+        app.onActivity(a->{
+            BaseFragment top=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
+            assertEquals(ProfileActivity.class,top.getClass());
+            org.telegram.ui.Components.RecyclerListView list=((ProfileActivity)top).getLoomGroupList();
+            assertNotNull(list);assertNotNull(list.getAdapter());int count=list.getAdapter().getItemCount();
+            if(count>0)list.scrollToPosition(count-1);
+        });
+    }
+    private static androidx.test.espresso.ViewInteraction awaitRosterRow(ActivityScenario<LaunchActivity> app,String label)throws Exception{
+        long deadline=System.currentTimeMillis()+120000;Throwable last=null;
+        do{
+            scrollToRosterEnd(app);
+            try{
+                androidx.test.espresso.ViewInteraction v=androidx.test.espresso.Espresso.onView(allOf(memberRow(label),isDisplayed()));
+                v.check(androidx.test.espresso.assertion.ViewAssertions.matches(isDisplayed()));return v;
+            }catch(AssertionError|RuntimeException failure){last=failure;Thread.sleep(300);}
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Expected genuine verified roster cell missing",last);
+    }
+    private static int rosterItemCount(ActivityScenario<LaunchActivity> app){
+        java.util.concurrent.atomic.AtomicInteger n=new java.util.concurrent.atomic.AtomicInteger();
+        app.onActivity(a->{ProfileActivity p=(ProfileActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
+            n.set(p.getLoomGroupList().getAdapter().getItemCount());});
+        return n.get();
+    }
+    private static void taggedDialogAction(int label,int button)throws Exception{
+        waitFor(allOf(withText(label),withTagValue(is((Object)button))),true).perform(click());
+    }
+    private static void awaitManagementReady(ActivityScenario<LaunchActivity> app)throws Exception{
+        long deadline=System.currentTimeMillis()+120000;Throwable last=null;
+        do{
+            app.onActivity(a->{ProfileActivity p=(ProfileActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
+                org.telegram.ui.Components.RecyclerListView list=p.getLoomGroupList();if(list.getAdapter().getItemCount()>6)list.scrollToPosition(6);});
+            try{
+                androidx.test.espresso.Espresso.onView(allOf(isAssignableFrom(org.telegram.ui.Cells.TextCell.class),
+                        withContentDescription(org.telegram.messenger.R.string.AddMember),isDisplayed()))
+                        .check(androidx.test.espresso.assertion.ViewAssertions.matches(isEnabled()));return;
+            }catch(AssertionError|RuntimeException failure){last=failure;Thread.sleep(300);}
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Actual owner management capability never became ready",last);
+    }
+    private static void inspectRemoval(ActivityScenario<LaunchActivity> app,String peerLabel,GroupPeerFixture peer,String mlsFingerprint)throws Exception{
+        awaitManagementReady(app);awaitRosterRow(app,peerLabel).perform(click());
+        visible(withText(org.telegram.messenger.R.string.LoomGroupDeviceDetails));
+        visible(withText(allOf(containsString(peer.identityFingerprint),containsString(peer.deviceFingerprint),containsString(mlsFingerprint))));
+        taggedDialogAction(org.telegram.messenger.R.string.Remove,android.content.DialogInterface.BUTTON_POSITIVE);
+        visible(withText(org.telegram.messenger.R.string.LoomGroupConfirmRemove));
+        visible(withText(allOf(containsString(peer.identityFingerprint),containsString(peer.deviceFingerprint),containsString(mlsFingerprint))));
+    }
+    private static void rosterRemoval(ActivityScenario<LaunchActivity> app,Context context,String title,String nativeAddress,
+            GroupPeerFixture peer,LoomGroupCoordinator.GroupRef group)throws Exception{
+        LoomGroupCoordinator.Roster initial=peer.currentMembership(group);
+        assertEquals(LoomGroupCoordinator.Role.MEMBER,initial.selfRole);assertFalse(initial.canAdd);
+        LoomGroupCoordinator.Member remote=null,owner=null;
+        for(LoomGroupCoordinator.Member m:initial.members){if(m.currentDevice)remote=m;if(nativeAddress.equals(m.address))owner=m;}
+        assertNotNull(remote);assertNotNull(owner);assertEquals(LoomGroupCoordinator.Role.OWNER,owner.role);
+        assertEquals(LoomGroupCoordinator.Role.MEMBER,remote.role);assertEquals(peer.deviceFingerprint,remote.deviceFingerprint);
+        String mlsFingerprint=remote.mlsFingerprint;assertNotNull(mlsFingerprint);assertNotEquals(peer.deviceFingerprint,mlsFingerprint);
+        visible(allOf(isAssignableFrom(org.telegram.ui.Components.ChatAvatarContainer.class),withContentDescription(title))).perform(click());
+        fragment(app,ProfileActivity.class);
+        String ownerLabel=nativeAddress+", "+context.getString(io.loom.next.session.core.R.string.loom_group_role_owner)+" · "+context.getString(org.telegram.messenger.R.string.LoomGroupThisDevice);
+        String peerLabel=peer.address+", "+context.getString(io.loom.next.session.core.R.string.loom_group_role_member);
+        awaitManagementReady(app);awaitRosterRow(app,ownerLabel).perform(click());
+        visible(withText(org.telegram.messenger.R.string.LoomGroupDeviceDetails));
+        visible(withText(allOf(containsString(owner.identityFingerprint),containsString(owner.deviceFingerprint),containsString(owner.mlsFingerprint))));
+        androidx.test.espresso.Espresso.onView(allOf(withText(org.telegram.messenger.R.string.Remove),
+                withTagValue(is((Object)android.content.DialogInterface.BUTTON_POSITIVE))))
+                .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());
+        taggedDialogAction(org.telegram.messenger.R.string.Close,android.content.DialogInterface.BUTTON_NEGATIVE);
+        awaitRosterRow(app,peerLabel);
+        int before=rosterItemCount(app);
+        inspectRemoval(app,peerLabel,peer,mlsFingerprint);
+        taggedDialogAction(org.telegram.messenger.R.string.Cancel,android.content.DialogInterface.BUTTON_NEGATIVE);
+        // Cancellation must change no actual native/server membership checkpoint.
+        LoomGroupCoordinator.Roster unchanged=peer.currentMembership(group);
+        assertEquals(initial.epoch,unchanged.epoch);assertEquals(initial.revision,unchanged.revision);
+        awaitRosterRow(app,ownerLabel);awaitRosterRow(app,peerLabel);
+        assertEquals(before,rosterItemCount(app));
+        inspectRemoval(app,peerLabel,peer,mlsFingerprint);
+        taggedDialogAction(org.telegram.messenger.R.string.Remove,android.content.DialogInterface.BUTTON_POSITIVE);
+        // Await actual remote native application then exact owner-only genuine UI roster.
+        peer.assertRemoved(group,initial.epoch,nativeAddress);
+        long deadline=System.currentTimeMillis()+120000;
+        do{
+            scrollToRosterEnd(app);
+            if(rosterItemCount(app)==before-1){
+                awaitRosterRow(app,ownerLabel);
+                androidx.test.espresso.Espresso.onView(memberRow(peerLabel)).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());
+                return;
+            }
+            Thread.sleep(300);
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Authenticated local roster did not remove the exact member");
+    }
     @Test public void genuineGroupCreateAndBidirectionalMlsText()throws Exception{
         Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode");
         assertEquals("https://127.0.0.1:17483",endpoint);
@@ -102,8 +200,9 @@ public final class LoomTelegramGroupEndToEndTest {
                 }).perform(click());fragment(app,ChatActivity.class);
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(first))));
                 visible(allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(second))));
+                rosterRemoval(app,context,title,nativeAddress,peer,group);
                 Bundle markers=new Bundle();
-                for(String marker:new String[]{"LoomGroupGateLauncher","LoomGroupGateExplicitDevicePin","LoomGroupGateSelector","LoomGroupGateFinal","LoomGroupGateActualMlsWelcome","LoomGroupGateBidirectionalText","LoomGroupGateRestart","LoomGroupGateTypedChat"})markers.putString(marker,"pass");
+                for(String marker:new String[]{"LoomGroupGateLauncher","LoomGroupGateExplicitDevicePin","LoomGroupGateSelector","LoomGroupGateFinal","LoomGroupGateActualMlsWelcome","LoomGroupGateBidirectionalText","LoomGroupGateRestart","LoomGroupGateTypedChat","LoomGroupGateActualRoster","LoomGroupGateCancelRemovalUnchanged","LoomGroupGateExplicitRemoval","LoomGroupGateRemovedDeviceCannotSend"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
             }
         }finally{HttpsURLConnection.setDefaultSSLSocketFactory(before);}

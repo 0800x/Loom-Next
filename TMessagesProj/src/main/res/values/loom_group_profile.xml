@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomGroupInfoTitle">Group info</string>
+    <string name="LoomGroupUnknownIdentity">Unknown identity</string>
+    <string name="LoomGroupThisDevice">This device</string>
+    <string name="LoomGroupNotAvailable">Not available</string>
+    <string name="LoomGroupProfileIdentityFingerprint">Pinned identity fingerprint</string>
+    <string name="LoomGroupProfileDeviceFingerprint">Direct device fingerprint</string>
+    <string name="LoomGroupMlsFingerprint">MLS signing-key fingerprint</string>
+    <string name="LoomGroupCompareFingerprints">Compare the full fingerprints through a trusted channel. An unknown identity is not verified as a person.</string>
+    <string name="LoomGroupDeviceDetails">Device details</string>
+    <string name="LoomGroupCopyMlsFingerprint">Copy MLS fingerprint</string>
+    <string name="LoomGroupConfirmRemove">Remove this device?</string>
+    <string name="LoomGroupRemoveWarning">This removes the exact device above from future group messages after the membership change is committed. It does not erase previously received messages.</string>
+    <string name="LoomGroupEpoch">MLS epoch</string>
+    <string name="LoomGroupYourRole">Your role</string>
+    <string name="LoomGroupMembershipStatus">Membership status</string>
+    <string name="LoomGroupRetryMembership">Retry membership update</string>
+    <string name="LoomGroupAddNoContacts">No verified contacts are available.</string>
+    <string name="LoomGroupAddChooseOne">Select one eligible verified member device.</string>
+</resources>

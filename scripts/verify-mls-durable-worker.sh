@@ -36,6 +36,7 @@ sources+=("$root/loom-android/mls-native/src/test/java/io/loom/next/mls/MlsCusto
          "$root/native/loom_mls_jni/test/RealNodeDurableGroupWorkerTest.java"
          "$root/native/loom_mls_jni/test/RealNodeGroupCoordinatorTest.java"
          "$root/native/loom_mls_jni/test/RealNodeGroupMembershipTest.java"
+         "$root/native/loom_mls_jni/test/RealNodeGroupRosterCoordinatorTest.java"
          "$root/native/loom_mls_jni/test/EnrollmentOsLockTest.java"
          "$root/loom-android/app/src/androidTest/java/io/loom/next/session/KeystoreEnrollmentTest.java")
 "$JAVA_HOME/bin/javac" --release 17 -cp "$tmp/jars/*" -d "$tmp/classes" "${sources[@]}"
@@ -43,6 +44,6 @@ cp="$tmp/classes:$root/loom-android/device-auth/src/main/resources:$tmp/jars/*"
 "$JAVA_HOME/bin/java" -Xcheck:jni -Djava.library.path="$tmp/lib" -cp "$cp" org.junit.runner.JUnitCore io.loom.next.mls.MlsCustodyInputTest io.loom.next.mls.MlsCustodyTest io.loom.next.session.KeystoreEnrollmentTest io.loom.next.session.EnrollmentOsLockTest
 # Separate disposable real Node for each suite: original crypto challenge quota is
 # 120/min per IP. Never weaken the original server or client authentication to pass tests.
-for suite in RealNodeDurableGroupWorkerTest RealNodeGroupCoordinatorTest RealNodeGroupMembershipTest; do
+for suite in RealNodeDurableGroupWorkerTest RealNodeGroupCoordinatorTest RealNodeGroupMembershipTest RealNodeGroupRosterCoordinatorTest; do
   bash "$root/scripts/with-staging-node.sh" "$node" "$JAVA_HOME/bin/java" -Xcheck:jni -Djava.library.path="$tmp/lib" -cp "$cp" org.junit.runner.JUnitCore "io.loom.next.session.$suite"
 done

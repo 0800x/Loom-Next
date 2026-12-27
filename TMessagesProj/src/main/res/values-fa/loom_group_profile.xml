@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomGroupInfoTitle">اطلاعات گروه</string>
+    <string name="LoomGroupUnknownIdentity">هویت ناشناخته</string>
+    <string name="LoomGroupThisDevice">این دستگاه</string>
+    <string name="LoomGroupNotAvailable">در دسترس نیست</string>
+    <string name="LoomGroupProfileIdentityFingerprint">اثر انگشت هویت تثبیت‌شده</string>
+    <string name="LoomGroupProfileDeviceFingerprint">اثر انگشت دستگاه در گفت‌وگوی مستقیم</string>
+    <string name="LoomGroupMlsFingerprint">اثر انگشت کلید امضای MLS</string>
+    <string name="LoomGroupCompareFingerprints">اثر انگشت‌های کامل را از راهی قابل اعتماد مقایسه کنید. هویت ناشناخته به‌عنوان یک فرد تأیید نشده است.</string>
+    <string name="LoomGroupDeviceDetails">جزئیات دستگاه</string>
+    <string name="LoomGroupCopyMlsFingerprint">کپی اثر انگشت MLS</string>
+    <string name="LoomGroupConfirmRemove">این دستگاه حذف شود؟</string>
+    <string name="LoomGroupRemoveWarning">پس از ثبت تغییر عضویت، همین دستگاه از پیام‌های بعدی گروه محروم می‌شود. پیام‌هایی که پیش‌تر دریافت شده‌اند پاک نمی‌شوند.</string>
+    <string name="LoomGroupEpoch">دورهٔ MLS</string>
+    <string name="LoomGroupYourRole">نقش شما</string>
+    <string name="LoomGroupMembershipStatus">وضعیت عضویت</string>
+    <string name="LoomGroupRetryMembership">تلاش دوباره برای به‌روزرسانی عضویت</string>
+    <string name="LoomGroupAddNoContacts">مخاطب تأییدشده‌ای در دسترس نیست.</string>
+    <string name="LoomGroupAddChooseOne">یک دستگاه واجد شرایط و تأییدشدهٔ عضو انتخاب کنید.</string>
+</resources>

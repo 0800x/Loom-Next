@@ -130,7 +130,7 @@ print(phase,"Node packets",allowed,"off-node app packets",0)
 PY
 }
 adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
-adb shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
+timeout --kill-after=10s 60s adb shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
 grep -Fx 'Status: ok' "$evidence/coldstart-launch.txt"
 sleep 20
 adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' > "$evidence/coldstart-resumed.txt"
@@ -141,7 +141,7 @@ counters coldstart
 adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
-adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
+timeout --kill-after=20s 900s adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.

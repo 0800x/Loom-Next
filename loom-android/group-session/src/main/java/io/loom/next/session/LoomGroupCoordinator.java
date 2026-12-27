@@ -12,8 +12,8 @@ import java.util.concurrent.atomic.*;
  * enrollment/MLS worker lease per queued operation; UI receives only safe text/status and
  * explicit device fingerprints. No group media/invite/admin/call or fake success. */
 public final class LoomGroupCoordinator implements AutoCloseable {
-    public enum Status { READY, WAITING_WELCOME, CATCHING_UP, LOCAL_ONLY, INACTIVE, RETRY_PENDING, VERIFY_DEVICE, FAILED, BUSY, QUEUED, SENT, CREATED }
-    public enum Action { PREPARE, REFRESH, DEVICE_CONFIRM, CREATE, SEND, READ, RETRY }
+    public enum Status { READY, WAITING_WELCOME, CATCHING_UP, LOCAL_ONLY, INACTIVE, RETRY_PENDING, VERIFY_DEVICE, FAILED, BUSY, QUEUED, SENT, CREATED, UPDATED }
+    public enum Action { PREPARE, REFRESH, DEVICE_CONFIRM, CREATE, SEND, READ, RETRY, MEMBERS, ADD_MEMBER, PREPARE_REMOVE, REMOVE_MEMBER }
     public enum Role { OWNER, ADMIN, MEMBER, NONE }
     public enum Delivery { RECEIVED, SENT, READ, QUEUED, FAILED }
     /** Typed group route, not a Direct conversation ID. Cannot be constructed from arbitrary UI string. */
@@ -36,6 +36,24 @@ public final class LoomGroupCoordinator implements AutoCloseable {
         public final String token,address,displayName,identityFingerprint,deviceFingerprint;public final boolean alreadyConfirmed;
         private DeviceChoice(String token,GroupTrustStore.Candidate c){this.token=token;address=c.address;displayName=c.displayName;identityFingerprint=c.identityFingerprint;deviceFingerprint=c.deviceFingerprint;alreadyConfirmed=c.alreadyConfirmed;}
     }
+    public enum MembershipAction { ADD, REMOVE, CHANGE }
+    public enum PendingStage { STAGED, AWAITING_ECHO }
+    public static final class Member {
+        public final String id,token,address,identityFingerprint,deviceFingerprint,mlsFingerprint;public final Role role;public final boolean currentDevice,identityKnown,canRemove;
+        private Member(LoomGroupWorker.RosterMember m,String token,boolean canRemove){id=m.id;this.token=token;address=m.address;identityFingerprint=m.identityFingerprint;deviceFingerprint=m.deviceFingerprint;mlsFingerprint=m.mlsFingerprint;role=Role.valueOf(m.certificate.role.toUpperCase(Locale.ROOT));currentDevice=m.currentDevice;identityKnown=m.identityKnown;this.canRemove=canRemove;}
+    }
+    public static final class PendingMembership {
+        public final MembershipAction action;public final PendingStage stage;public final String operation,address,deviceFingerprint,mlsFingerprint;
+        private PendingMembership(LoomGroupWorker.PendingMembership p){action=MembershipAction.valueOf(p.kind);stage=PendingStage.valueOf(p.stage);operation=p.operation;address=p.target==null?null:p.target.address;deviceFingerprint=p.target==null?null:p.target.deviceFingerprint;mlsFingerprint=p.target==null?null:p.target.mlsFingerprint;}
+    }
+    public static final class Roster {
+        public final GroupRef group;public final String title;public final long epoch,revision;public final Role selfRole;public final boolean active,canAdd;public final Status status;public final List<Member> members;public final PendingMembership pending;
+        private Roster(GroupRef group,String title,long epoch,long revision,Role role,boolean active,boolean canAdd,Status status,List<Member> members,PendingMembership pending){this.group=group;this.title=title;this.epoch=epoch;this.revision=revision;selfRole=role;this.active=active;this.canAdd=canAdd;this.status=status;this.members=Collections.unmodifiableList(new ArrayList<>(members));this.pending=pending;}
+    }
+    public static final class RemovalConfirmation {
+        public final GroupRef group;public final String token;public final Member member;public final long epoch,revision;
+        private RemovalConfirmation(GroupRef group,String token,Member member,long epoch,long revision){this.group=group;this.token=token;this.member=member;this.epoch=epoch;this.revision=revision;}
+    }
     public static final class ActionResult {
         public final Action action;public final Status status;public final GroupRef group;public final String operationId,deviceToken;
         private ActionResult(Action a,Status s,GroupRef g,String operation,String token){action=a;status=s;group=g;operationId=operation;deviceToken=token;}
@@ -46,25 +64,30 @@ public final class LoomGroupCoordinator implements AutoCloseable {
         void deviceChoices(String address,List<DeviceChoice> choices,Status status);
         void action(ActionResult result);
         void clearSensitiveState();
+        default void roster(Roster roster){}
+        default void removalConfirmation(RemovalConfirmation confirmation){}
     }
     private static final long CHOICE_TTL_NANOS=TimeUnit.MINUTES.toNanos(2);
     private static final class Choice {final GroupTrustStore.Candidate candidate;final long expires,epoch;String confirmedDevice;Choice(GroupTrustStore.Candidate c,long epoch){candidate=c;this.epoch=epoch;expires=System.nanoTime()+CHOICE_TTL_NANOS;}}
     private final Context context;private final DiscoveryVerifier.Verified node;private final String nodePin;private final AccountEnrollment enrollment;private final Executor callbacks;private final Port port;
     private final ThreadPoolExecutor executor=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"Loom MLS worker");t.setDaemon(true);return t;});
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"Loom MLS sync timer");t.setDaemon(true);return t;});
-    private final AtomicBoolean active=new AtomicBoolean(),closed=new AtomicBoolean(),tickQueued=new AtomicBoolean();private final AtomicLong generation=new AtomicLong(),backoffUntil=new AtomicLong();
-    private volatile GroupRef selected;private final Map<String,Choice> choices=new HashMap<>(); // worker only
+    private final AtomicBoolean active=new AtomicBoolean(),closed=new AtomicBoolean(),tickQueued=new AtomicBoolean();private final AtomicLong generation=new AtomicLong(),backoffUntil=new AtomicLong(),rosterNavigation=new AtomicLong();
+    private volatile GroupRef selected,rosterSelected;private final Map<String,Choice> choices=new HashMap<>(); // worker only
     private static final class SyncEvidence {final long epoch,cursor;final Status status;SyncEvidence(long e,long c,Status s){epoch=e;cursor=c;status=s;}}
+    private static final class MemberChoice {final GroupRef group;final GroupApi.Member certificate;final String id;final long epoch,revision,generation,navigation,expires;MemberChoice(GroupRef g,LoomGroupWorker.RosterMember m,long epoch,long revision,long gen,long nav){group=g;certificate=m.certificate;id=m.id;this.epoch=epoch;this.revision=revision;generation=gen;navigation=nav;expires=System.nanoTime()+CHOICE_TTL_NANOS;}}
+    private static final class RemovalChoice {final MemberChoice member;final long expires;RemovalChoice(MemberChoice m){member=m;expires=System.nanoTime()+CHOICE_TTL_NANOS;}}
+    private final Map<String,MemberChoice> memberChoices=new HashMap<>();private final Map<String,RemovalChoice> removalChoices=new HashMap<>();
     private final Map<GroupRef,SyncEvidence> syncEvidence=new HashMap<>();private int roundRobin;private String boundScope;
     private void recordSync(GroupRef group,long epoch,long cursor,Status status){syncEvidence.put(group,new SyncEvidence(epoch,cursor,status));}
 
     public LoomGroupCoordinator(Context c,DiscoveryVerifier.Verified node,String confirmedPin,AccountEnrollment enrollment,Executor callbackExecutor,Port port){
         if(!DiscoveryVerifier.matchesPin(node,confirmedPin))throw new SecurityException("Group node pin required");context=c.getApplicationContext();this.node=node;nodePin=confirmedPin;this.enrollment=Objects.requireNonNull(enrollment);callbacks=Objects.requireNonNull(callbackExecutor);this.port=Objects.requireNonNull(port);
-        timer.scheduleWithFixedDelay(()->{if(active.get()&&!closed.get()&&!backingOff()&&tickQueued.compareAndSet(false,true)){long epoch=generation.get();if(!submit(epoch,()->{try{GroupRef g=selected;if(g==null)refreshCatalogueJob(epoch,true);else refreshConversationJob(epoch,g,false);}finally{tickQueued.set(false);}})){tickQueued.set(false);}}},8,12,TimeUnit.SECONDS);
+        timer.scheduleWithFixedDelay(()->{if(active.get()&&!closed.get()&&!backingOff()&&tickQueued.compareAndSet(false,true)){long epoch=generation.get();if(!submit(epoch,()->{try{GroupRef roster=rosterSelected,g=selected;if(roster!=null)refreshRosterJob(epoch,roster,rosterNavigation.get());else if(g==null)refreshCatalogueJob(epoch,true);else refreshConversationJob(epoch,g,false);}finally{tickQueued.set(false);}})){tickQueued.set(false);}}},8,12,TimeUnit.SECONDS);
     }
     /** Foreground only. UI calls pause/close before signout or account navigation; stale callbacks are discarded. */
     public void start(){if(closed.get())return;if(active.compareAndSet(false,true)){generation.incrementAndGet();refreshCatalogue();}}
-    public void pause(){active.set(false);generation.incrementAndGet();selected=null;executor.getQueue().clear();tickQueued.set(false);long epoch=generation.get();callbacks.execute(()->{if(generation.get()==epoch&&!active.get())port.clearSensitiveState();});}
+    public void pause(){active.set(false);generation.incrementAndGet();selected=null;rosterSelected=null;rosterNavigation.incrementAndGet();executor.getQueue().clear();tickQueued.set(false);long epoch=generation.get();callbacks.execute(()->{if(generation.get()==epoch&&!active.get())port.clearSensitiveState();});}
     @Override public void close(){if(!closed.compareAndSet(false,true))return;pause();timer.shutdownNow();executor.shutdownNow();}
     private boolean current(long epoch){return active.get()&&!closed.get()&&generation.get()==epoch;}
     private boolean submit(long epoch,Runnable job){if(!current(epoch))return false;try{executor.execute(()->{if(current(epoch))job.run();});return true;}catch(RejectedExecutionException full){return false;}}
@@ -110,6 +133,50 @@ public final class LoomGroupCoordinator implements AutoCloseable {
         String device=null;if(confirmedDeviceToken!=null){Choice c=choice(confirmedDeviceToken,epoch);if(c.confirmedDevice==null)throw new SecurityException("Device confirmation required");device=c.confirmedDevice;w.confirmContactDevice(c.candidate);choices.remove(confirmedDeviceToken);}
         staged=new GroupRef(w.queueCreate(title,device));try{w.drain();emit(epoch,Action.CREATE,Status.CREATED,staged,null,null);}catch(Exception failed){recordRateLimit(failed);boolean pending=true;try{pending=false;for(LoomGroupWorker.LocalGroup local:w.localGroups())if(local.id.equals(staged.raw)&&local.pending)pending=true;}catch(Exception uncertain){pending=true;}emit(epoch,Action.CREATE,pending?Status.RETRY_PENDING:Status.FAILED,staged,null,null);}
     }catch(Exception|LinkageError failure){emit(epoch,Action.CREATE,staged==null?error(failure):Status.RETRY_PENDING,staged,null,null);}if(current(epoch))refreshCatalogueJob(epoch,false);});}
+    /** Group details use the same verified checkpoint as message membership; no server roster-only UI. */
+    public void openRoster(GroupRef group){Objects.requireNonNull(group);rosterNavigation.incrementAndGet();rosterSelected=group;refreshRoster(group);}
+    public void closeRoster(){rosterSelected=null;rosterNavigation.incrementAndGet();}
+    public void refreshRoster(GroupRef group){Objects.requireNonNull(group);long epoch=generation.get(),nav=rosterNavigation.get();enqueue(epoch,Action.MEMBERS,group,()->refreshRosterJob(epoch,group,nav));}
+    private boolean rosterCurrent(GroupRef group,long nav){return group.equals(rosterSelected)&&rosterNavigation.get()==nav;}
+    private String memberToken(GroupRef group,LoomGroupWorker.RosterMember m,LoomGroupWorker.RosterSnapshot snap,long gen,long nav){
+        long now=System.nanoTime();for(Iterator<Map.Entry<String,MemberChoice>> i=memberChoices.entrySet().iterator();i.hasNext();){MemberChoice c=i.next().getValue();if(c.generation!=gen||c.navigation!=nav||now-c.expires>=0||c.group.equals(group)&&(c.epoch!=snap.state.epoch||c.revision!=snap.state.revision))i.remove();}
+        for(Map.Entry<String,MemberChoice> item:memberChoices.entrySet()){MemberChoice c=item.getValue();if(c.group.equals(group)&&c.id.equals(m.id)&&c.certificate.same(m.certificate))return item.getKey();}
+        if(memberChoices.size()>=1024)throw new IllegalStateException("Group selection limit");String token=UUID.randomUUID().toString();memberChoices.put(token,new MemberChoice(group,m,snap.state.epoch,snap.state.revision,gen,nav));return token;
+    }
+    private static Role selfRole(LoomGroupWorker.RosterSnapshot r){return r.selfRole==null?Role.NONE:Role.valueOf(r.selfRole.toUpperCase(Locale.ROOT));}
+    private Roster projectRoster(GroupRef group,LoomGroupWorker.RosterSnapshot snap,Status status,long gen,long nav){
+        if(snap.pending!=null)status=snap.pending.stage.equals("STAGED")?Status.RETRY_PENDING:Status.CATCHING_UP;else if(snap.state==null&&status==Status.READY)status=Status.WAITING_WELCOME;else if(snap.state!=null&&!snap.active)status=Status.INACTIVE;
+        boolean manage=snap.canManage&&status==Status.READY;List<Member> members=new ArrayList<>();for(LoomGroupWorker.RosterMember m:snap.members){boolean remove=manage&&m.removable;members.add(new Member(m,remove?memberToken(group,m,snap,gen,nav):null,remove));}
+        return new Roster(group,snap.state==null?null:snap.state.title,snap.state==null?0:snap.state.epoch,snap.state==null?0:snap.state.revision,selfRole(snap),snap.active,manage,status,members,snap.pending==null?null:new PendingMembership(snap.pending));
+    }
+    private void refreshRosterJob(long epoch,GroupRef group,long nav){
+        if(!rosterCurrent(group,nav))return;
+        if(backingOff()){emit(epoch,Action.MEMBERS,Status.BUSY,group,null,null);return;}
+        try(LoomGroupWorker w=worker()){
+            boolean caughtUp=false;Status status=Status.READY;try{caughtUp=w.syncSlice(group.raw);if(!caughtUp)status=Status.CATCHING_UP;}catch(Exception failure){status=error(failure);}
+            LoomGroupWorker.RosterSnapshot snapshot;try{snapshot=w.roster(group.raw,caughtUp);}catch(Exception failed){status=error(failed);snapshot=w.roster(group.raw,false);}
+            Roster row=projectRoster(group,snapshot,status,epoch,nav);deliver(epoch,()->{if(rosterCurrent(group,nav))port.roster(row);});
+        }catch(Exception|LinkageError failure){Roster row=new Roster(group,null,0,0,Role.NONE,false,false,error(failure),Collections.emptyList(),null);deliver(epoch,()->{if(rosterCurrent(group,nav))port.roster(row);});}
+    }
+    private MemberChoice requireMemberChoice(GroupRef group,String token,long epoch,long nav)throws Exception{MemberChoice c=memberChoices.get(token);if(c==null||!c.group.equals(group)||c.generation!=epoch||c.navigation!=nav||!current(epoch)||System.nanoTime()-c.expires>=0)throw new SecurityException("Membership selection expired");return c;}
+    /** Step 1: actual current owner/admin/checkpoint revalidation; never stage a removal yet. */
+    public void prepareRemoval(GroupRef group,String memberToken){Objects.requireNonNull(group);long epoch=generation.get(),nav=rosterNavigation.get();enqueue(epoch,Action.PREPARE_REMOVE,group,()->{
+        try(LoomGroupWorker w=worker()){if(!rosterCurrent(group,nav))throw new SecurityException("Group roster closed");MemberChoice c=requireMemberChoice(group,memberToken,epoch,nav);if(!w.syncSlice(group.raw))throw new LoomGroupWorker.CatchUpRequired();LoomGroupWorker.RosterSnapshot snap=w.roster(group.raw,true);
+            if(!snap.canManage||snap.state==null||snap.state.epoch!=c.epoch||snap.state.revision!=c.revision)throw new SecurityException("Group roster changed; review again");LoomGroupWorker.RosterMember target=null;for(LoomGroupWorker.RosterMember m:snap.members)if(m.id.equals(c.id)&&m.certificate.same(c.certificate)&&m.removable)target=m;
+            if(target==null)throw new SecurityException("Group removal not authorized");removalChoices.entrySet().removeIf(x->x.getValue().member.generation!=epoch||x.getValue().member.navigation!=nav||System.nanoTime()-x.getValue().expires>=0);if(removalChoices.size()>=32)throw new IllegalStateException("Too many removal confirmations");String confirmation=UUID.randomUUID().toString();removalChoices.put(confirmation,new RemovalChoice(c));RemovalConfirmation result=new RemovalConfirmation(group,confirmation,new Member(target,null,true),c.epoch,c.revision);
+            deliver(epoch,()->{if(rosterCurrent(group,nav))port.removalConfirmation(result);});emit(epoch,Action.PREPARE_REMOVE,Status.READY,group,null,null);
+        }catch(Exception|LinkageError failure){emit(epoch,Action.PREPARE_REMOVE,error(failure),group,null,null);}});}
+    /** Step 2: call only from explicit confirmation positive action. One-time token never accepts
+     * raw device IDs, and exact group/epoch/revision/target certificate is checked again. */
+    public void confirmRemoval(GroupRef group,String confirmationToken){Objects.requireNonNull(group);long epoch=generation.get(),nav=rosterNavigation.get();enqueue(epoch,Action.REMOVE_MEMBER,group,()->{String staged=null;
+        try(LoomGroupWorker w=worker()){RemovalChoice removal=removalChoices.remove(confirmationToken);if(removal==null||!rosterCurrent(group,nav)||!group.equals(removal.member.group)||removal.member.generation!=epoch||removal.member.navigation!=nav||System.nanoTime()-removal.expires>=0)throw new SecurityException("Removal confirmation expired");MemberChoice c=removal.member;
+            staged=w.queueRemoveConfirmedDevice(group.raw,c.certificate,c.epoch,c.revision);emit(epoch,Action.REMOVE_MEMBER,Status.QUEUED,group,staged,null);finishMembership(epoch,w,Action.REMOVE_MEMBER,group,staged);
+        }catch(Exception|LinkageError failure){emit(epoch,Action.REMOVE_MEMBER,staged==null?error(failure):Status.RETRY_PENDING,group,staged,null);}if(current(epoch)&&rosterCurrent(group,nav))refreshRosterJob(epoch,group,nav);});}
+    /** Explicit add selected device already confirmed using the same peer selection flow. */
+    public void addMember(GroupRef group,String confirmedDeviceToken){Objects.requireNonNull(group);long epoch=generation.get(),nav=rosterNavigation.get();enqueue(epoch,Action.ADD_MEMBER,group,()->{String staged=null;
+        try(LoomGroupWorker w=worker()){if(!rosterCurrent(group,nav))throw new SecurityException("Group roster closed");Choice c=choice(confirmedDeviceToken,epoch);if(c.confirmedDevice==null)throw new SecurityException("Device confirmation required");String device=w.confirmContactDevice(c.candidate);if(!device.equals(c.confirmedDevice))throw new SecurityException("Device selection changed");choices.remove(confirmedDeviceToken);staged=w.queueAddVerifiedDevice(group.raw,device);emit(epoch,Action.ADD_MEMBER,Status.QUEUED,group,staged,null);finishMembership(epoch,w,Action.ADD_MEMBER,group,staged);
+        }catch(Exception|LinkageError failure){emit(epoch,Action.ADD_MEMBER,staged==null?error(failure):Status.RETRY_PENDING,group,staged,null);}if(current(epoch)&&rosterCurrent(group,nav))refreshRosterJob(epoch,group,nav);});}
+    private void finishMembership(long epoch,LoomGroupWorker w,Action action,GroupRef group,String staged){try{w.drain();emit(epoch,action,Status.UPDATED,group,staged,null);}catch(Exception deliveryFailure){recordRateLimit(deliveryFailure);Status status=Status.RETRY_PENDING;try{LoomGroupWorker.PendingMembership p=w.pendingMembership(group.raw);if(p==null||!staged.equals(p.operation))status=Status.FAILED;}catch(Exception uncertain){}emit(epoch,action,status,group,staged,null);}}
     public void open(GroupRef group){Objects.requireNonNull(group);selected=group;refreshConversation(group);}
     public void closeConversation(){selected=null;}
     public void refreshConversation(GroupRef group){Objects.requireNonNull(group);long epoch=generation.get();enqueue(epoch,Action.REFRESH,group,()->refreshConversationJob(epoch,group,true));}
@@ -128,6 +195,6 @@ public final class LoomGroupCoordinator implements AutoCloseable {
         }catch(Exception|LinkageError failure){deliver(epoch,()->{if(group.equals(selected))port.conversation(group,Collections.emptyList(),false,error(failure));});}
     }
     public void send(GroupRef group,String text){Objects.requireNonNull(group);long epoch=generation.get();enqueue(epoch,Action.SEND,group,()->{String staged=null;try(LoomGroupWorker w=worker()){staged=w.queueText(group.raw,text);emit(epoch,Action.SEND,Status.QUEUED,group,staged,null);try{w.drain();emit(epoch,Action.SEND,Status.SENT,group,staged,null);}catch(Exception deliveryFailure){recordRateLimit(deliveryFailure);Status status=Status.RETRY_PENDING;try{for(LoomGroupWorker.PendingProjection p:w.pendingMessages(group.raw))if(staged.equals(p.message.operationId)&&p.failed)status=Status.FAILED;}catch(Exception uncertain){}emit(epoch,Action.SEND,status,group,staged,null);}}catch(Exception|LinkageError failure){emit(epoch,Action.SEND,staged==null?error(failure):Status.RETRY_PENDING,group,staged,null);}if(current(epoch)&&group.equals(selected))refreshConversationJob(epoch,group,true);});}
-    public void retryPending(GroupRef group){long epoch=generation.get();enqueue(epoch,Action.RETRY,group,()->{try(LoomGroupWorker w=worker()){w.drain();emit(epoch,Action.RETRY,Status.READY,group,null,null);}catch(Exception|LinkageError failure){emit(epoch,Action.RETRY,error(failure),group,null,null);}if(current(epoch)){if(group!=null&&group.equals(selected))refreshConversationJob(epoch,group,true);else refreshCatalogueJob(epoch,false);}});}
+    public void retryPending(GroupRef group){long epoch=generation.get();enqueue(epoch,Action.RETRY,group,()->{try(LoomGroupWorker w=worker()){w.drain();emit(epoch,Action.RETRY,Status.READY,group,null,null);}catch(Exception|LinkageError failure){emit(epoch,Action.RETRY,error(failure),group,null,null);}if(current(epoch)){if(group!=null&&group.equals(rosterSelected))refreshRosterJob(epoch,group,rosterNavigation.get());else if(group!=null&&group.equals(selected))refreshConversationJob(epoch,group,true);else refreshCatalogueJob(epoch,false);}});}
     public void markRead(GroupRef group){Objects.requireNonNull(group);long epoch=generation.get();enqueue(epoch,Action.READ,group,()->{if(!group.equals(selected))return;try(LoomGroupWorker w=worker()){w.markRead(group.raw);emit(epoch,Action.READ,Status.READY,group,null,null);}catch(Exception|LinkageError failure){emit(epoch,Action.READ,error(failure),group,null,null);}});}
 }

@@ -32,6 +32,12 @@ final class LoomGroupBackend implements LoomGroupFacade {
                     result.add(new Device(c.token,c.address,c.displayName,c.identityFingerprint,c.deviceFingerprint,c.alreadyConfirmed));
                 port.deviceChoices(address,result,Status.valueOf(status.name()));
             }
+            @Override public void roster(LoomGroupCoordinator.Roster roster){
+                if(closed)return;String key=roster.group.key();refs.put(key,roster.group);ArrayList<Member> members=new ArrayList<>();for(LoomGroupCoordinator.Member m:roster.members)members.add(member(m));
+                LoomGroupCoordinator.PendingMembership p=roster.pending;PendingMembership pending=p==null?null:new PendingMembership(MembershipAction.valueOf(p.action.name()),PendingStage.valueOf(p.stage.name()),p.operation,p.address,p.deviceFingerprint,p.mlsFingerprint);
+                port.roster(new Roster(key,roster.title,roster.epoch,roster.revision,Role.valueOf(roster.selfRole.name()),roster.active,roster.canAdd,Status.valueOf(roster.status.name()),members,pending));
+            }
+            @Override public void removalConfirmation(LoomGroupCoordinator.RemovalConfirmation confirmation){if(closed)return;String key=confirmation.group.key();refs.put(key,confirmation.group);port.removalConfirmation(new RemovalConfirmation(key,confirmation.token,member(confirmation.member),confirmation.epoch,confirmation.revision));}
             @Override public void action(LoomGroupCoordinator.ActionResult result){
                 if(closed)return;String key=result.group==null?null:result.group.key();if(key!=null)refs.put(key,result.group);
                 if(result.action==LoomGroupCoordinator.Action.PREPARE)prepared=result.status==LoomGroupCoordinator.Status.READY;
@@ -40,6 +46,7 @@ final class LoomGroupBackend implements LoomGroupFacade {
             @Override public void clearSensitiveState(){refs.clear();if(!closed)port.clearGroupState();}
         });
     }
+    private static Member member(LoomGroupCoordinator.Member m){return new Member(m.id,m.token,m.address,m.identityFingerprint,m.deviceFingerprint,m.mlsFingerprint,Role.valueOf(m.role.name()),m.currentDevice,m.identityKnown,m.canRemove);}
     private LoomGroupCoordinator.GroupRef known(String key){LoomGroupCoordinator.GroupRef ref=refs.get(key);if(ref==null)throw new SecurityException("Unknown verified group");return ref;}
     @Override public void start(){groups.start();if(!prepared)groups.prepareDevice();}
     @Override public void pause(){groups.pause();}
@@ -50,6 +57,12 @@ final class LoomGroupBackend implements LoomGroupFacade {
     @Override public void open(String group){groups.open(known(group));}
     @Override public void refresh(String group){groups.refreshConversation(known(group));}
     @Override public void closeConversation(){groups.closeConversation();}
+    @Override public void openRoster(String group){groups.openRoster(known(group));}
+    @Override public void refreshRoster(String group){groups.refreshRoster(known(group));}
+    @Override public void closeRoster(){groups.closeRoster();}
+    @Override public void addMember(String group,String confirmedDeviceToken){groups.addMember(known(group),confirmedDeviceToken);}
+    @Override public void prepareRemoval(String group,String memberToken){groups.prepareRemoval(known(group),memberToken);}
+    @Override public void confirmRemoval(String group,String confirmationToken){groups.confirmRemoval(known(group),confirmationToken);}
     @Override public void send(String group,String text){groups.send(known(group),text);}
     @Override public void markRead(String group){groups.markRead(known(group));}
     @Override public void retry(String group){groups.retryPending(group==null?null:known(group));}

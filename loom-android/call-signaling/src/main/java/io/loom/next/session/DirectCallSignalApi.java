@@ -295,6 +295,25 @@ public final class DirectCallSignalApi implements AutoCloseable {
                 try{client.send(data);}catch(RuntimeException failure){throw new IOException("Call signaling outcome unavailable");}
             }
         }
+        /** Bounded local outbound-queue drain before explicit hangup close.
+         * Empty queue is not proof of remote receipt or server acceptance. */
+        public synchronized void flushOutbound(long timeoutMillis)throws IOException,InterruptedException{
+            if(timeoutMillis<1||timeoutMillis>2000)throw new IllegalArgumentException("Invalid outbound drain timeout");
+            long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            while(client.hasBufferedData()&&connected()&&System.nanoTime()<deadline)wait(10);
+            if(!connected()||client.hasBufferedData())throw new IOException("Call signaling outcome unavailable");
+        }
+        /** Best-effort graceful WebSocket close after a terminal frame has
+         * been queued. Never wait indefinitely or claim remote acknowledgment. */
+        public void closeGracefully(long timeoutMillis)throws InterruptedException{
+            if(timeoutMillis<1||timeoutMillis>2000)throw new IllegalArgumentException("Invalid close timeout");
+            try{
+                if(!connected())return;client.close(1000,"closed");
+                synchronized(this){long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+                    while(!closed){long left=deadline-System.nanoTime();if(left<=0)break;wait(Math.max(1,TimeUnit.NANOSECONDS.toMillis(left)));}
+                }
+            }finally{close();}
+        }
         public synchronized Frame poll(long timeoutMillis)throws InterruptedException,IOException{
             if(timeoutMillis<0||timeoutMillis>60000)throw new IllegalArgumentException("Invalid call poll timeout");
             long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);

@@ -3,6 +3,7 @@ package io.loom.next.session;
 
 import android.content.Context;
 import io.loom.next.auth.VerifiedDevice;
+import io.loom.next.auth.GroupWire;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.mls.MlsCustody;
 import org.json.*;
@@ -137,8 +138,13 @@ public final class LoomGroupWorker implements AutoCloseable {
         GroupApi.PreparedOperation op=api.prepareCommit(group,opId,prior.title,roster,r.getLong("epoch"),prior.revision,bytes(r.getJSONArray("commit"),MlsCustody.MAX_RECORD),Collections.singletonMap(peer.deviceId,bytes(r.getJSONArray("welcome"),MlsCustody.MAX_RECORD)),Collections.singletonMap(peer.deviceId,claim.claimId),null);stage(base,next,op,MlsCustody.Kind.COMMIT,null);return opId;
     }
     String removeVerifiedDevice(String group,String deviceId)throws Exception{String operation=queueRemoveVerifiedDevice(group,deviceId);drainInternal();return operation;}
-    String queueRemoveVerifiedDevice(String group,String deviceId)throws Exception{
+    String queueRemoveVerifiedDevice(String group,String deviceId)throws Exception{return queueRemoveVerifiedDevice(group,deviceId,null,0,0);}
+    String queueRemoveConfirmedDevice(String group,GroupApi.Member expected,long epoch,long revision)throws Exception{
+        if(expected==null||epoch<1||revision<1)throw new SecurityException("Explicit membership confirmation required");return queueRemoveVerifiedDevice(group,expected.deviceId,expected,epoch,revision);
+    }
+    private String queueRemoveVerifiedDevice(String group,String deviceId,GroupApi.Member expected,long epoch,long revision)throws Exception{
         GroupApi.State prior=editable(group);GroupApi.Member actor=prior.requireDevice(session.deviceId),target=prior.requireDevice(deviceId);
+        if(expected!=null&&(prior.epoch!=epoch||prior.revision!=revision||!target.same(expected)))throw new SecurityException("Group roster changed after removal confirmation");
         if(deviceId.equals(session.deviceId)||"owner".equals(target.role)||!"owner".equals(actor.role)&&!"member".equals(target.role))throw new SecurityException("Group role cannot remove this device");
         List<GroupApi.Member> roster=new ArrayList<>();for(GroupApi.Member m:prior.members)if(!m.deviceId.equals(deviceId)){verifyMember(m);roster.add(m);} // never require removed/revoked device to be active
         MlsCustody.Snapshot base=store.snapshot();MlsCustody.Candidate next=store.nativeCall(base,fields("remove",group).put("remove",new JSONArray().put(arr(utf8(deviceId)))));JSONObject r=next.result();String opId=GroupApi.newOperationId();
@@ -214,6 +220,47 @@ public final class LoomGroupWorker implements AutoCloseable {
     static final class LocalGroup {final String id,title,role;final boolean active,pending,awaitingEcho;final long cursor,read;LocalGroup(String id,String title,String role,boolean active,boolean pending,boolean awaitingEcho,long cursor,long read){this.id=id;this.title=title;this.role=role;this.active=active;this.pending=pending;this.awaitingEcho=awaitingEcho;this.cursor=cursor;this.read=read;}}
     List<LocalGroup> localGroups()throws Exception{guard();Map<String,LocalGroup> rows=new LinkedHashMap<>();for(String id:store.catalogueIds()){GroupApi.State s=catalogue(id);rows.put(id,new LocalGroup(id,s.title,s.hasDevice(session.deviceId)?s.requireDevice(session.deviceId).role:null,s.hasDevice(session.deviceId),false,store.awaitingMembershipEcho(id),store.cursor(id),store.readSequence(id)));}
         List<MlsCustody.Outbox> pending=store.listOutbox();try{for(MlsCustody.Outbox item:pending)if(item.kind==MlsCustody.Kind.CREATE||item.kind==MlsCustody.Kind.COMMIT){LocalGroup prior=rows.get(item.groupId);String title=prior==null?new JSONObject(text(item.body())).getString("title"):prior.title;rows.put(item.groupId,new LocalGroup(item.groupId,title,prior==null?null:prior.role,false,true,prior!=null&&prior.awaitingEcho,prior==null?0:prior.cursor,prior==null?0:prior.read));}}finally{for(MlsCustody.Outbox item:pending)item.close();}return new ArrayList<>(rows.values());}
+    /** Member labels derive only from previously explicitly pinned root/device and verified MLS
+     * credential, or the actual own enrollment. Unknown label is null, never server display name.
+     * MLS signing-key fingerprint is separately labeled public key fingerprint, not a device fingerprint. */
+    static final class RosterMember {
+        final GroupApi.Member certificate;final String id,address,identityFingerprint,deviceFingerprint,mlsFingerprint;final boolean currentDevice,identityKnown,removable;
+        RosterMember(GroupApi.Member cert,String id,String address,String identityFp,String deviceFp,String mlsFp,boolean self,boolean known,boolean remove){certificate=cert;this.id=id;this.address=address;identityFingerprint=identityFp;deviceFingerprint=deviceFp;mlsFingerprint=mlsFp;currentDevice=self;identityKnown=known;removable=remove;}
+    }
+    static final class PendingMembership {final String operation,kind,stage;final RosterMember target;PendingMembership(String op,String kind,String stage,RosterMember target){operation=op;this.kind=kind;this.stage=stage;this.target=target;}}
+    static final class RosterSnapshot {final GroupApi.State state;final String selfRole;final boolean active,canManage;final List<RosterMember> members;final PendingMembership pending;
+        RosterSnapshot(GroupApi.State state,String role,boolean active,boolean manage,List<RosterMember> members,PendingMembership pending){this.state=state;selfRole=role;this.active=active;canManage=manage;this.members=Collections.unmodifiableList(members);this.pending=pending;}}
+    private static String fingerprint(byte[] raw)throws Exception{byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(raw);StringBuilder out=new StringBuilder();for(int i=0;i<digest.length;i++){if(i>0&&i%2==0)out.append(' ');out.append(String.format(Locale.ROOT,"%02X",digest[i]&255));}return out.toString();}
+    private String memberId(String group,String device)throws Exception{byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(utf8(custodyBinding()+"\n"+group+"\n"+device));StringBuilder id=new StringBuilder("mls-member:");for(byte b:digest)id.append(String.format(Locale.ROOT,"%02x",b&255));return id.toString();}
+    private RosterMember rosterMember(String group,GroupApi.Member m,String selfRole,boolean canManage)throws Exception{
+        boolean self=session.deviceId.equals(m.deviceId);String address=null,identity=null,device=null;boolean known=false;
+        if(self){requireOwn(m);address=session.address;identity=enrollmentLease.device.identityFingerprint;device=local.fingerprint;known=true;}
+        else try{PeerPin pin=pins.confirmed(m.deviceId);if(pin!=null&&pin.deviceId.equals(m.deviceId)&&pin.identityId.equals(m.identityId)){
+            GroupWire.verify(GroupWire.credentialBinding(m.identityId,m.deviceId,m.mlsSignatureKey),m.mlsSignature,pin.deviceSigningKey);address=pin.address;identity=fingerprint(GroupWire.canonicalBase64(pin.rootPublicKey,32,32));device=pin.deviceFingerprint;known=true;
+        }}catch(SecurityException unavailable){/* actual checkpoint membership retained, identity label unknown */}
+        boolean remove=canManage&&!self&&!"owner".equals(m.role)&&("owner".equals(selfRole)||"member".equals(m.role));
+        return new RosterMember(m,memberId(group,m.deviceId),address,identity,device,fingerprint(GroupWire.canonicalBase64(m.mlsSignatureKey,32,32)),self,known,remove);
+    }
+    private PendingMembership describeMembershipChange(String group,GroupApi.State prior,List<GroupApi.Member> next,String operation,String stage)throws Exception{
+        List<GroupApi.Member> added=new ArrayList<>(),removed=new ArrayList<>();for(GroupApi.Member m:next)if(prior==null||!prior.hasDevice(m.deviceId))added.add(m);if(prior!=null)for(GroupApi.Member m:prior.members){boolean retained=false;for(GroupApi.Member n:next)if(n.deviceId.equals(m.deviceId)){retained=true;break;}if(!retained)removed.add(m);}
+        String kind=added.size()==1&&removed.isEmpty()?"ADD":removed.size()==1&&added.isEmpty()?"REMOVE":"CHANGE";GroupApi.Member target="ADD".equals(kind)?added.get(0):"REMOVE".equals(kind)?removed.get(0):null;
+        return new PendingMembership(operation,kind,stage,target==null?null:rosterMember(group,target,null,false));
+    }
+    private PendingMembership membershipPending(String group,GroupApi.State prior)throws Exception{
+        List<MlsCustody.Outbox> items=store.listOutbox();try{for(MlsCustody.Outbox item:items)if(item.groupId.equals(group)&&(item.kind==MlsCustody.Kind.CREATE||item.kind==MlsCustody.Kind.COMMIT)){
+            JSONArray rows=new JSONObject(text(item.body())).getJSONArray("members");List<GroupApi.Member> members=new ArrayList<>();for(int i=0;i<rows.length();i++)members.add(GroupApi.Member.fromJson(rows.getJSONObject(i)));return describeMembershipChange(group,prior,members,item.id,"STAGED");}}
+        finally{for(MlsCustody.Outbox item:items)item.close();}
+        MlsCustody.MembershipEcho echo=store.nextMembershipEcho(group);if(echo!=null)return describeMembershipChange(group,prior,GroupApi.State.fromJson(new JSONObject(text(echo.state()))).members,echo.operationId,"AWAITING_ECHO");return null;
+    }
+    /** Projection uses locally authenticated checkpoint, never latest server roster alone. A live
+     * management permission needs complete ordered sync and exact same server epoch/revision/roster. */
+    RosterSnapshot roster(String group,boolean caughtUp)throws Exception{
+        guard();GroupApi.State state=catalogue(group);PendingMembership pending=membershipPending(group,state);if(state==null)return new RosterSnapshot(null,null,false,false,new ArrayList<>(),pending);
+        boolean active=state.hasDevice(session.deviceId);String role=active?state.requireDevice(session.deviceId).role:null;boolean manage=caughtUp&&active&&pending==null&&!"member".equals(role);if(active)requireOwn(state.requireDevice(session.deviceId));
+        if(manage){guard();GroupApi.State remote=api.state(group);guard();rosterUnchanged(state,remote);}
+        List<RosterMember> members=new ArrayList<>();for(GroupApi.Member m:state.members)members.add(rosterMember(group,m,role,manage));return new RosterSnapshot(state,role,active,manage,members,pending);
+    }
+    PendingMembership pendingMembership(String group)throws Exception{return membershipPending(group,catalogue(group));}
     List<Message> latestHistory(String group,int limit)throws Exception{guard();List<Message> result=new ArrayList<>();for(MlsCustody.HistoryRow row:store.historyTail(group,limit))try{result.add(new Message(row.sequence,new JSONObject(text(row.payload)),row.serverCreatedAtMillis));}finally{Arrays.fill(row.payload,(byte)0);}return result;}
     static final class UnreadProjection {final int incoming;final boolean uncertain;UnreadProjection(int n,boolean u){incoming=n;uncertain=u;}}
     /** Count only authenticated incoming message history after confirmed read cursor. Bound local

@@ -71,6 +71,12 @@ public final class DirectRtcPeer implements AutoCloseable {
         private Stats(boolean dtls,boolean pair,long sent,long received,long ms,long mr){dtlsConnected=dtls;selectedPairSucceeded=pair;bytesSent=sent;bytesReceived=received;messagesSent=ms;messagesReceived=mr;}
     }
 
+    /** Initialization failure reports whether native cleanup completed. Caller
+     * must retain enrollment mutation barrier when cleanup is unconfirmed. */
+    public static final class StartFailure extends IOException {
+        public final boolean cleanupComplete;
+        private StartFailure(String detail,Throwable cause,boolean complete){super(detail,cause);cleanupComplete=complete;}
+    }
     private final Context app;
     private final DirectCallSignalApi signals;
     private final DirectCallSignalApi.Binding binding;
@@ -165,8 +171,10 @@ public final class DirectRtcPeer implements AutoCloseable {
                 // has no production call, ICE servers or credentials, so preserve
                 // the original cause in its JUnit failure for engineering diagnosis.
                 String detail="Direct native RTC unavailable ["+phase+", "+failure.getClass().getSimpleName()+"]";
-                result.completeExceptionally(testOnly?new IOException(detail,failure):new IOException(detail));
                 fail(Failure.NATIVE_UNAVAILABLE);
+                // Do not complete failed open until cleanup is actually known;
+                // no caller can otherwise reach the partially-created peer.
+                stopped.whenComplete((none,cleanupError)->result.completeExceptionally(new StartFailure(detail,testOnly?failure:null,cleanupError==null)));
             }
         },result);
         return result;
@@ -186,6 +194,8 @@ public final class DirectRtcPeer implements AutoCloseable {
     }
     public State state(){return state;}
     public boolean captureActive(){return microphone||camera;}
+    public boolean microphoneActive(){return microphone;}
+    public boolean cameraActive(){return camera;}
     public CompletableFuture<Description> createOffer(){return createLocal(true);}
     private CompletableFuture<Description> createLocal(boolean offer){
         CompletableFuture<Description> result=new CompletableFuture<>();

@@ -105,6 +105,13 @@ public class RealNodeDirectCallSignalTest {
                         b.verify(bBind,pending);assertThrows(SecurityException.class,()->a.verify(aBind,pending));
                         String candidate="candidate:1 1 udp 2122260223 127.0.0.1 9999 typ host";
                         aSocket.send(aBind,DirectCallSignalApi.Outgoing.ice(callId,2,candidate,"0",0));
+                        // Actual pre-answer WSS disconnect/reconnect, no synthetic
+                        // replay in the client. Original Node retains same offer/ICE.
+                        try(DirectCallSignalApi.Socket first=b.connect()){
+                            DirectCallSignalApi.Incoming offer=await(first,DirectCallSignalApi.Kind.OFFER);b.verify(bBind,offer,callId);assertEquals(OFFER,offer.sdp);
+                            DirectCallSignalApi.Incoming ice=await(first,DirectCallSignalApi.Kind.ICE);b.verify(bBind,ice,callId);assertEquals(candidate,ice.candidate);
+                        }
+                        assertTrue(b.pendingCalls().stream().anyMatch(x->callId.equals(x.callId)));
                         try(DirectCallSignalApi.Socket bSocket=b.connect()){
                             DirectCallSignalApi.Incoming offer=await(bSocket,DirectCallSignalApi.Kind.OFFER);b.verify(bBind,offer,callId);assertEquals(OFFER,offer.sdp);
                             DirectCallSignalApi.Incoming ice=await(bSocket,DirectCallSignalApi.Kind.ICE);b.verify(bBind,ice,callId);assertEquals(candidate,ice.candidate);assertEquals(Integer.valueOf(0),ice.sdpMLineIndex);
@@ -115,7 +122,7 @@ public class RealNodeDirectCallSignalTest {
                             assertTrue(b.pendingCalls().stream().noneMatch(x->callId.equals(x.callId)));
                             bSocket.send(bBind,DirectCallSignalApi.Outgoing.ice(callId,3,candidate,"0",0));
                             a.verify(aBind,await(aSocket,DirectCallSignalApi.Kind.ICE),callId);
-                            aSocket.send(aBind,DirectCallSignalApi.Outgoing.control(DirectCallSignalApi.Kind.END,callId,3,null,"hangup"));
+                            aSocket.send(aBind,DirectCallSignalApi.Outgoing.control(DirectCallSignalApi.Kind.END,callId,3,null,"hangup"));aSocket.flushOutbound(1500);aSocket.closeGracefully(1500);
                             b.verify(bBind,await(bSocket,DirectCallSignalApi.Kind.END),callId);
                         }
                     }

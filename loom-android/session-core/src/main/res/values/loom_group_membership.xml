@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_group_owner">Owner</string>
+    <string name="loom_group_admin">Administrator</string>
+    <string name="loom_group_member">Member</string>
+    <string name="loom_group_unknown">Not available</string>
+    <string name="loom_group_add_confirm">Add this verified device?</string>
+    <string name="loom_group_membership_staged">Membership change staged; current verified roster is unchanged.</string>
+    <string name="loom_group_membership_echo">Membership change accepted; waiting for its authenticated commit.</string>
+</resources>

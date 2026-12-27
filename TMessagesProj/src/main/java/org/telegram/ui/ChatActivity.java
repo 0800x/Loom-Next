@@ -2878,7 +2878,7 @@ public class ChatActivity extends BaseFragment implements
     private LoomChatSource loomChatSource;
     private CharSequence loomChatTitle, loomChatStatus;
     private String loomPeerHeaderName, loomPeerHeaderAddress = "";
-    private boolean loomPeerProfileAllowed;
+    private boolean loomPeerProfileAllowed, loomPeerIsGroup;
     private final ArrayList<LoomMessageRow> loomChatRows = new ArrayList<>();
     // Date separators and adjacency metadata are presentation rows, never server messages.
     private static final class LoomRenderedRow {
@@ -3137,16 +3137,28 @@ public class ChatActivity extends BaseFragment implements
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
             throw new IllegalStateException("Loom peer header snapshots must be applied on the main thread");
         loomPeerHeaderName = displayName.toString();
+        loomPeerIsGroup = false;
         loomPeerProfileAllowed = profileAllowed && !TextUtils.isEmpty(address);
         loomPeerHeaderAddress = loomPeerProfileAllowed ? address : "";
         loomChatTitle = displayName;
         updateLoomPeerHeader();
     }
 
+    public void showLoomGroupHeader(String conversationId, CharSequence title, boolean profileAllowed) {
+        if (!isLoomTransport() || loomChatSource == null || !java.util.Objects.equals(conversationId, loomConversationId())
+                || conversationId == null || !conversationId.startsWith("mls:") || TextUtils.isEmpty(title)) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Loom group header requires main thread");
+        loomPeerIsGroup = true; loomPeerHeaderName = title.toString(); loomPeerHeaderAddress = "";
+        loomPeerProfileAllowed = profileAllowed; loomChatTitle = title;
+        updateLoomPeerHeader();
+    }
+
     private void updateLoomPeerHeader() {
         if (avatarContainer == null) return;
         String display = loomPeerHeaderName == null ? loomChatTitle.toString() : loomPeerHeaderName;
-        avatarContainer.setLoomPeer(display, loomPeerHeaderAddress, loomPeerProfileAllowed);
+        if (loomPeerIsGroup) avatarContainer.setLoomGroup(display, loomPeerProfileAllowed);
+        else avatarContainer.setLoomPeer(display, loomPeerHeaderAddress, loomPeerProfileAllowed);
         avatarContainer.setLoomStatus(loomChatStatus);
     }
 

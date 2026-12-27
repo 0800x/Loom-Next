@@ -457,6 +457,17 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         bindLoomHeader();
     }
 
+    /** A verified group has a title and an opaque typed route, NOT a direct
+     * account address. Open its actual roster/profile without fabricating one. */
+    public void setLoomGroup(String title, boolean profileAllowed) {
+        if (!loomPresentation || title == null || title.isEmpty() || title.length() > 160)
+            throw new IllegalArgumentException("Invalid Loom group header");
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Loom group header requires main thread");
+        loomName = title; loomAddress = ""; loomProfileAllowed = profileAllowed && loomOpenProfile != null;
+        bindLoomHeader();
+    }
+
     /** Only actual supported connection/verification status or empty. */
     public void setLoomStatus(CharSequence status) {
         if (!loomPresentation) return;

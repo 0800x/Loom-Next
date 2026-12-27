@@ -57,7 +57,7 @@ jobs:
           script: |
             adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
             adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-            ./gradlew -p loom-android/rtc-harness :rtc-direct:connectedDebugAndroidTest --no-daemon --stacktrace
+            ./gradlew -p loom-android/rtc-harness :rtc-direct:connectedDebugAndroidTest --no-daemon --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=io.loom.next.rtc.DirectRtcNativeInstrumentedTest
       - name: Require actual native test evidence
         run: python3 scripts/verify-rtc-native.py --results loom-android/rtc-direct/build/outputs/androidTest-results/connected
       - uses: actions/upload-artifact@v4

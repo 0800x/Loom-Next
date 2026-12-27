@@ -18,6 +18,7 @@ public final class GroupPeerFixture implements AutoCloseable, LoomGroupCoordinat
     private final BlockingQueue<List<LoomGroupCoordinator.DeviceChoice>> choices=new LinkedBlockingQueue<>();
     private final BlockingQueue<LoomGroupCoordinator.ActionResult> actions=new LinkedBlockingQueue<>();
     private final BlockingQueue<Conversation> conversations=new LinkedBlockingQueue<>();
+    private final BlockingQueue<LoomGroupCoordinator.Roster> rosters=new LinkedBlockingQueue<>();
     private static final class Conversation {
         final LoomGroupCoordinator.GroupRef group;final List<LoomGroupCoordinator.MessageRow> rows;final boolean ready;
         Conversation(LoomGroupCoordinator.GroupRef g,List<LoomGroupCoordinator.MessageRow> r,boolean c){group=g;rows=r;ready=c;}
@@ -75,6 +76,21 @@ public final class GroupPeerFixture implements AutoCloseable, LoomGroupCoordinat
         assertTrue(match.sequence>0);
     }
     public void send(LoomGroupCoordinator.GroupRef group,String text)throws Exception{coordinator.send(group,text);action(LoomGroupCoordinator.Action.SEND,LoomGroupCoordinator.Status.SENT);}
+    public LoomGroupCoordinator.Roster currentMembership(LoomGroupCoordinator.GroupRef group)throws Exception{
+        rosters.clear();coordinator.openRoster(group);
+        return await(rosters,r->group.equals(r.group)&&r.active&&r.status==LoomGroupCoordinator.Status.READY&&r.members.size()==2&&r.pending==null);
+    }
+    public void assertRemoved(LoomGroupCoordinator.GroupRef group,long priorEpoch,String expectedOwner)throws Exception{
+        rosters.clear();coordinator.refreshRoster(group);
+        LoomGroupCoordinator.Roster after=await(rosters,r->group.equals(r.group)&&!r.active&&r.epoch>priorEpoch&&r.status==LoomGroupCoordinator.Status.INACTIVE);
+        assertEquals(LoomGroupCoordinator.Role.NONE,after.selfRole);assertFalse(after.canAdd);
+        assertEquals(1,after.members.size());assertEquals(expectedOwner,after.members.get(0).address);assertEquals(LoomGroupCoordinator.Role.OWNER,after.members.get(0).role);assertTrue(after.members.stream().noneMatch(m->m.currentDevice||m.canRemove));
+        // Real worker must reject staging/sending after applied authenticated removal.
+        actions.clear();coordinator.send(group,"synthetic removed-device rejection probe");
+        LoomGroupCoordinator.ActionResult denied=await(actions,r->r.action==LoomGroupCoordinator.Action.SEND);
+        assertEquals(LoomGroupCoordinator.Status.VERIFY_DEVICE,denied.status);assertNull(denied.operationId);
+    }
+    @Override public void roster(LoomGroupCoordinator.Roster r){rosters.add(r);}
     private void action(LoomGroupCoordinator.Action a,LoomGroupCoordinator.Status s)throws Exception{await(actions,x->x.action==a&&x.status==s);}
     private static <T>T await(BlockingQueue<T> q,Predicate<T> predicate)throws Exception{
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(120);

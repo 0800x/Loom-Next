@@ -2526,6 +2526,185 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         default void closed(ProfileActivity screen) { }
     }
 
+    /** Actual authenticated MLS roster; these tokens are opaque, never displayed or persisted by the view. */
+    public static final class LoomGroupMember {
+        public final String id, token, address, identityFingerprint, deviceFingerprint, mlsFingerprint, roleLabel;
+        public final boolean currentDevice, identityKnown, canRemove;
+        public LoomGroupMember(String id, String token, String address, String identityFingerprint, String deviceFingerprint,
+                               String mlsFingerprint, String roleLabel, boolean currentDevice, boolean identityKnown, boolean canRemove) {
+            if (TextUtils.isEmpty(id) || id.length() > 512 || (token != null && (token.isEmpty() || token.length() > 4096))
+                    || TextUtils.isEmpty(roleLabel) || roleLabel.length() > 120
+                    || (identityKnown && (TextUtils.isEmpty(address) || TextUtils.isEmpty(identityFingerprint)))
+                    || (address != null && address.length() > 320) || (identityFingerprint != null && identityFingerprint.length() > 128)
+                    || (deviceFingerprint != null && deviceFingerprint.length() > 128) || TextUtils.isEmpty(mlsFingerprint) || mlsFingerprint.length() > 128)
+                throw new IllegalArgumentException("Invalid verified MLS member projection");
+            this.id = id; this.token = token; this.address = identityKnown ? address : null;
+            this.identityFingerprint = identityKnown ? identityFingerprint : null;
+            this.deviceFingerprint = identityKnown ? deviceFingerprint : null; this.mlsFingerprint = mlsFingerprint; this.roleLabel = roleLabel;
+            this.currentDevice = currentDevice; this.identityKnown = identityKnown;
+            this.canRemove = canRemove && !currentDevice;
+        }
+    }
+
+    public static final class LoomGroupProfile {
+        public final String group, title, selfRoleLabel, status, pendingLabel;
+        public final long epoch, revision;
+        public final boolean active, canAdd;
+        public final java.util.List<LoomGroupMember> members;
+        public LoomGroupProfile(String group, String title, long epoch, long revision, String selfRoleLabel,
+                                boolean active, boolean canAdd, String status, String pendingLabel,
+                                java.util.List<LoomGroupMember> members) {
+            if (TextUtils.isEmpty(group) || group.length() > 512 || TextUtils.isEmpty(title) || title.length() > 256
+                    || epoch < 0 || revision < 0 || TextUtils.isEmpty(selfRoleLabel) || members == null || members.size() > 10000)
+                throw new IllegalArgumentException("Invalid actual MLS roster");
+            java.util.HashSet<String> ids = new java.util.HashSet<>(), tokens = new java.util.HashSet<>();
+            int currentDevices = 0;
+            for (LoomGroupMember member : members) {
+                if (member == null || !ids.add(member.id) || (member.token != null && !tokens.add(member.token)) || (member.currentDevice && ++currentDevices > 1))
+                    throw new IllegalArgumentException("Duplicate MLS roster member");
+            }
+            this.group = group; this.title = title; this.epoch = epoch; this.revision = revision;
+            this.selfRoleLabel = selfRoleLabel; this.active = active; this.canAdd = active && canAdd;
+            this.status = status == null ? "" : status;
+            this.pendingLabel = pendingLabel == null ? "" : pendingLabel;
+            this.members = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(members));
+        }
+    }
+
+    public interface LoomGroupSource {
+        void refresh(ProfileActivity screen, String group);
+        void addMember(ProfileActivity screen, String group);
+        void retryMembership(ProfileActivity screen, String group);
+        void prepareRemoval(ProfileActivity screen, String group, String memberToken);
+        void confirmRemoval(ProfileActivity screen, String group, String confirmationToken);
+        default void closed(ProfileActivity screen, String group) {}
+    }
+    private LoomGroupProfile loomGroupProfile;
+    private LoomGroupSource loomGroupSource;
+    private AlertDialog loomGroupDialog;
+
+    public static ProfileActivity forLoomGroup(LoomGroupProfile profile, LoomGroupSource source) {
+        if (profile == null || source == null) throw new IllegalArgumentException("Verified MLS source required");
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        ProfileActivity screen = new ProfileActivity(args);
+        screen.loomGroupProfile = profile;
+        screen.loomGroupSource = source;
+        return screen;
+    }
+
+    public RecyclerListView getLoomGroupList() { return loomGroupSource == null ? null : listView; }
+    public boolean showLoomGroup(LoomGroupProfile profile) {
+        if (loomGroupSource == null || loomGroupProfile == null || profile == null || !loomGroupProfile.group.equals(profile.group)) return false;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Roster snapshots must be applied on the main thread");
+        if (profile.revision < loomGroupProfile.revision || profile.epoch < loomGroupProfile.epoch) {
+            // A stale/error snapshot cannot leave previously enabled membership buttons visible.
+            dismissLoomGroupDialog();
+            loomGroupProfile = new LoomGroupProfile(loomGroupProfile.group, loomGroupProfile.title, loomGroupProfile.epoch,
+                    loomGroupProfile.revision, profile.selfRoleLabel, false, false, profile.status, profile.pendingLabel, java.util.Collections.emptyList());
+            if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            return false;
+        }
+        if (profile.revision != loomGroupProfile.revision || profile.epoch != loomGroupProfile.epoch
+                || profile.active != loomGroupProfile.active || profile.canAdd != loomGroupProfile.canAdd || !profile.status.equals(loomGroupProfile.status)
+                || !profile.pendingLabel.equals(loomGroupProfile.pendingLabel))
+            dismissLoomGroupDialog();
+        loomGroupProfile = profile;
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+        return true;
+    }
+
+    private LoomGroupMember loomGroupMember(String id) {
+        if (loomGroupProfile != null) for (LoomGroupMember member : loomGroupProfile.members) if (member.id.equals(id)) return member;
+        return null;
+    }
+    private boolean loomCanRemove(LoomGroupMember member) {
+        return loomGroupProfile != null && loomGroupProfile.active && TextUtils.isEmpty(loomGroupProfile.pendingLabel)
+                && member != null && member.canRemove && !member.currentDevice && !TextUtils.isEmpty(member.token);
+    }
+    private boolean loomCanAdd() {
+        return loomGroupProfile != null && loomGroupProfile.canAdd && TextUtils.isEmpty(loomGroupProfile.pendingLabel);
+    }
+    private boolean loomCanRetryMembership() {
+        return loomGroupProfile != null && loomGroupProfile.active && !TextUtils.isEmpty(loomGroupProfile.pendingLabel);
+    }
+    private int loomGroupDevicesHeader() { return loomCanAdd() || loomCanRetryMembership() ? 7 : 6; }
+    private LoomGroupMember loomGroupMemberAt(int position) {
+        int index = position - loomGroupDevicesHeader() - 1;
+        return loomGroupProfile != null && index >= 0 && index < loomGroupProfile.members.size() ? loomGroupProfile.members.get(index) : null;
+    }
+    private String loomGroupMemberName(LoomGroupMember member) {
+        return member.identityKnown ? member.address : getString(R.string.LoomGroupUnknownIdentity);
+    }
+    private String loomGroupMemberRole(LoomGroupMember member) {
+        return member.roleLabel + (member.currentDevice ? " · " + getString(R.string.LoomGroupThisDevice) : "");
+    }
+    private String loomFingerprint(String value) { return TextUtils.isEmpty(value) ? getString(R.string.LoomGroupNotAvailable) : value; }
+    private String loomGroupMemberDetails(LoomGroupMember member) {
+        return loomGroupMemberName(member) + "\n" + loomGroupMemberRole(member) + "\n\n"
+                + getString(R.string.LoomGroupProfileIdentityFingerprint) + "\n" + loomFingerprint(member.identityFingerprint) + "\n\n"
+                + getString(R.string.LoomGroupProfileDeviceFingerprint) + "\n" + loomFingerprint(member.deviceFingerprint) + "\n\n"
+                + getString(R.string.LoomGroupMlsFingerprint) + "\n" + member.mlsFingerprint + "\n\n"
+                + getString(R.string.LoomGroupCompareFingerprints);
+    }
+    private void dismissLoomGroupDialog() {
+        AlertDialog dialog = loomGroupDialog;
+        loomGroupDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+    private boolean loomCanShowGroupDialog() {
+        return loomGroupSource != null && loomGroupProfile != null && getParentActivity() != null
+                && AndroidUtilities.isSafeToShow(getParentActivity());
+    }
+    private void inspectLoomGroupMember(LoomGroupMember member) {
+        if (!loomCanShowGroupDialog()) return;
+        dismissLoomGroupDialog();
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
+        builder.setTitle(getString(R.string.LoomGroupDeviceDetails));
+        builder.setMessage(loomGroupMemberDetails(member));
+        builder.setNegativeButton(getString(R.string.Close), null);
+        builder.setNeutralButton(getString(R.string.LoomGroupCopyMlsFingerprint),
+                (dialog, which) -> copyLoomPublicValue(member.mlsFingerprint));
+        if (loomCanRemove(member)) builder.setPositiveButton(getString(R.string.Remove), (dialog, which) -> {
+            LoomGroupMember current = loomGroupMember(member.id);
+            if (loomCanRemove(current) && current.token.equals(member.token))
+                loomGroupSource.prepareRemoval(this, loomGroupProfile.group, current.token);
+        });
+        loomGroupDialog = builder.create();
+        showDialog(loomGroupDialog);
+    }
+    /** Backend supplies fresh exact target token after refreshing roster; only explicit positive authorizes removal. */
+    public boolean confirmLoomGroupRemoval(String group, long epoch, long revision, String confirmationToken, LoomGroupMember member) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Confirmation must be on main thread");
+        if (!loomCanShowGroupDialog() || !loomGroupProfile.group.equals(group) || epoch != loomGroupProfile.epoch || revision != loomGroupProfile.revision
+                || TextUtils.isEmpty(confirmationToken) || member == null || !member.canRemove || member.currentDevice) return false;
+        LoomGroupMember current = loomGroupMember(member.id);
+        if (!loomCanRemove(current) || !sameLoomGroupTarget(current, member)) return false;
+        dismissLoomGroupDialog();
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
+        builder.setTitle(getString(R.string.LoomGroupConfirmRemove));
+        builder.setMessage(loomGroupMemberDetails(member) + "\n\n" + getString(R.string.LoomGroupRemoveWarning));
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        builder.setPositiveButton(getString(R.string.Remove), (dialog, which) -> {
+            LoomGroupMember fresh = loomGroupMember(member.id);
+            if (loomGroupSource != null && loomGroupProfile != null && group.equals(loomGroupProfile.group)
+                    && revision == loomGroupProfile.revision && epoch == loomGroupProfile.epoch
+                    && loomCanRemove(fresh) && sameLoomGroupTarget(fresh, member))
+                loomGroupSource.confirmRemoval(this, group, confirmationToken);
+        });
+        loomGroupDialog = builder.create();
+        showDialog(loomGroupDialog);
+        return loomGroupDialog != null && loomGroupDialog.isShowing();
+    }
+    private boolean sameLoomGroupTarget(LoomGroupMember a, LoomGroupMember b) {
+        return a != null && b != null && a.id.equals(b.id) && a.currentDevice == b.currentDevice
+                && a.identityKnown == b.identityKnown && java.util.Objects.equals(a.address, b.address)
+                && java.util.Objects.equals(a.identityFingerprint, b.identityFingerprint)
+                && java.util.Objects.equals(a.deviceFingerprint, b.deviceFingerprint) && a.mlsFingerprint.equals(b.mlsFingerprint);
+    }
+
     private LoomPeerProfile loomPeerProfile;
     private LoomPeerSource loomPeerSource;
 
@@ -2610,6 +2789,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             statusParams.topMargin = dp(2);
             addView(profileStatus, statusParams);
         }
+        void bindGroup(LoomGroupProfile profile) {
+            if (profile == null) { bind(null); return; }
+            avatar.setInfo(profile.group.hashCode(), profile.title, null);
+            avatarView.setImageDrawable(avatar);
+            avatarView.invalidate();
+            profileName.setText(profile.title);
+            profileName.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            profileStatus.setText(profile.members.isEmpty() && (!profile.active || profile.epoch == 0 && profile.revision == 0)
+                    ? (TextUtils.isEmpty(profile.status) ? getString(R.string.LoomGroupNotAvailable) : profile.status)
+                    : getString(R.string.Devices) + ": " + profile.members.size());
+            profileStatus.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            setContentDescription(profile.title + ", " + profileStatus.getText());
+        }
         void bind(LoomPeerProfile profile) {
             if (profile == null) {
                 profileName.setText("");
@@ -2634,7 +2826,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         FrameLayout root = new FrameLayout(context);
         root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         fragmentView = root;
-        actionBar.setTitle(getString(R.string.LoomPeerProfileTitle));
+        actionBar.setTitle(getString(loomGroupSource == null ? R.string.LoomPeerProfileTitle : R.string.LoomGroupInfoTitle));
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setBackButtonContentDescription(getString(R.string.AccDescrGoBack));
         actionBar.setAllowOverlayTitle(true);
@@ -2648,6 +2840,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         listAdapter = new ListAdapter(context);
         listView.setAdapter(listAdapter);
         listView.setOnItemClickListener((view, position) -> {
+            if (loomGroupSource != null) {
+                if (loomGroupProfile == null) return;
+                int bound = listView.getChildAdapterPosition(view);
+                if (bound < 0) return;
+                LoomGroupMember member = loomGroupMemberAt(bound);
+                if (member != null) {
+                    if (member == view.getTag()) inspectLoomGroupMember(member);
+                } else if (Integer.valueOf(bound).equals(view.getTag())) {
+                    if (bound == 5) loomGroupSource.refresh(this, loomGroupProfile.group);
+                    else if (bound == 6 && loomCanAdd()) loomGroupSource.addMember(this, loomGroupProfile.group);
+                    else if (bound == 6 && loomCanRetryMembership()) loomGroupSource.retryMembership(this, loomGroupProfile.group);
+                }
+                return;
+            }
             LoomPeerProfile profile = loomPeerProfile;
             LoomPeerSource source = loomPeerSource;
             if (profile == null || source == null) return;
@@ -2674,7 +2880,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean onFragmentCreate() {
-        if (isLoomTransport()) return loomPeerProfile != null && loomPeerSource != null && super.onFragmentCreate();
+        if (isLoomTransport()) return ((loomPeerProfile != null && loomPeerSource != null) || (loomGroupProfile != null && loomGroupSource != null)) && super.onFragmentCreate();
         userId = arguments.getLong("user_id", 0);
         chatId = arguments.getLong("chat_id", 0);
         topicId = arguments.getLong("topic_id", 0);
@@ -2952,6 +3158,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public void onFragmentDestroy() {
         if (isLoomTransport()) {
             LoomPeerSource source = loomPeerSource;
+            LoomGroupSource groupSource = loomGroupSource;
+            String group = loomGroupProfile == null ? null : loomGroupProfile.group;
+            dismissLoomGroupDialog();
+            loomGroupSource = null;
+            loomGroupProfile = null;
             loomPeerSource = null;
             loomPeerProfile = null;
             if (listView != null) {
@@ -2959,6 +3170,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     View child = listView.getChildAt(i);
                     if (child instanceof LoomPeerHeader) ((LoomPeerHeader) child).bind(null);
                     else if (child instanceof TextDetailCell) ((TextDetailCell) child).setTextAndValue("", "", false);
+                    else if (child instanceof UserCell) ((UserCell) child).clearLoomGroupMember();
+                    child.setTag(null);
                     child.setContentDescription(null);
                 }
                 listView.setAdapter(null);
@@ -2967,6 +3180,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             listAdapter = null;
             super.onFragmentDestroy();
             if (source != null) source.closed(this);
+            if (groupSource != null && group != null) groupSource.closed(this, group);
             return;
         }
         super.onFragmentDestroy();
@@ -10667,7 +10881,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onPause() {
         super.onPause();
-        if (isLoomTransport()) return;
+        if (isLoomTransport()) { dismissLoomGroupDialog(); return; }
         if (undoView != null) {
             undoView.hide(true, 0);
         }
@@ -14154,6 +14368,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private final static int VIEW_TYPE_LOOM_PEER_HEADER = 100;
+        private final static int VIEW_TYPE_LOOM_GROUP_MEMBER = 101;
         private final static int VIEW_TYPE_HEADER = 1,
                 VIEW_TYPE_TEXT_DETAIL = 2,
                 VIEW_TYPE_ABOUT_LINK = 3,
@@ -14197,6 +14412,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (isLoomTransport()) {
                 View row;
                 if (viewType == VIEW_TYPE_LOOM_PEER_HEADER) row = new LoomPeerHeader(mContext);
+                else if (viewType == VIEW_TYPE_LOOM_GROUP_MEMBER) row = UserCell.forLoomGroup(mContext, ProfileActivity.this.getResourceProvider());
                 else if (viewType == VIEW_TYPE_HEADER) row = new HeaderCell(mContext, 18, ProfileActivity.this.getResourceProvider());
                 else if (viewType == VIEW_TYPE_TEXT_DETAIL_MULTILINE) {
                     TextDetailCell cell = new TextDetailCell(mContext, 18, ProfileActivity.this.getResourceProvider(), true, false);
@@ -14509,6 +14725,34 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             if (isLoomTransport()) {
+                if (loomGroupSource != null) {
+                    LoomGroupProfile group = loomGroupProfile;
+                    if (group == null) return;
+                    holder.itemView.setTag(position);
+                    holder.itemView.setBackgroundColor(ProfileActivity.this.getThemedColor(Theme.key_windowBackgroundWhite));
+                    if (position == 0) ((LoomPeerHeader) holder.itemView).bindGroup(group);
+                    else if (position == 1) ((HeaderCell) holder.itemView).setText(getString(R.string.Info));
+                    else if (position >= 2 && position <= 4) {
+                        String value = position == 2 ? (group.epoch == 0 && group.revision == 0 && group.members.isEmpty()
+                                ? getString(R.string.LoomGroupNotAvailable) : Long.toString(group.epoch)) : position == 3 ? group.selfRoleLabel
+                                : group.status + (TextUtils.isEmpty(group.pendingLabel) ? "" : "\n" + group.pendingLabel);
+                        String label = getString(position == 2 ? R.string.LoomGroupEpoch : position == 3 ? R.string.LoomGroupYourRole : R.string.LoomGroupMembershipStatus);
+                        ((TextDetailCell) holder.itemView).setTextAndValue(value, label, true);
+                        holder.itemView.setContentDescription(label + ": " + value);
+                    } else if (position == 5 || position == 6 && (loomCanAdd() || loomCanRetryMembership())) {
+                        String label = getString(position == 5 ? R.string.Refresh : loomCanRetryMembership() ? R.string.LoomGroupRetryMembership : R.string.AddMember);
+                        ((TextCell) holder.itemView).setTextAndIcon(label, position == 5 || loomCanRetryMembership() ? R.drawable.msg_retry : R.drawable.msg_addcontact, false);
+                        holder.itemView.setContentDescription(label);
+                    } else if (position == loomGroupDevicesHeader()) {
+                        ((HeaderCell) holder.itemView).setText(getString(R.string.Devices));
+                    } else {
+                        LoomGroupMember member = loomGroupMemberAt(position);
+                        if (member == null) return;
+                        ((UserCell) holder.itemView).setLoomGroupMember(member.id, loomGroupMemberName(member), loomGroupMemberRole(member), position < getItemCount() - 1);
+                        holder.itemView.setTag(member);
+                    }
+                    return;
+                }
                 LoomPeerProfile profile = loomPeerProfile;
                 if (profile == null) return;
                 holder.itemView.setTag(position);
@@ -15404,6 +15648,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
+            if (isLoomTransport()) {
+                if (holder.itemView instanceof UserCell) ((UserCell) holder.itemView).clearLoomGroupMember();
+                holder.itemView.setTag(null);
+                return;
+            }
             if (holder.getAdapterPosition() == setAvatarRow) {
                 setAvatarCell = null;
             }
@@ -15413,6 +15662,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             if (isLoomTransport()) {
                 int position = holder.getAdapterPosition();
+                if (loomGroupSource != null) return loomGroupProfile != null && (position == 5 || position == 6 && (loomCanAdd() || loomCanRetryMembership())
+                        || loomGroupMemberAt(position) != null);
                 return loomPeerProfile != null && (position == 2 || position == 3 || position == 4 && loomPeerProfile.canMessage);
             }
             if (notificationRow != -1) {
@@ -15445,13 +15696,24 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public int getItemCount() {
-            if (isLoomTransport()) return loomPeerProfile == null ? 0 : loomPeerProfile.canMessage ? 5 : 4;
+            if (isLoomTransport()) {
+                if (loomGroupSource != null) return loomGroupProfile == null ? 0 : loomGroupDevicesHeader() + 1 + loomGroupProfile.members.size();
+                return loomPeerProfile == null ? 0 : loomPeerProfile.canMessage ? 5 : 4;
+            }
             return rowCount;
         }
 
         @Override
         public int getItemViewType(int position) {
             if (isLoomTransport()) {
+                if (loomGroupSource != null) {
+                    if (position == 0) return VIEW_TYPE_LOOM_PEER_HEADER;
+                    if (position == 1 || position == loomGroupDevicesHeader()) return VIEW_TYPE_HEADER;
+                    if (position >= 2 && position <= 4) return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
+                    if (position == 5 || position == 6 && (loomCanAdd() || loomCanRetryMembership())) return VIEW_TYPE_TEXT;
+                    if (loomGroupMemberAt(position) != null) return VIEW_TYPE_LOOM_GROUP_MEMBER;
+                    throw new IllegalStateException("Unsupported Loom group profile row");
+                }
                 if (position == 0) return VIEW_TYPE_LOOM_PEER_HEADER;
                 if (position == 1) return VIEW_TYPE_HEADER;
                 if (position == 2 || position == 3) return VIEW_TYPE_TEXT_DETAIL_MULTILINE;

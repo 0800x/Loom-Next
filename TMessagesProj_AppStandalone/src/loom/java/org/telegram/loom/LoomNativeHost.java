@@ -65,7 +65,7 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, LoomGroupFacade.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, ProfileActivity.LoomGroupSource, LoomGroupFacade.Port {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final ActionBarLayout layout;
@@ -93,6 +93,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private LoomMessengerCoordinator coordinator;
     private LoomGroupFacade groups;
     private GroupCreateActivity groupSelector;private GroupCreateFinalActivity groupFinal;
+    private ProfileActivity groupProfile;private String groupProfileId,addingMemberGroup;
+    private boolean groupProfileNeedsReopen,pendingGroupMemberAdd;
+    private org.telegram.ui.ActionBar.AlertDialog groupAddConfirmation;
     private String pendingGroupDeviceToken,pendingGroupTitle,pendingGroupId;
     private boolean groupNeedsReopen;
     private final java.util.LinkedHashMap<String,LoomGroupFacade.Row> groupRows=new java.util.LinkedHashMap<>();
@@ -163,7 +166,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     private void showLogin(){
         voiceDraft.cancelCurrent();awaitingVoicePermission=null;
-        if(groups!=null){groups.close();groups=null;}groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupSelector=null;groupFinal=null;pendingGroupDeviceToken=null;pendingGroupTitle=null;pendingGroupId=null;
+        if(groups!=null){groups.close();groups=null;}groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupSelector=null;groupFinal=null;groupProfile=null;groupProfileId=null;addingMemberGroup=null;groupProfileNeedsReopen=false;pendingGroupMemberAdd=false;if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}pendingGroupDeviceToken=null;pendingGroupTitle=null;pendingGroupId=null;
         if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;peerProfile=null;
         root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         // Sign-out/recovery must not retain an earlier authenticated fragment under admission.
@@ -509,8 +512,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void refresh(ChatActivity screen,String id){if(screen!=chat)return;if(isGroup(id)){if(groups!=null&&!groupNeedsReopen&&groupRows.containsKey(id))groups.refresh(id);}else if(coordinator!=null)coordinator.refreshMessages(id);}
     @Override public void sendText(ChatActivity screen,String id,String message){if(screen!=chat)return;if(isGroup(id)){if(groups!=null)groups.send(id,message);}else if(coordinator!=null)coordinator.sendText(id,message);}
     @Override public void openProfile(ChatActivity screen,String conversationId){
-        if(screen==chat&&coordinator!=null&&!isGroup(conversationId)&&conversationId.equals(screen.loomConversationId())&&peerProfile==null)
-            coordinator.openPeerProfile(conversationId);
+        if(screen!=chat||!conversationId.equals(screen.loomConversationId()))return;
+        if(isGroup(conversationId)){if(groups!=null&&groupRows.containsKey(conversationId)&&groupProfile==null)openGroupProfile(conversationId);return;}
+        if(coordinator!=null&&peerProfile==null)coordinator.openPeerProfile(conversationId);
     }
     @Override public void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed){
         if(chat!=null&&conversationId.equals(chat.loomConversationId()))chat.showLoomPeer(conversationId,displayName,address,profileAllowed);
@@ -705,7 +709,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     private CharSequence groupStatus(LoomGroupFacade.Status status){
         switch(status){
-            case READY:case CREATED:case SENT:return "";
+            case READY:case CREATED:case SENT:case UPDATED:return "";
             case WAITING_WELCOME:return activity.getString(io.loom.next.session.core.R.string.loom_group_waiting);
             case CATCHING_UP:return activity.getString(io.loom.next.session.core.R.string.loom_group_syncing);
             case LOCAL_ONLY:return activity.getString(io.loom.next.session.core.R.string.loom_group_local_only);
@@ -734,10 +738,11 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void openFinal(GroupCreateActivity screen,GroupCreateActivity.Selection selection){
         if(screen!=groupSelector||groups==null||groupFinal!=null)return;
+        if(addingMemberGroup!=null){confirmGroupMemberAdd(screen,selection);return;}
         GroupCreateFinalActivity next=GroupCreateFinalActivity.forLoom(selection,this);groupFinal=next;pendingGroupTitle=null;pendingGroupId=null;
         if(!layout.presentFragment(next,false,true,false,false)){groupFinal=null;throw new IllegalStateException("Upstream GroupCreateFinalActivity rejected");}
     }
-    @Override public void closed(GroupCreateActivity screen){if(screen==groupSelector){groupSelector=null;pendingGroupDeviceToken=null;if(coordinator!=null&&contacts==null)coordinator.closeContacts();}}
+    @Override public void closed(GroupCreateActivity screen){if(screen==groupSelector){groupSelector=null;pendingGroupDeviceToken=null;addingMemberGroup=null;pendingGroupMemberAdd=false;if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}if(coordinator!=null&&contacts==null)coordinator.closeContacts();}}
     @Override public void create(GroupCreateFinalActivity screen,String title,String confirmedTokenOrNull){
         if(screen==groupFinal&&groups!=null&&pendingGroupTitle==null){pendingGroupTitle=title;groups.create(title,confirmedTokenOrNull);}
     }
@@ -750,6 +755,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(groupNeedsReopen&&chat!=null&&isGroup(chat.loomConversationId())&&groupRows.containsKey(chat.loomConversationId())){
             groupNeedsReopen=false;groups.open(chat.loomConversationId());
         }
+        if(groupProfileNeedsReopen&&groupProfile!=null&&groupProfileId!=null&&groupRows.containsKey(groupProfileId)){groupProfileNeedsReopen=false;groups.openRoster(groupProfileId);}
     }
     @Override public void conversation(String id,List<LoomGroupFacade.Message> messages,boolean canSend,LoomGroupFacade.Status status){
         if(destroyed||groups==null||!foreground||chat==null||!id.equals(chat.loomConversationId())||!isGroup(id))return;
@@ -762,7 +768,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             rows.add(ChatActivity.LoomMessageRow.forGroup(m.id,body,m.epochMillis,m.outgoing,delivery,deliveryState,m.sender,null,m.sequence));
             if(!m.outgoing)incoming=Math.max(incoming,m.sequence);
         }
-        chat.showLoomPeer(id,groupTitle(id),"",false);
+        chat.showLoomGroupHeader(id,groupTitle(id),groups!=null);
         chat.showLoomMessages(id,groupTitle(id),rows,groupStatus(status),canSend);
         if(canSend&&incoming>groupReadSequence.getOrDefault(id,0L)){groupReadSequence.put(id,incoming);groups.markRead(id);}
     }
@@ -791,6 +797,14 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                 boolean pending=result.status==LoomGroupFacade.Status.RETRY_PENDING;
                 pendingGroupId=result.group;groupFinal.finishLoomCreation(false,pending,groupStatus(result.status));if(!pending)pendingGroupTitle=null;
             }
+        }else if(result.action==LoomGroupFacade.Action.ADD_MEMBER&&pendingGroupMemberAdd&&addingMemberGroup!=null&&addingMemberGroup.equals(result.group)){
+            if(result.status==LoomGroupFacade.Status.QUEUED||result.status==LoomGroupFacade.Status.UPDATED||result.status==LoomGroupFacade.Status.RETRY_PENDING){
+                GroupCreateActivity selector=groupSelector;if(selector!=null)layout.removeFragmentFromStack(selector);groupSelector=null;addingMemberGroup=null;pendingGroupMemberAdd=false;
+                if(groupProfileId!=null)groups.refreshRoster(groupProfileId);
+            }else {pendingGroupMemberAdd=false;showGroupNotice(groupStatus(result.status));}
+        }else if(result.action==LoomGroupFacade.Action.REMOVE_MEMBER||result.action==LoomGroupFacade.Action.PREPARE_REMOVE){
+            if(result.status==LoomGroupFacade.Status.FAILED||result.status==LoomGroupFacade.Status.VERIFY_DEVICE||result.status==LoomGroupFacade.Status.BUSY)showGroupNotice(groupStatus(result.status));
+            if(groupProfile!=null&&groupProfileId!=null&&(result.action==LoomGroupFacade.Action.REMOVE_MEMBER||result.status!=LoomGroupFacade.Status.READY))groups.refreshRoster(groupProfileId);
         }else if(result.action==LoomGroupFacade.Action.SEND&&chat!=null&&result.group!=null&&result.group.equals(chat.loomConversationId())){
             if(result.status==LoomGroupFacade.Status.QUEUED)chat.finishLoomSend(result.group,true,null);
             else if(result.operation==null&&result.status!=LoomGroupFacade.Status.SENT)chat.finishLoomSend(result.group,false,groupStatus(result.status));
@@ -798,10 +812,93 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void clearGroupState(){
         groupRows.clear();groupReadSequence.clear();
+        if(groupProfile!=null&&groupProfileId!=null){groupProfileNeedsReopen=true;groupProfile.showLoomGroup(emptyGroupProfile(groupProfileId));}
+        if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}
         if(groupSelector!=null&&pendingGroupDeviceToken!=null){groupSelector.finishLoomDeviceConfirmation(pendingGroupDeviceToken,false,activity.getString(io.loom.next.session.core.R.string.loom_group_verify));pendingGroupDeviceToken=null;}
         if(groupFinal!=null&&groupFinal.isLoomCreatePending())groupFinal.finishLoomCreation(false,true,activity.getString(io.loom.next.session.core.R.string.loom_group_pending));
         if(chat!=null&&isGroup(chat.loomConversationId())){groupNeedsReopen=true;chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),groupStatus(LoomGroupFacade.Status.CATCHING_UP),false);}
         renderDialogRows();
+    }
+
+    private String groupRole(LoomGroupFacade.Role role){
+        int res;
+        switch(role){
+            case OWNER:res=io.loom.next.session.core.R.string.loom_group_role_owner;break;
+            case ADMIN:res=io.loom.next.session.core.R.string.loom_group_role_admin;break;
+            case MEMBER:res=io.loom.next.session.core.R.string.loom_group_role_member;break;
+            default:res=io.loom.next.session.core.R.string.loom_group_role_unknown;break;
+        }
+        return activity.getString(res);
+    }
+    private ProfileActivity.LoomGroupProfile emptyGroupProfile(String id){
+        return new ProfileActivity.LoomGroupProfile(id,groupTitle(id),0,0,groupRole(LoomGroupFacade.Role.NONE),false,false,groupStatus(LoomGroupFacade.Status.CATCHING_UP).toString(),"",Collections.emptyList());
+    }
+    private void openGroupProfile(String id){
+        if(groups==null||groupProfile!=null)return;
+        ProfileActivity next=ProfileActivity.forLoomGroup(emptyGroupProfile(id),this);
+        groupProfile=next;groupProfileId=id;groupProfileNeedsReopen=false;
+        if(!layout.presentFragment(next,false,true,false,false)){groupProfile=null;groupProfileId=null;throw new IllegalStateException("Upstream MLS profile rejected");}
+        groups.openRoster(id);
+    }
+    @Override public void refresh(ProfileActivity screen,String id){
+        if(screen==groupProfile&&groups!=null&&!groupProfileNeedsReopen&&id.equals(groupProfileId)&&groupRows.containsKey(id))groups.refreshRoster(id);
+    }
+    @Override public void addMember(ProfileActivity screen,String id){
+        if(screen!=groupProfile||groups==null||groupProfileNeedsReopen||groupSelector!=null||!id.equals(groupProfileId))return;
+        addingMemberGroup=id;pendingGroupMemberAdd=false;
+        GroupCreateActivity next=GroupCreateActivity.forLoomAddMember(this);groupSelector=next;
+        if(!layout.presentFragment(next,false,true,false,false)){groupSelector=null;addingMemberGroup=null;throw new IllegalStateException("Upstream add-member selector rejected");}
+    }
+    private void confirmGroupMemberAdd(GroupCreateActivity screen,GroupCreateActivity.Selection selection){
+        String id=addingMemberGroup;
+        if(groups==null||groupProfile==null||id==null||!id.equals(groupProfileId)||selection==null||selection.solo()||pendingGroupMemberAdd||groupAddConfirmation!=null)return;
+        org.telegram.ui.ActionBar.AlertDialog.Builder builder=new org.telegram.ui.ActionBar.AlertDialog.Builder(activity);
+        builder.setTitle(activity.getString(io.loom.next.session.core.R.string.loom_group_add_confirm));
+        builder.setMessage(selection.displayName+"\n"+selection.address+"\n\n"+selection.deviceFingerprint);
+        builder.setNegativeButton(activity.getString(org.telegram.messenger.R.string.Cancel),null);
+        builder.setPositiveButton(activity.getString(io.loom.next.session.core.R.string.loom_group_add_confirm),(dialog,which)->{
+            if(groups==null||groupSelector!=screen||!id.equals(addingMemberGroup)||!id.equals(groupProfileId)||pendingGroupMemberAdd)return;
+            pendingGroupMemberAdd=true;groups.addMember(id,selection.token);
+        });
+        org.telegram.ui.ActionBar.AlertDialog confirmation=builder.create();groupAddConfirmation=confirmation;
+        confirmation.setOnDismissListener(dialog->{if(groupAddConfirmation==confirmation)groupAddConfirmation=null;});confirmation.show();
+        if(!confirmation.isShowing()&&groupAddConfirmation==confirmation)groupAddConfirmation=null;
+    }
+    @Override public void prepareRemoval(ProfileActivity screen,String id,String memberToken){
+        if(screen==groupProfile&&groups!=null&&id.equals(groupProfileId)&&!groupProfileNeedsReopen)groups.prepareRemoval(id,memberToken);
+    }
+    @Override public void confirmRemoval(ProfileActivity screen,String id,String confirmationToken){
+        if(screen==groupProfile&&groups!=null&&id.equals(groupProfileId)&&!groupProfileNeedsReopen)groups.confirmRemoval(id,confirmationToken);
+    }
+    @Override public void retryMembership(ProfileActivity screen,String id){
+        if(screen==groupProfile&&groups!=null&&id.equals(groupProfileId)&&!groupProfileNeedsReopen)groups.retry(id);
+    }
+    @Override public void closed(ProfileActivity screen,String id){
+        if(screen==groupProfile){groupProfile=null;groupProfileId=null;groupProfileNeedsReopen=false;addingMemberGroup=null;pendingGroupMemberAdd=false;
+            if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}if(groups!=null)groups.closeRoster();}
+    }
+    private ProfileActivity.LoomGroupMember projectGroupMember(LoomGroupFacade.Member member){
+        return new ProfileActivity.LoomGroupMember(member.id,member.token,member.address,member.identityFingerprint,member.deviceFingerprint,member.mlsFingerprint,groupRole(member.role),member.currentDevice,member.identityKnown,member.canRemove);
+    }
+    @Override public void roster(LoomGroupFacade.Roster roster){
+        if(groupProfile==null||groupProfileId==null||!groupProfileId.equals(roster.group)||destroyed||!foreground)return;
+        ArrayList<ProfileActivity.LoomGroupMember> rows=new ArrayList<>();for(LoomGroupFacade.Member member:roster.members)rows.add(projectGroupMember(member));
+        String pending="";
+        if(roster.pending!=null){
+            pending=activity.getString(roster.pending.stage==LoomGroupFacade.PendingStage.STAGED?io.loom.next.session.core.R.string.loom_group_membership_staged:io.loom.next.session.core.R.string.loom_group_membership_echo);
+            if(roster.pending.address!=null)pending+="\n"+roster.pending.address;
+            if(roster.pending.mlsFingerprint!=null)pending+="\n"+roster.pending.mlsFingerprint;
+        }
+        String title=roster.title==null||roster.title.isEmpty()?groupTitle(roster.group):roster.title;
+        groupProfile.showLoomGroup(new ProfileActivity.LoomGroupProfile(roster.group,title,roster.epoch,roster.revision,groupRole(roster.selfRole),roster.active,roster.canAdd,groupStatus(roster.status).toString(),pending,rows));
+    }
+    @Override public void removalConfirmation(LoomGroupFacade.RemovalConfirmation confirmation){
+        if(groupProfile==null||groupProfileId==null||!groupProfileId.equals(confirmation.group)||destroyed||!foreground||groups==null)return;
+        if(!groupProfile.confirmLoomGroupRemoval(confirmation.group,confirmation.epoch,confirmation.revision,confirmation.token,projectGroupMember(confirmation.member)))groups.refreshRoster(confirmation.group);
+    }
+    private void showGroupNotice(CharSequence status){
+        if(destroyed||!foreground||status==null||status.length()==0)return;
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(activity).setMessage(status).setPositiveButton(activity.getString(org.telegram.messenger.R.string.OK),null).show();
     }
     private void openGroupChat(String id,CharSequence title){
         if(groups==null||!isGroup(id)||dialogs==null)return;
@@ -879,13 +976,13 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
     @Override public void clearSensitiveState(){
-        if(groups!=null)groups.pause();groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();
+        if(groups!=null)groups.pause();groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupProfileNeedsReopen=false;
         voiceDraft.cancelCurrent();awaitingVoicePermission=null;
         clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
-    @Override public void resume(){foreground=true;if(groups!=null)groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void resume(){foreground=true;if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
     @Override public void destroy(){destroyed=true;foreground=false;if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
