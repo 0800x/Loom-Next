@@ -68,6 +68,9 @@ public class LoomTelegramEndToEndTest {
         throw new AssertionError("Expected actual Telegram UI control did not appear",last);
     }
     private static ViewInteraction visible(org.hamcrest.Matcher<View> match)throws Exception{return waitFor(match,false);}
+    private static ViewInteraction dialogPositive(int label)throws Exception{
+        return waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button1),withText(label)),true);
+    }
     private static void fill(int hint,String value)throws Exception{
         long deadline=System.currentTimeMillis()+90000;Throwable last=null;
         do{try{
@@ -143,24 +146,24 @@ public class LoomTelegramEndToEndTest {
                     assertFalse(org.telegram.messenger.LocaleController.getSystemLocaleStringIso639().isEmpty());
                 });
                 fill(R.string.loom_node_address,ORIGIN);visible(withText(R.string.loom_continue)).perform(click());
-                visible(withText(containsString(n.fingerprint)));visible(withText(R.string.trust_node)).perform(click());
+                visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
                 visible(withText(R.string.loom_create_account)).perform(click());
                 fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Loom Android CI");fill(R.string.loom_password,PASSWORD);
                 visible(withText(R.string.loom_create_account)).perform(click());
-                visible(withText(R.string.loom_native_backup_later)).perform(click());
+                waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later)),true).perform(click());
                 fragment(app,DialogsActivity.class);
                 // Deferred backup really was optional. Reopen through actual upstream ActionBar settings.
                 visible(withContentDescription(org.telegram.messenger.R.string.Settings)).perform(click());
                 visible(withText(R.string.loom_native_backup_title)).perform(click());
-                visible(withText(R.string.loom_native_backup_now)).perform(click());
+                dialogPositive(R.string.loom_native_backup_now).perform(click());
                 String phrase=recoveryWords();byte[] entropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
                 try{expected=AccountIdentity.fromEntropy(entropy);}finally{Arrays.fill(entropy,(byte)0);}
-                fill(R.string.loom_recovery_hint,phrase);visible(withText(android.R.string.ok)).perform(click());
-                visible(withText(R.string.loom_native_backup_confirmed));visible(withText(android.R.string.ok)).perform(click());
+                fill(R.string.loom_recovery_hint,phrase);dialogPositive(android.R.string.ok).perform(click());
+                visible(withText(R.string.loom_native_backup_confirmed));dialogPositive(android.R.string.ok).perform(click());
                 visible(withContentDescription(org.telegram.messenger.R.string.Search)).perform(click());
                 visible(withHint(R.string.loom_username)).perform(replaceText(remote.address),closeSoftKeyboard());
-                visible(withText(R.string.loom_msg_find_user)).perform(click());
-                visible(withText(containsString(remoteKey.fingerprint)));visible(withText(R.string.loom_chat_pin_peer)).perform(click());
+                dialogPositive(R.string.loom_msg_find_user).perform(click());
+                visible(withText(containsString(remoteKey.fingerprint)));dialogPositive(R.string.loom_chat_pin_peer).perform(click());
                 fragment(app,ChatActivity.class);
                 app.onActivity(a->{BaseFragment f=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
                     assertEquals(ChatActivity.class,f.getClass());ChatActivity chat=(ChatActivity)f;

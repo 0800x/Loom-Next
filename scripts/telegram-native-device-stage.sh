@@ -41,6 +41,8 @@ cleanup() {
     # startup/renderer stack trace without dumping unrelated/logged UI content.
     adb logcat -d -b crash -v threadtime -t 500 > "$evidence/android-crash.txt" 2>&1 || true
     adb shell dumpsys activity exit-info "$PACKAGE" > "$evidence/android-exit-info.txt" 2>&1 || true
+    adb shell iptables -w 5 -vnx -L LOOM_CI_UID4 > "$evidence/failure-uid4-counters.txt" 2>&1 || true
+    adb shell ip6tables -w 5 -vnx -L LOOM_CI_UID6 > "$evidence/failure-uid6-counters.txt" 2>&1 || true
   fi
   adb shell am force-stop "$PACKAGE" >/dev/null 2>&1 || true
   adb shell iptables -w 5 -D OUTPUT -m owner --uid-owner "$app_uid" -j LOOM_CI_UID4 >/dev/null 2>&1 || true
