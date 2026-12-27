@@ -2695,10 +2695,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     public static final class LoomDialogRow {
-        public final String id, title, preview;
+        public final String id, title, preview, groupStatus;
+        public final boolean group;
         public final int displayId, date, unreadCount, sentState;
         public LoomDialogRow(String id, int displayId, String title, String preview, long epochSeconds,
                              int unreadCount, int sentState) {
+            this(id, displayId, title, preview, epochSeconds, unreadCount, sentState, false, "");
+        }
+        /** Status is explicitly projected from MLS readiness/outbox. Unknown epoch is exactly zero. */
+        public static LoomDialogRow forGroup(String id, int displayId, String title, String preview, long epochSeconds,
+                                             int unreadCount, int sentState, CharSequence status) {
+            return new LoomDialogRow(id, displayId, title, preview, epochSeconds, unreadCount, sentState, true, status);
+        }
+        private LoomDialogRow(String id, int displayId, String title, String preview, long epochSeconds,
+                              int unreadCount, int sentState, boolean group, CharSequence status) {
             if (id == null || id.isEmpty() || displayId <= 0 || title == null || preview == null) {
                 throw new IllegalArgumentException("Invalid real Loom conversation");
             }
@@ -2706,9 +2716,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             this.displayId = displayId;
             this.title = title;
             this.preview = preview;
+            this.group = group;
+            this.groupStatus = group && status != null ? status.toString() : "";
             this.date = epochSeconds < 0 || epochSeconds > Integer.MAX_VALUE ? 0 : (int) epochSeconds;
             this.unreadCount = Math.max(0, unreadCount);
             this.sentState = sentState;
+        }
+        /** Keep original title and real preview; no synthetic FromYou or fake timestamp. */
+        public String renderedPreview() {
+            if (groupStatus.isEmpty()) return preview;
+            return preview.isEmpty() ? groupStatus : groupStatus + " · " + preview;
         }
         /** Stable avatar seed only; never used as a peer ID, message ID, or API argument. */
         public static int avatarSeed(String id) {

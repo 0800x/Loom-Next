@@ -132,6 +132,75 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     private GroupCreateFinalActivityDelegate delegate;
 
+    /** Genuine upstream final group-name fragment. Only a selected confirmed device or explicit solo selection. */
+    public interface LoomGroupFinalSource {
+        void create(GroupCreateFinalActivity screen, String title, String confirmedTokenOrNull);
+        void closed(GroupCreateFinalActivity screen);
+    }
+    private LoomGroupFinalSource loomSource;
+    private GroupCreateActivity.Selection loomSelection;
+    private org.telegram.ui.Components.EditTextBoldCursor loomTitle;
+    private android.widget.TextView loomStatusView;
+    private android.widget.Button loomCreateButton;
+    private boolean loomCreating, loomStaged, loomAccepted, loomDestroyed;
+    private String loomDraftTitle = "";
+    private CharSequence loomStatus="";
+    public static GroupCreateFinalActivity forLoom(GroupCreateActivity.Selection selection,LoomGroupFinalSource source){
+        if(selection==null||source==null)throw new IllegalArgumentException("Explicit group selection required");
+        Bundle args=new Bundle();args.putBoolean("loom_transport",true);GroupCreateFinalActivity fragment=new GroupCreateFinalActivity(args);
+        fragment.loomSelection=selection;fragment.loomSource=source;return fragment;
+    }
+    public boolean isLoomTransport(){return getArguments()!=null&&getArguments().getBoolean("loom_transport",false);}
+    @Override protected boolean usesTelegramAccountRequests(){return !isLoomTransport();}
+    public org.telegram.ui.Components.EditTextBoldCursor getLoomTitleField(){return isLoomTransport()?loomTitle:null;}
+    public boolean isLoomCreatePending(){return isLoomTransport()&&(loomCreating||loomStaged);}
+    public void finishLoomCreation(boolean accepted,boolean retryPending,CharSequence status){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Loom UI requires main thread");
+        if(!isLoomTransport()||loomDestroyed||!loomCreating&&!(loomStaged&&accepted))return;
+        if(accepted&&retryPending)throw new IllegalArgumentException("Ambiguous creation receipt");
+        loomCreating=false;loomStaged=retryPending;loomAccepted=accepted;loomStatus=status==null?"":status;
+        updateLoomFinalView();
+    }
+    private boolean validLoomTitle(String title){
+        if(title==null||title.isEmpty()||title.length()>100)return false;
+        for(int i=0;i<title.length();i++){char c=title.charAt(i);if(Character.isISOControl(c)||c=='\u2028'||c=='\u2029'||c>='\u202a'&&c<='\u202e'||c>='\u2066'&&c<='\u2069')return false;if(Character.isHighSurrogate(c)){if(i+1>=title.length()||!Character.isLowSurrogate(title.charAt(++i)))return false;}else if(Character.isLowSurrogate(c))return false;}
+        return true;
+    }
+    private void submitLoomGroup(){
+        if(loomDestroyed||loomCreating||loomStaged||loomAccepted||loomSource==null||loomSelection==null||loomTitle==null)return;
+        String title=loomTitle.getText().toString().trim();if(!validLoomTitle(title)){loomStatus=getString(R.string.LoomGroupInvalidTitle);updateLoomFinalView();return;}
+        loomDraftTitle=title;loomCreating=true;loomStatus=getString(R.string.LoomGroupCreating);updateLoomFinalView();
+        AndroidUtilities.hideKeyboard(loomTitle);loomSource.create(this,title,loomSelection.token);
+    }
+    private View createLoomFinalView(Context context){
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);actionBar.setTitle(getString(R.string.NewGroup));actionBar.setAllowOverlayTitle(true);
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick(){@Override public void onItemClick(int id){if(id==-1&&!loomCreating)finishFragment();}});
+        android.widget.ScrollView scroll=new android.widget.ScrollView(context);scroll.setFillViewport(true);ThemeBind.backgroundColor(scroll,Theme.key_windowBackgroundWhite);fragmentView=scroll;
+        android.widget.LinearLayout root=new android.widget.LinearLayout(context);root.setOrientation(android.widget.LinearLayout.VERTICAL);scroll.addView(root,new android.widget.ScrollView.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        android.widget.LinearLayout header=new android.widget.LinearLayout(context);header.setOrientation(android.widget.LinearLayout.HORIZONTAL);header.setGravity(android.view.Gravity.CENTER_VERTICAL);header.setPadding(dp(16),dp(16),dp(16),dp(16));
+        android.widget.ImageView picture=new android.widget.ImageView(context);avatarDrawable.setInfo("Loom group".hashCode(),getString(R.string.NewGroup),null);picture.setImageDrawable(avatarDrawable);header.addView(picture,new android.widget.LinearLayout.LayoutParams(dp(64),dp(64)));
+        loomTitle=new org.telegram.ui.Components.EditTextBoldCursor(context);loomTitle.setSingleLine(true);loomTitle.setHint(getString(R.string.LoomGroupTitle));loomTitle.setTextSize(18);loomTitle.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));loomTitle.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));loomTitle.setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));loomTitle.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});loomTitle.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE|android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);loomTitle.setText(loomDraftTitle);
+        android.widget.LinearLayout.LayoutParams titleParams=new android.widget.LinearLayout.LayoutParams(0,dp(58),1f);titleParams.setMarginStart(dp(14));header.addView(loomTitle,titleParams);root.addView(header,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        org.telegram.ui.Cells.GroupCreateSectionCell section=new org.telegram.ui.Cells.GroupCreateSectionCell(context);section.setText(getString(R.string.LoomGroupMembership));root.addView(section,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,40));
+        if(!loomSelection.solo()){
+            org.telegram.ui.Cells.GroupCreateUserCell member=org.telegram.ui.Cells.GroupCreateUserCell.forLoom(context,getResourceProvider());member.setLoomMember(loomSelection.address,loomSelection.displayName,loomSelection.address,true,false);member.setCheckBoxEnabled(false);root.addView(member,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,58));
+            android.widget.TextView identity=new android.widget.TextView(context);identity.setText(getString(R.string.LoomGroupDeviceFingerprint)+"\n"+loomSelection.deviceFingerprint);identity.setPadding(dp(16),dp(8),dp(16),dp(8));ThemeBind.textColor(identity,Theme.key_windowBackgroundWhiteGrayText);root.addView(identity,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        }else{
+            android.widget.TextView solo=new android.widget.TextView(context);solo.setText(getString(R.string.LoomGroupSoloSelected));solo.setPadding(dp(16),dp(12),dp(16),dp(12));ThemeBind.textColor(solo,Theme.key_windowBackgroundWhiteGrayText);root.addView(solo,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        }
+        loomStatusView=new android.widget.TextView(context);loomStatusView.setTextSize(14);loomStatusView.setPadding(dp(16),dp(12),dp(16),dp(12));ThemeBind.textColor(loomStatusView,Theme.key_windowBackgroundWhiteGrayText);loomStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(loomStatusView,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        loomCreateButton=new android.widget.Button(context);loomCreateButton.setText(getString(R.string.LoomGroupCreate));loomCreateButton.setOnClickListener(v->submitLoomGroup());root.addView(loomCreateButton,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        loomTitle.setOnEditorActionListener((v,action,event)->{if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){submitLoomGroup();return true;}return false;});
+        loomTitle.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){loomDraftTitle=s.toString();updateLoomFinalView();}public void afterTextChanged(android.text.Editable e){}});
+        updateLoomFinalView();return fragmentView;
+    }
+    private void updateLoomFinalView(){
+        if(loomTitle==null||loomCreateButton==null||loomStatusView==null)return;
+        boolean editable=!loomCreating&&!loomStaged&&!loomAccepted;loomTitle.setEnabled(editable);loomCreateButton.setEnabled(editable&&validLoomTitle(loomTitle.getText().toString().trim()));
+        CharSequence status=loomStatus;if(android.text.TextUtils.isEmpty(status))status=loomAccepted?getString(R.string.LoomGroupCreated):loomStaged?getString(R.string.LoomGroupPending):getString(R.string.LoomGroupCreateExplanation);
+        loomStatusView.setText(status);
+    }
+
     public GroupCreateFinalActivity(Bundle args) {
         super(args);
         chatType = args.getInt("chatType", ChatObject.CHAT_TYPE_CHAT);
@@ -145,6 +214,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomSource != null && loomSelection != null && super.onFragmentCreate();
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidCreated);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidFailCreate);
@@ -194,6 +264,9 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            loomDestroyed=true;loomSelection=null;loomDraftTitle="";if(loomTitle!=null)loomTitle.setText("");LoomGroupFinalSource source=loomSource;loomSource=null;super.onFragmentDestroy();if(source!=null)source.closed(this);return;
+        }
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateInterfaces);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.chatDidCreated);
@@ -211,6 +284,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) return;
         if (editText != null) {
             editText.onResume();
         }
@@ -224,6 +298,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
     @Override
     public void onPause() {
         super.onPause();
+        if (isLoomTransport()) return;
         if (editText != null) {
             editText.onPause();
         }
@@ -232,6 +307,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void dismissCurrentDialog() {
+        if (isLoomTransport()) { super.dismissCurrentDialog(); return; }
         if (imageUpdater.dismissCurrentDialog(visibleDialog)) {
             return;
         }
@@ -240,16 +316,24 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public boolean dismissDialogOnPause(Dialog dialog) {
+        if (isLoomTransport()) return super.dismissDialogOnPause(dialog);
         return imageUpdater.dismissDialogOnPause(dialog) && super.dismissDialogOnPause(dialog);
     }
 
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        if (isLoomTransport()) return;
         imageUpdater.onRequestPermissionsResultFragment(requestCode, permissions, grantResults);
     }
 
     @Override
+    public boolean canBeginSlide() {
+        return isLoomTransport() ? !loomCreating : super.canBeginSlide();
+    }
+
+    @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return !loomCreating && super.onBackPressed(invoked);
         if (editText != null && editText.isPopupShowing()) {
             if (invoked) editText.hidePopup(true);
             return false;
@@ -320,6 +404,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomFinalView(context);
         if (editText != null) {
             editText.onDestroy();
         }
@@ -738,6 +823,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public String getInitialSearchString() {
+        if (isLoomTransport()) return loomDraftTitle;
         return editText.getText().toString();
     }
 
@@ -804,11 +890,13 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (isLoomTransport()) return;
         imageUpdater.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
     public void saveSelfArgs(Bundle args) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null && imageUpdater.currentPicturePath != null) {
             args.putString("path", imageUpdater.currentPicturePath);
         }
@@ -822,6 +910,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void restoreSelfArgs(Bundle args) {
+        if (isLoomTransport()) return;
         if (imageUpdater != null) {
             imageUpdater.currentPicturePath = args.getString("path");
         }
@@ -837,6 +926,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        if (isLoomTransport()) return;
         if (isOpen) {
             editText.openKeyboard();
         }
@@ -1065,6 +1155,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return new ArrayList<>();
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
@@ -1092,6 +1183,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) { super.onThemeColorsChanged(); return; }
         try {
             super.onThemeColorsChanged();
             // editTextContainer background: ThemeBind.fillBackground at creation

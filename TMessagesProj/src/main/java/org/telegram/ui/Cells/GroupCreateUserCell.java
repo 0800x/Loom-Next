@@ -60,6 +60,8 @@ import org.telegram.ui.Components.Premium.PremiumGradient;
 public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable {
 
     private BackupImageView avatarImageView;
+    private android.widget.ImageView loomAvatar;
+    private boolean loomPresentation;
     private SimpleTextView nameTextView;
     private SimpleTextView statusTextView;
     private CheckBox2 checkBox;
@@ -133,8 +135,17 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
         this(context, checkBoxType, pad, selfAsSaved, false, null);
     }
 
+    public static GroupCreateUserCell forLoom(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new GroupCreateUserCell(context, 1, 0, false, false, resourcesProvider, true);
+    }
+
     public GroupCreateUserCell(Context context, int checkBoxType, int pad, boolean selfAsSaved, boolean forCall, Theme.ResourcesProvider resourcesProvider) {
+        this(context, checkBoxType, pad, selfAsSaved, forCall, resourcesProvider, false);
+    }
+
+    private GroupCreateUserCell(Context context, int checkBoxType, int pad, boolean selfAsSaved, boolean forCall, Theme.ResourcesProvider resourcesProvider, boolean loomPresentation) {
         super(context);
+        this.loomPresentation = loomPresentation;
         this.resourcesProvider = resourcesProvider;
         this.checkBoxType = checkBoxType;
         forceDarkTheme = forCall;
@@ -144,18 +155,24 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
         showSelfAsSaved = selfAsSaved;
         avatarDrawable = new AvatarDrawable();
 
+        if (loomPresentation) {
+            loomAvatar = new android.widget.ImageView(context);
+            loomAvatar.setImageDrawable(avatarDrawable);
+            addView(loomAvatar, LayoutHelper.createFrame(46, 46, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 0 : (13 + padding), 6, LocaleController.isRTL ? (13 + padding) : 0, 0));
+        } else {
         avatarImageView = new BackupImageView(context);
         avatarImageView.setRoundRadius(AndroidUtilities.dp(24));
         addView(avatarImageView, LayoutHelper.createFrame(46, 46, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 0 : (13 + padding), 6, LocaleController.isRTL ? (13 + padding) : 0, 0));
 
+        }
         nameTextView = new SimpleTextView(context) {
             @Override
             public boolean setText(CharSequence value, boolean force) {
-                value = Emoji.replaceEmoji(value, getPaint().getFontMetricsInt(), false);
+                if (!loomPresentation) value = Emoji.replaceEmoji(value, getPaint().getFontMetricsInt(), false);
                 return super.setText(value, force);
             }
         };
-        NotificationCenter.listenEmojiLoading(nameTextView);
+        if (!loomPresentation) NotificationCenter.listenEmojiLoading(nameTextView);
         ThemeBind.textColor(nameTextView, forceDarkTheme ? Theme.key_voipgroup_nameText : Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         nameTextView.setTypeface(AndroidUtilities.bold());
         nameTextView.setTextSize(16);
@@ -182,12 +199,29 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
         setWillNotDraw(false);
     }
 
+    /** Local verified presentation only: no Telegram TL peer, ImageReceiver, contacts or premium lookup. */
+    public void setLoomMember(String address, String name, String status, boolean selected, boolean divider) {
+        if (!loomPresentation || address == null || name == null || status == null) throw new IllegalStateException("Loom group presentation required");
+        currentName = name.isEmpty() ? address : name;
+        currentStatus = status;
+        nameTextView.setText(currentName);
+        statusTextView.setText(currentStatus);
+        statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+        avatarDrawable.setInfo(address.hashCode(), currentName.toString(), null);
+        loomAvatar.invalidate();
+        setChecked(selected, false);
+        drawDivider = divider;
+        setContentDescription(currentName + ", " + currentStatus);
+        invalidate();
+    }
+
     public void setObject(TLObject object, CharSequence name, CharSequence status, boolean drawDivider) {
         setObject(object, name, status);
         this.drawDivider = drawDivider;
     }
 
     public void setObject(Object object, CharSequence name, CharSequence status) {
+        if (loomPresentation) throw new IllegalStateException("No Telegram peer in Loom group cell");
         currentObject = object;
         currentStatus = status;
         currentName = name;
@@ -332,10 +366,12 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
     }
 
     public void recycle() {
+        if (loomPresentation) return;
         avatarImageView.getImageReceiver().cancelLoadImage();
     }
 
     public void update(int mask) {
+        if (loomPresentation) return;
         if (currentObject == null || currentPremium || currentMiniapps) {
             return;
         }
@@ -632,6 +668,7 @@ public class GroupCreateUserCell extends FrameLayout implements Theme.Colorable 
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (loomPresentation) { info.setCheckable(true); info.setChecked(isChecked()); return; }
         if (isChecked()) {
             info.setCheckable(true);
             info.setChecked(true);

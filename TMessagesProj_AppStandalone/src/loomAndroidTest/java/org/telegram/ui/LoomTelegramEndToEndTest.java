@@ -89,7 +89,7 @@ public class LoomTelegramEndToEndTest {
     private static final String PEER_NAME="CI Loom Peer";
     private static final String OUTGOING="سلام از صفحه گفتگوی واقعی 🌱";
     private static final String INCOMING="پیام برگشتی از نود واقعی ✅";
-    private static ViewInteraction waitFor(org.hamcrest.Matcher<View> match,boolean enabled)throws Exception{
+    static ViewInteraction waitFor(org.hamcrest.Matcher<View> match,boolean enabled)throws Exception{
         long deadline=System.currentTimeMillis()+90000;Throwable last=null;
         do{try{
             ViewInteraction v=onView(org.hamcrest.Matchers.allOf(match,isDisplayed()));
@@ -97,11 +97,11 @@ public class LoomTelegramEndToEndTest {
         }catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}}while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Expected actual Telegram UI control did not appear",last);
     }
-    private static ViewInteraction visible(org.hamcrest.Matcher<View> match)throws Exception{return waitFor(match,false);}
-    private static ViewInteraction dialogPositive(int label)throws Exception{
+    static ViewInteraction visible(org.hamcrest.Matcher<View> match)throws Exception{return waitFor(match,false);}
+    static ViewInteraction dialogPositive(int label)throws Exception{
         return waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button1),withText(label)),true);
     }
-    private static void fill(int hint,String value)throws Exception{
+    static void fill(int hint,String value)throws Exception{
         long deadline=System.currentTimeMillis()+90000;Throwable last=null;
         do{try{
             ViewInteraction field=onView(withHint(hint));
@@ -111,7 +111,7 @@ public class LoomTelegramEndToEndTest {
         }catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}}while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Expected Loom field was not available",last);
     }
-    private static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
+    static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
     private static String recoveryWords()throws Exception{
         AtomicReference<String> content=new AtomicReference<>();
         visible(withText(startsWith("1. "))).perform(new ViewAction(){
@@ -460,7 +460,7 @@ public class LoomTelegramEndToEndTest {
             Arrays.fill(source,(byte)0);
         }
     }
-    private static void fragment(ActivityScenario<LaunchActivity> app,Class<?> expected)throws Exception{
+    static void fragment(ActivityScenario<LaunchActivity> app,Class<?> expected)throws Exception{
         long deadline=System.currentTimeMillis()+90000;
         do{
             AtomicReference<Class<?>> actual=new AtomicReference<>();

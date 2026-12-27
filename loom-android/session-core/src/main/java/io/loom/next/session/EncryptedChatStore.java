@@ -58,6 +58,22 @@ final class EncryptedChatStore {
         while(keys.hasNext())result.add(new JSONObject(x.getJSONObject(keys.next()).toString()));
         return result;
     }
+    /** Narrow, read-only verified contact root projection. Does not instantiate a chat store,
+     * create a missing vault, update direct history/cursor or expose message contents to groups. */
+    static final class ConfirmedIdentityPin {
+        final String address,identityId,publicKey,nodeId;
+        private ConfirmedIdentityPin(String a,String i,String p,String n){address=a;identityId=i;publicKey=p;nodeId=n;}
+        void require(ChatApi.Peer peer){if(!address.equals(peer.address)||!nodeId.equals(peer.nodeId))throw new SecurityException("Confirmed contact moved nodes or addresses");peer.requirePin(identityId,publicKey);}
+    }
+    static ConfirmedIdentityPin confirmedIdentityPin(Context context,AccountApi.Session session,String address)throws Exception{
+        KeystoreVault vault=new KeystoreVault(context,namespace(session.deviceId),"LoomNextChatVault-v1:"+session.deviceId,4*1024*1024);byte[] bytes=vault.load();if(bytes==null)return null;
+        try{JSONObject record=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+            if(record.getInt("version")!=1||!session.nodeId.equals(record.getString("node"))||!session.accountId.equals(record.getString("account"))||!session.deviceId.equals(record.getString("device"))||!session.identityId.equals(record.getString("identity")))throw new SecurityException("Direct pins belong to another account/device");
+            JSONObject pin=record.getJSONObject("pins").optJSONObject(key(address));if(pin==null)return null;
+            if(!address.equals(pin.getString("address"))||!session.nodeId.equals(pin.getString("node")))throw new SecurityException("Direct contact pin mismatch");
+            return new ConfirmedIdentityPin(address,pin.getString("identity"),pin.getString("publicKey"),pin.getString("node"));
+        }finally{Arrays.fill(bytes,(byte)0);}
+    }
     String cursor(){return root.isNull("cursor")?null:root.optString("cursor",null);}
     JSONObject pinFor(String address)throws JSONException{
         JSONObject p=root.getJSONObject("pins").optJSONObject(key(address));return p==null?null:new JSONObject(p.toString());

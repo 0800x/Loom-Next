@@ -55,4 +55,12 @@ if (gradle.startParameter.projectProperties.get('loomNative') == 'true') {
     project(':node-identity').projectDir = file('loom-android/node-identity')
     project(':device-auth').projectDir = file('loom-android/device-auth')
     project(':session-core').projectDir = file('loom-android/session-core')
+    // Explicit isolated group candidate only; default genuine build remains unchanged.
+    if (gradle.startParameter.projectProperties.get('loomGroupsCandidate') == 'true') {
+        include ':mls-native', ':group-session'
+        project(':mls-native').projectDir = file('loom-android/mls-native')
+        project(':group-session').projectDir = file('loom-android/group-session')
+    }
+} else if (gradle.startParameter.projectProperties.get('loomGroupsCandidate') == 'true') {
+    throw new GradleException('loomGroupsCandidate requires loomNative; never link into Telegram variants')
 }

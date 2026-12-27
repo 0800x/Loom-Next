@@ -2798,6 +2798,10 @@ public class ChatActivity extends BaseFragment implements
         public final LoomReplyRow reply;
         public final LoomDeliveryState deliveryState;
         public final LoomAudioRow audio;
+        /** Group author is a verified Loom address, never a Telegram ID or remotely invented display user. */
+        public final boolean group;
+        public final String senderAddress, senderDisplayName;
+        public final long groupSequence;
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus) {
             this(id, text, epochMillis, outgoing, deliveryStatus, null, false, null);
         }
@@ -2814,8 +2818,23 @@ public class ChatActivity extends BaseFragment implements
         }
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio) {
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0);
+        }
+        /** Group text only. Sequence from authenticated MLS event/outbox, not a made-up timestamp. */
+        public static LoomMessageRow forGroup(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
+                                              LoomDeliveryState deliveryState, String senderAddress, String senderDisplayName, long groupSequence) {
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, null, false, null, deliveryState, null,
+                    true, senderAddress, senderDisplayName, groupSequence);
+        }
+        private LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
+                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
+                               boolean group, String senderAddress, String senderDisplayName, long groupSequence) {
             if (id == null || id.isEmpty() || text == null || deliveryState == null) throw new IllegalArgumentException("Invalid real Loom message");
-            this.id = id; this.text = text; this.epochMillis = epochMillis; this.outgoing = outgoing;
+            this.id = id; this.text = text; this.epochMillis = epochMillis > 0 && epochMillis / 1000L <= Integer.MAX_VALUE ? epochMillis : 0; this.outgoing = outgoing;
+            this.group = group;
+            this.senderAddress = group ? safeLoomAuthorAddress(senderAddress) : null;
+            this.senderDisplayName = this.senderAddress != null ? safeLoomAuthorName(senderDisplayName) : null;
+            this.groupSequence = group && groupSequence > 0 ? groupSequence : 0;
             this.deliveryStatus = deliveryStatus == null ? "" : deliveryStatus.toString();
             this.attachment = attachment; this.canReply = canReply; this.reply = reply;
             this.deliveryState = outgoing ? deliveryState : LoomDeliveryState.NONE;
@@ -2824,8 +2843,36 @@ public class ChatActivity extends BaseFragment implements
                 throw new IllegalArgumentException("Audio cannot be a photo");
         }
         LoomMessageRow withAudio(LoomAudioRow value) {
-            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value);
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence);
         }
+    }
+
+    private static boolean forbiddenLoomAuthorChar(char c) {
+        return Character.isISOControl(c) || c == 0x2028 || c == 0x2029
+                || Character.getType(c) == Character.FORMAT && c != 0x200c && c != 0x200d;
+    }
+    private static String safeLoomAuthorAddress(String value) {
+        // Never normalize a key into another identity. Unsafe/unavailable projections are not grouped.
+        if (value == null || value.isEmpty() || value.length() > 320) return null;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (forbiddenLoomAuthorChar(c) || Character.getType(c) == Character.FORMAT || Character.isWhitespace(c) || Character.isSpaceChar(c)) return null;
+            if (Character.isHighSurrogate(c)) { if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(++i))) return null; }
+            else if (Character.isLowSurrogate(c)) return null;
+        }
+        return value;
+    }
+    private static String safeLoomAuthorName(String value) {
+        if (value == null) return null;
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < value.length() && safe.length() < 120; i++) {
+            char c=value.charAt(i);
+            if (forbiddenLoomAuthorChar(c)) continue;
+            if (Character.isHighSurrogate(c)) {
+                if (i+1 < value.length() && Character.isLowSurrogate(value.charAt(i+1)) && safe.length() < 119) safe.append(c).append(value.charAt(++i));
+            } else if (!Character.isLowSurrogate(c)) safe.append(c);
+        }
+        String result=safe.toString().trim();return result.isEmpty()?null:result;
     }
 
     private LoomChatSource loomChatSource;
@@ -2880,10 +2927,16 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean loomAdjacent(LoomMessageRow a, LoomMessageRow b, int day, int otherDay) {
-        // Original normal ChatActivityAdapter groups same-author/direction messages within 5 minutes.
-        // Direct conversations have exactly one authenticated peer and own side. Never group across days.
-        return a != null && b != null && day != 0 && day == otherDay && a.outgoing == b.outgoing
-                && Math.abs(a.epochMillis - b.epochMillis) <= 5 * 60 * 1000L;
+        // Direct chats have one authenticated peer; MLS groups may have many authors.
+        // No date means no time adjacency inference. Unknown, different authors never share a group bubble.
+        return loomCanGroupAdjacent(a, b, day, otherDay);
+    }
+
+    static boolean loomCanGroupAdjacent(LoomMessageRow a, LoomMessageRow b, int day, int otherDay) {
+        if (a == null || b == null || a.epochMillis <= 0 || b.epochMillis <= 0 || day == 0 || day != otherDay || a.outgoing != b.outgoing || a.group != b.group) return false;
+        if (a.group && (a.senderAddress == null || !a.senderAddress.equals(b.senderAddress)
+                || a.groupSequence == 0 || b.groupSequence == 0)) return false;
+        return Math.abs(a.epochMillis - b.epochMillis) <= 5 * 60 * 1000L;
     }
 
     private void rebuildLoomRenderedRows() {
@@ -3119,6 +3172,7 @@ public class ChatActivity extends BaseFragment implements
             View first = loomChatManager == null || previous < 0 ? null : loomChatManager.findViewByPosition(previous);
             int top = first == null ? 0 : first.getTop();
             loomChatRows.clear();
+            // The coordinator owns chronological MLS sequence and pending-tail order. Never sort these rows by epoch.
             loomChatRows.addAll(rows);
             rebuildLoomRenderedRows();
             if (loomReplyDraft != null && loomPendingReplyTarget == null) {
@@ -40069,6 +40123,7 @@ public class ChatActivity extends BaseFragment implements
                         loomChatSource.seekAudio(ChatActivity.this, loomConversationId(), current.id, progress);
                 } : null);
                 cell.setLoomPresentationState(row.deliveryState, rendered.pinnedTop, rendered.pinnedBottom);
+                cell.setLoomGroupSender(row, !rendered.pinnedTop);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
                 cell.setOnLongClickListener(null);

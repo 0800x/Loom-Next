@@ -60,8 +60,8 @@ public final class MlsCustody implements AutoCloseable {
         public void close(){Arrays.fill(body,(byte)0);if(payload!=null)Arrays.fill(payload,(byte)0);}
     }
     public static final class HistoryRow {
-        public final long sequence; public final byte[] payload;
-        private HistoryRow(long n,byte[] p){sequence=n;payload=p;}
+        public final long sequence,serverCreatedAtMillis; public final byte[] payload;
+        private HistoryRow(long n,byte[] p,long serverTime){sequence=n;payload=p;serverCreatedAtMillis=serverTime;}
     }
     private final Scope scope; private final ScopeGuard guard; private final String alias;
     private final RandomAccessFile lockFile; private final FileLock lock; private final SQLiteDatabase db;
@@ -96,7 +96,7 @@ public final class MlsCustody implements AutoCloseable {
             db.execSQL("PRAGMA synchronous=FULL");try(Cursor c=db.rawQuery("PRAGMA busy_timeout=5000",null)){if(!c.moveToFirst()||c.getInt(0)!=5000)throw fail();}
             try(Cursor c=db.rawQuery("PRAGMA journal_mode",null)){if(!c.moveToFirst()||!"wal".equalsIgnoreCase(c.getString(0)))throw fail();}
             try(Cursor c=db.rawQuery("PRAGMA synchronous",null)){if(!c.moveToFirst()||c.getInt(0)!=2)throw fail();}
-            int schema=db.getVersion();if(schema!=0&&schema!=1)throw fail();
+            int schema=db.getVersion();if(schema!=0&&schema!=1&&schema!=2)throw fail();
             if(schema==0){if(existed||ks.containsAlias(alias))throw fail();schema();}
             Key existing=ks.getKey(alias,null);
             byte[] wrapped=blob("SELECT wrapped FROM device WHERE singleton=1",null);
@@ -110,7 +110,7 @@ public final class MlsCustody implements AutoCloseable {
             }else{
                 if(!(existing instanceof SecretKey))throw fail();wrap=(SecretKey)existing;secret=unprotect("native-key",wrapped,32);if(secret.length!=32)throw fail();
             }
-            nativeKey=secret;readSnapshot();check();
+            nativeKey=secret;readSnapshot();check();if(schema==1)migrateTimes();
         }catch(Exception e){if(secret!=null)Arrays.fill(secret,(byte)0);if(opened!=null)opened.close();if(acquired!=null)acquired.release();lockFile.close();throw e;}
     }
     private void schema(){db.beginTransaction();try{
@@ -121,8 +121,18 @@ public final class MlsCustody implements AutoCloseable {
         db.execSQL("CREATE TABLE history(group_id TEXT NOT NULL,sequence INTEGER NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(group_id,sequence))");
         db.execSQL("CREATE TABLE failed(id TEXT PRIMARY KEY,group_id TEXT NOT NULL,payload BLOB)");
         db.execSQL("CREATE TABLE reads(group_id TEXT PRIMARY KEY,sequence INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE history_time(group_id TEXT NOT NULL,sequence INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(group_id,sequence))");
         db.execSQL("CREATE TABLE quarantine(group_id TEXT NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(group_id,sequence))");
-        db.setVersion(1);db.setTransactionSuccessful();
+        db.setVersion(2);db.setTransactionSuccessful();
+    }finally{db.endTransaction();}}
+    /** Version 1 had no server time: preserve existing history, leave unknown timestamps absent. */
+    private void migrateTimes()throws Exception{db.beginTransaction();try{
+        db.execSQL("CREATE TABLE history_time(group_id TEXT NOT NULL,sequence INTEGER NOT NULL,value BLOB NOT NULL,PRIMARY KEY(group_id,sequence))");
+        // Pre-feature v1 encrypted failed drafts used operation-only AAD. Authenticate and
+        // rewrap preserving the existing local group association, no plaintext ever enters SQL.
+        List<String> failedIds=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM failed WHERE payload IS NOT NULL LIMIT 4097",null)){while(c.moveToNext()){if(failedIds.size()>=4096)throw fail();failedIds.add(id(c.getString(0)));}}
+        for(String operation:failedIds){String group;byte[] protectedPayload;try(Cursor c=db.rawQuery("SELECT group_id,payload FROM failed WHERE id=?",new String[]{operation})){if(!c.moveToFirst()||c.isNull(1))throw fail();group=id(c.getString(0));protectedPayload=c.getBlob(1);}byte[] clear=unprotect("failed:"+operation,protectedPayload,MAX_RECORD);try{ContentValues values=new ContentValues();values.put("payload",protect("failed:"+group+":"+operation,clear));if(db.update("failed",values,"id=? AND group_id=?",new String[]{operation,group})!=1)throw fail();}finally{Arrays.fill(clear,(byte)0);}}
+        db.setVersion(2);db.setTransactionSuccessful();
     }finally{db.endTransaction();}}
     private void checkLease(){if(closed||Thread.currentThread()!=worker||!lock.isValid())throw fail();}
     private void check(){checkLease();if(!guard.isCurrent(scope))throw fail();}
@@ -223,7 +233,7 @@ public final class MlsCustody implements AutoCloseable {
         try(Cursor c=db.rawQuery("SELECT checkpoint_generation,checkpoint FROM outbox WHERE id=?",new String[]{item.id})){if(!c.moveToFirst()||c.isNull(0)||c.isNull(1))throw fail();long g=c.getLong(0);if(g<=0||g>=base.generation)throw fail();byte[] checkpoint=unprotect("checkpoint:"+item.id+":"+g,c.getBlob(1),MAX_STATE);remove(item);write(base,g,checkpoint);}
     });}
     public void rejectMessage(Snapshot base,Outbox item,int httpStatus,String code)throws Exception{transaction(()->{
-        expect(base);exact(item);if(item.kind!=Kind.MESSAGE||httpStatus!=409||!"group_epoch_conflict".equals(code))throw fail();db.execSQL("INSERT INTO failed VALUES(?,?,?)",new Object[]{item.id,item.groupId,item.payload==null?null:protect("failed:"+item.id,item.payload)});remove(item);write(base,base.generation,base.state);
+        expect(base);exact(item);if(item.kind!=Kind.MESSAGE||httpStatus!=409||!"group_epoch_conflict".equals(code))throw fail();db.execSQL("INSERT INTO failed VALUES(?,?,?)",new Object[]{item.id,item.groupId,item.payload==null?null:protect("failed:"+item.groupId+":"+item.id,item.payload)});remove(item);write(base,base.generation,base.state);
     });}
     /** Only a confirmed expired publication may be removed; key-package private state never rewinds. */
     public void rejectExpiredPackage(Snapshot base,Outbox item,int status,String safeCode,long nowMillis)throws Exception{transaction(()->{
@@ -231,28 +241,40 @@ public final class MlsCustody implements AutoCloseable {
         String expiry=json(item.body).getString("expiresAt");java.text.SimpleDateFormat format=new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);format.setTimeZone(TimeZone.getTimeZone("UTC"));format.setLenient(false);Date time=format.parse(expiry);
         if(time==null||!format.format(time).equals(expiry)||time.getTime()>nowMillis)throw fail();remove(item);write(base,base.generation,base.state);
     });}
-    public byte[] failedPayload(String operationId)throws Exception{check();byte[] b=blob("SELECT payload FROM failed WHERE id=?",new String[]{id(operationId)});return b==null?null:unprotect("failed:"+operationId,b,MAX_RECORD);}
+    public byte[] failedPayload(String operationId)throws Exception{check();try(Cursor c=db.rawQuery("SELECT group_id,payload FROM failed WHERE id=?",new String[]{id(operationId)})){return !c.moveToFirst()||c.isNull(1)?null:unprotect("failed:"+id(c.getString(0))+":"+operationId,c.getBlob(1),MAX_RECORD);}}
     public long readSequence(String group){check();return count("SELECT COALESCE(MAX(sequence),0) FROM reads WHERE group_id=?",new String[]{id(group)});}
     private void history(String group,long sequence,byte[] data)throws Exception{db.execSQL("INSERT INTO history VALUES(?,?,?)",new Object[]{id(group),sequence,protect("history:"+group+":"+sequence,bounded(data,MAX_RECORD,false))});}
     /** No cursor advance upon unauthenticated failure or quarantine. Initial authenticated Welcome can be >1. */
-    public void apply(Snapshot base,Candidate next,String group,long sequence,boolean welcome,byte[] verifiedCatalogue,byte[] localPayload)throws Exception{transaction(()->{
+    public void apply(Snapshot base,Candidate next,String group,long sequence,boolean welcome,byte[] verifiedCatalogue,byte[] localPayload)throws Exception{apply(base,next,group,sequence,welcome,verifiedCatalogue,localPayload,0);}
+    public void apply(Snapshot base,Candidate next,String group,long sequence,boolean welcome,byte[] verifiedCatalogue,byte[] localPayload,long serverCreatedAtMillis)throws Exception{transaction(()->{
         candidate(base,next);if(!group.equals(next.group)||!(welcome?next.operation.equals("join"):next.operation.equals("receive")))throw fail();long current=cursor(group);if(pendingCommit()||sequence<1||(welcome?(current!=0||catalogue(group)!=null):sequence!=current+1||current==0))throw fail();
         JSONObject state=json(verifiedCatalogue);if(!group.equals(state.getString("id")))throw fail();
         if(welcome){if(state.getLong("epoch")!=next.result.getLong("epoch")||state.getLong("sequence")!=sequence)throw fail();}
         else if(next.result.has("Commit")){if(state.getLong("epoch")!=next.result.getJSONObject("Commit").getLong("epoch")||state.getLong("sequence")!=sequence||localPayload!=null)throw fail();}
         else if(next.result.has("Application")){if(!MessageDigest.isEqual(catalogue(group),verifiedCatalogue))throw fail();}
-        else throw fail();catalogue(group,sequence,verifiedCatalogue);if(localPayload!=null)history(group,sequence,localPayload);write(base,next.generation,next.state);
+        else throw fail();catalogue(group,sequence,verifiedCatalogue);if(localPayload!=null){history(group,sequence,localPayload);storeTime(group,sequence,serverCreatedAtMillis);}else if(serverCreatedAtMillis!=0)throw fail();write(base,next.generation,next.state);
     });}
     /** Caller compares full own-commit state and message operation ID against authenticated expected own receipt. */
     public byte[] ownCommitState(String group,long sequence)throws Exception{check();try(Cursor c=db.rawQuery("SELECT operation,state FROM own WHERE group_id=? AND sequence=?",new String[]{id(group),Long.toString(sequence)})){if(!c.moveToFirst()||c.isNull(1))return null;byte[] own=unprotect("own:"+group+":"+sequence+":"+c.getString(0),c.getBlob(1),MAX_RECORD);return own.length==0?null:own;}}
     private byte[] wireDigest(Outbox item)throws Exception{return MessageDigest.getInstance("SHA-256").digest(android.util.Base64.decode(json(item.body).getString(item.kind==Kind.MESSAGE?"ciphertext":"commit"),android.util.Base64.NO_WRAP));}
     public boolean owns(String group,long sequence)throws Exception{check();try(Cursor c=db.rawQuery("SELECT operation,wire_hash FROM own WHERE group_id=? AND sequence=?",new String[]{id(group),Long.toString(sequence)})){if(!c.moveToFirst())return false;return unprotect("own-wire:"+group+":"+sequence+":"+c.getString(0),c.getBlob(1),32).length==32;}}
-    public void echo(Snapshot base,String group,long sequence,String operation,byte[] verifiedCatalogue,byte[] observedTls)throws Exception{transaction(()->{
-        expect(base);if(pendingCommit()||sequence!=cursor(group)+1)throw fail();try(Cursor c=db.rawQuery("SELECT operation,state,wire_hash FROM own WHERE group_id=? AND sequence=?",new String[]{id(group),Long.toString(sequence)})){if(!c.moveToFirst())throw fail();if(c.isNull(1)||observedTls==null||!MessageDigest.isEqual(unprotect("own-wire:"+group+":"+sequence+":"+c.getString(0),c.getBlob(2),32),MessageDigest.getInstance("SHA-256").digest(observedTls)))throw fail();byte[] expected=unprotect("own:"+group+":"+sequence+":"+c.getString(0),c.getBlob(1),MAX_RECORD);if(expected.length==0){if(!c.getString(0).equals(operation)||!MessageDigest.isEqual(catalogue(group),verifiedCatalogue))throw fail();}else{if(operation!=null&&!c.getString(0).equals(operation))throw fail();if(!MessageDigest.isEqual(expected,verifiedCatalogue))throw fail();}}
+    public void echo(Snapshot base,String group,long sequence,String operation,byte[] verifiedCatalogue,byte[] observedTls)throws Exception{echo(base,group,sequence,operation,verifiedCatalogue,observedTls,0);}
+    public void echo(Snapshot base,String group,long sequence,String operation,byte[] verifiedCatalogue,byte[] observedTls,long serverCreatedAtMillis)throws Exception{transaction(()->{
+        expect(base);if(pendingCommit()||sequence!=cursor(group)+1)throw fail();try(Cursor c=db.rawQuery("SELECT operation,state,wire_hash FROM own WHERE group_id=? AND sequence=?",new String[]{id(group),Long.toString(sequence)})){if(!c.moveToFirst())throw fail();if(c.isNull(1)||observedTls==null||!MessageDigest.isEqual(unprotect("own-wire:"+group+":"+sequence+":"+c.getString(0),c.getBlob(2),32),MessageDigest.getInstance("SHA-256").digest(observedTls)))throw fail();byte[] expected=unprotect("own:"+group+":"+sequence+":"+c.getString(0),c.getBlob(1),MAX_RECORD);if(expected.length==0){if(!c.getString(0).equals(operation)||!MessageDigest.isEqual(catalogue(group),verifiedCatalogue))throw fail();storeTime(group,sequence,serverCreatedAtMillis);}else{if(serverCreatedAtMillis!=0)throw fail();if(operation!=null&&!c.getString(0).equals(operation))throw fail();if(!MessageDigest.isEqual(expected,verifiedCatalogue))throw fail();}}
         catalogue(group,sequence,verifiedCatalogue);write(base,base.generation,base.state);
     });}
     public void quarantine(String group,long sequence)throws Exception{transaction(()->{if(sequence!=cursor(group)+1)throw fail();db.execSQL("INSERT OR IGNORE INTO quarantine VALUES(?,?)",new Object[]{id(group),sequence});});}
     public void markRead(String group,long through)throws Exception{transaction(()->{if(through<1||through>cursor(group))throw fail();long old=count("SELECT COALESCE(MAX(sequence),0) FROM reads WHERE group_id=?",new String[]{id(group)});if(through>=old)db.execSQL("INSERT OR REPLACE INTO reads VALUES(?,?)",new Object[]{group,through});});}
-    public List<HistoryRow> history(String group,long after,int limit)throws Exception{check();if(limit<1||limit>100)throw bad();List<HistoryRow> rows=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT sequence,payload FROM history WHERE group_id=? AND sequence>? ORDER BY sequence LIMIT ?",new String[]{id(group),Long.toString(after),Integer.toString(limit)})){while(c.moveToNext()){long n=c.getLong(0);rows.add(new HistoryRow(n,unprotect("history:"+group+":"+n,c.getBlob(1),MAX_RECORD)));}}return rows;}
+    private void storeTime(String group,long seq,long time)throws Exception{if(time==0)return;if(time<0||count("SELECT COUNT(*) FROM history WHERE group_id=? AND sequence=?",new String[]{id(group),Long.toString(seq)})!=1)throw fail();db.execSQL("INSERT INTO history_time VALUES(?,?,?)",new Object[]{group,seq,protect("history-time:"+group+":"+seq,java.nio.ByteBuffer.allocate(8).putLong(time).array())});}
+    private HistoryRow readHistoryRow(String group,Cursor c)throws Exception{long seq=c.getLong(0);long time=0;if(!c.isNull(2)){byte[] t=unprotect("history-time:"+group+":"+seq,c.getBlob(2),8);if(t.length!=8||(time=java.nio.ByteBuffer.wrap(t).getLong())<=0)throw fail();}return new HistoryRow(seq,unprotect("history:"+group+":"+seq,c.getBlob(1),MAX_RECORD),time);}
+    public List<HistoryRow> history(String group,long after,int limit)throws Exception{check();if(limit<1||limit>100)throw bad();List<HistoryRow> rows=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT h.sequence,h.payload,t.value FROM history h LEFT JOIN history_time t ON h.group_id=t.group_id AND h.sequence=t.sequence WHERE h.group_id=? AND h.sequence>? ORDER BY h.sequence LIMIT ?",new String[]{id(group),Long.toString(after),Integer.toString(limit)})){while(c.moveToNext())rows.add(readHistoryRow(group,c));}return rows;}
+    /** Native membership already accepted, but the verified own Commit echo has not yet advanced the local catalogue. */
+    public boolean awaitingMembershipEcho(String group)throws Exception{check();long after=cursor(group);try(Cursor c=db.rawQuery("SELECT sequence,operation,state FROM own WHERE group_id=? AND sequence>? ORDER BY sequence LIMIT 257",new String[]{id(group),Long.toString(after)})){int seen=0;while(c.moveToNext()){if(++seen>256)throw fail();long seq=c.getLong(0);String operation=id(c.getString(1));byte[] state=unprotect("own:"+group+":"+seq+":"+operation,c.getBlob(2),MAX_RECORD);if(state.length!=0)return true;}return false;}}
+    /** Read-only authenticated catalogue/history projections, separate from direct-chat storage. */
+    public List<String> catalogueIds()throws Exception{check();readSnapshot();List<String> ids=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id FROM catalogue ORDER BY id LIMIT 4097",null)){while(c.moveToNext()){if(ids.size()>=4096)throw fail();String group=id(c.getString(0));catalogue(group);ids.add(group);}}return Collections.unmodifiableList(ids);}
+    public List<HistoryRow> historyTail(String group,int limit)throws Exception{check();if(limit<1||limit>100)throw bad();List<HistoryRow> rows=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT h.sequence,h.payload,t.value FROM history h LEFT JOIN history_time t ON h.group_id=t.group_id AND h.sequence=t.sequence WHERE h.group_id=? ORDER BY h.sequence DESC LIMIT ?",new String[]{id(group),Integer.toString(limit)})){while(c.moveToNext())rows.add(readHistoryRow(group,c));}Collections.reverse(rows);return rows;}
+    public long historyCountAfter(String group,long sequence){check();return count("SELECT COUNT(*) FROM history WHERE group_id=? AND sequence>?",new String[]{id(group),Long.toString(sequence)});}
+    public static final class FailedRow {public final String operationId;public final byte[] payload;private FailedRow(String id,byte[] p){operationId=id;payload=p;}}
+    public List<FailedRow> failedRows(String group,int limit)throws Exception{check();if(limit<1||limit>100)throw bad();List<FailedRow> rows=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id,payload FROM failed WHERE group_id=? ORDER BY rowid DESC LIMIT ?",new String[]{id(group),Integer.toString(limit)})){while(c.moveToNext()){String k=id(c.getString(0));if(!c.isNull(1))rows.add(new FailedRow(k,unprotect("failed:"+group+":"+k,c.getBlob(1),MAX_RECORD)));}}Collections.reverse(rows);return rows;}
     public void close()throws IOException{checkLease();closed=true;Arrays.fill(nativeKey,(byte)0);try{db.close();}finally{try{lock.release();}finally{lockFile.close();}}}
 }

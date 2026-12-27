@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomGroupSelectMember">انتخاب دستگاه تأییدشدهٔ عضو</string>
+    <string name="LoomGroupCheckingDevices">در حال بررسی مخاطبان و دستگاه‌های تأییدشده…</string>
+    <string name="LoomGroupConfirmDevice">تأیید دستگاه عضو</string>
+    <string name="LoomGroupCompareDevice">هر دو اثرانگشت را از طریق یک راه ارتباطی مستقل و مطمئن با عضو مقایسه کنید. فقط در صورت تطابق کامل تأیید کنید.</string>
+    <string name="LoomGroupIdentityFingerprint">اثرانگشت هویت</string>
+    <string name="LoomGroupDeviceFingerprint">اثرانگشت دستگاه</string>
+    <string name="LoomGroupCompared">هر دو اثرانگشت یکسان هستند</string>
+    <string name="LoomGroupBackToContacts">بازگشت به مخاطبان</string>
+    <string name="LoomGroupSolo">ساخت گروه بدون عضو دیگر</string>
+    <string name="LoomGroupContinue">ادامه</string>
+    <string name="LoomGroupSoloSelected">در این گروه فقط شما عضو خواهید بود.</string>
+    <string name="LoomGroupDeviceSelected">دستگاه عضو تأیید شد</string>
+    <string name="LoomGroupNoContacts">مخاطب تأییدشده‌ای در دسترس نیست. می‌توانید گروه را به‌تنهایی بسازید.</string>
+    <string name="LoomGroupNoDevices">دستگاه واجد شرایطی برای این مخاطب یافت نشد.</string>
+    <string name="LoomGroupChooseOne">یک دستگاه عضو انتخاب کنید یا گروه را به‌تنهایی بسازید.</string>
+    <string name="LoomGroupTitle">نام گروه</string>
+    <string name="LoomGroupMembership">اعضای اولیه</string>
+    <string name="LoomGroupCreate">ساخت گروه</string>
+    <string name="LoomGroupInvalidTitle">نام معتبری برای گروه وارد کنید.</string>
+    <string name="LoomGroupCreating">در حال ساخت گروه رمزنگاری‌شده…</string>
+    <string name="LoomGroupCreated">گروه ساخته شد.</string>
+    <string name="LoomGroupPending">ساخت گروه در انتظار تکمیل است. گروه مشابه دیگری نسازید. می‌توانید به فهرست گروه‌ها برگردید.</string>
+    <string name="LoomGroupCreateExplanation">گروه با دستگاه تأییدشدهٔ انتخابی در نود لوم مورد اعتماد شما ساخته می‌شود.</string>
+</resources>

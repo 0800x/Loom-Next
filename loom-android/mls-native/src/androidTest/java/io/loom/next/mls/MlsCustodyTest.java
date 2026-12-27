@@ -47,6 +47,10 @@ public final class MlsCustodyTest {
                 try(MlsCustody.Outbox item=new MlsCustody.Outbox(id,group,MlsCustody.Kind.CREATE,first,null)){m.stage(pre,rotate,item);}
                 assertEquals(checkpoint+2,m.snapshot().generation);assertEquals(pre.version+1,m.snapshot().version);
             }
+            // Simulate real previous schema: pending exact native state/outbox preserved during
+            // migration. Version 1 had no server time and cannot invent it for old history.
+            File versionOne=new File(new File(getContext().getNoBackupFilesDir(),"loom-mls-v1"),name(s)+".sqlite");
+            try(SQLiteDatabase db=SQLiteDatabase.openDatabase(versionOne.getPath(),null,SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,db1->{throw new IllegalStateException("unexpected corrupt DB");})){db.execSQL("DROP TABLE history_time");db.setVersion(1);}
             try(MlsCustody m=MlsCustody.open(getContext(),s)){
                 MlsCustody.Snapshot staged=m.snapshot();try(MlsCustody.Outbox item=m.listOutbox().get(0)){
                     assertTrue(Arrays.equals(first,item.body()));refuses(()->m.rejectCommit(staged,item,500,"group_epoch_conflict"));
@@ -67,9 +71,9 @@ public final class MlsCustodyTest {
             }
             try(MlsCustody m=MlsCustody.open(getContext(),s)){
                 MlsCustody.Snapshot pending=m.snapshot();try(MlsCustody.Outbox item=m.listOutbox().get(0)){
-                    m.acknowledge(pending,item,null,null,2);assertEquals(pending.generation,m.snapshot().generation);assertEquals(1,m.cursor(group));
+                    m.acknowledge(pending,item,null,null,2);assertEquals(pending.generation,m.snapshot().generation);assertEquals(1,m.cursor(group));assertEquals(0,m.history(group,0,10).get(0).serverCreatedAtMillis);
                 }
-                byte[] cat=m.catalogue(group);refuses(()->m.echo(m.snapshot(),group,2,"op_3",cat,new byte[]{1,2,3}));assertEquals(1,m.cursor(group));m.echo(m.snapshot(),group,2,"op_3",cat,messageTls);assertEquals(2,m.cursor(group));
+                byte[] cat=m.catalogue(group);refuses(()->m.echo(m.snapshot(),group,2,"op_3",cat,new byte[]{1,2,3}));assertEquals(1,m.cursor(group));m.echo(m.snapshot(),group,2,"op_3",cat,messageTls,1735689600123L);assertEquals(1735689600123L,m.history(group,0,10).get(0).serverCreatedAtMillis);assertEquals(2,m.cursor(group));
                 assertEquals("private-message-secret-abc",new String(m.history(group,0,10).get(0).payload,StandardCharsets.UTF_8));
                 refuses(()->m.markRead(group,3));m.markRead(group,2);
             }

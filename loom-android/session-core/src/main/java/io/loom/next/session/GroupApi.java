@@ -175,7 +175,7 @@ public final class GroupApi implements AutoCloseable {
     public enum EventKind{WELCOME,COMMIT,MESSAGE}
     public static final class Event{
         public final EventKind kind;public final String groupId,operationId,senderDeviceId,senderAccountId,createdAt;
-        public final long sequence,epoch;public final State state;
+        public final long sequence,epoch,serverCreatedAtMillis;public final State state;
         private final String ciphertext;
         private Event(JSONObject j,String expectedGroup)throws IOException,JSONException{
             String type=field(j,"kind",16);
@@ -184,15 +184,15 @@ public final class GroupApi implements AutoCloseable {
             if("welcome".equals(type)){
                 exact(j,"kind","groupId","sequence","welcome","state");kind=EventKind.WELCOME;
                 state=State.fromJson(j.getJSONObject("state"));ciphertext=canonical(j,"welcome",1,1048576);
-                operationId=null;senderDeviceId=null;senderAccountId=null;createdAt=null;epoch=state.epoch;
+                operationId=null;senderDeviceId=null;senderAccountId=null;createdAt=null;serverCreatedAtMillis=0;epoch=state.epoch;
             }else if("commit".equals(type)){
                 exact(j,"kind","groupId","sequence","senderDeviceId","commit","state");kind=EventKind.COMMIT;
                 state=State.fromJson(j.getJSONObject("state"));ciphertext=canonical(j,"commit",1,1048576);
-                operationId=null;senderDeviceId=device(j,"senderDeviceId");senderAccountId=null;createdAt=null;epoch=state.epoch;
+                operationId=null;senderDeviceId=device(j,"senderDeviceId");senderAccountId=null;createdAt=null;serverCreatedAtMillis=0;epoch=state.epoch;
             }else if("message".equals(type)){
                 exact(j,"kind","groupId","sequence","operationId","epoch","ciphertext","senderDeviceId","senderAccountId","createdAt");kind=EventKind.MESSAGE;
                 state=null;ciphertext=canonical(j,"ciphertext",1,1048576);operationId=opaque(j,"operationId");epoch=positive(j,"epoch");
-                senderDeviceId=device(j,"senderDeviceId");senderAccountId=account(j,"senderAccountId");createdAt=field(j,"createdAt",24);date(createdAt);
+                senderDeviceId=device(j,"senderDeviceId");senderAccountId=account(j,"senderAccountId");createdAt=field(j,"createdAt",24);serverCreatedAtMillis=date(createdAt);if(serverCreatedAtMillis<=0)throw new IOException("Invalid group server timestamp");
             }else throw new IOException("Unsupported group inbox event");
             if(state!=null&&(!state.id.equals(groupId)||state.sequence!=sequence))throw new SecurityException("Group event state mismatch");
         }

@@ -227,6 +227,147 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         AndroidUtilities.updateVisibleRows(listView);
     }
 
+    /** Genuine upstream group creation selector using only verified Loom contact/device projections. */
+    public interface LoomGroupSource {
+        void refreshContacts(GroupCreateActivity screen);
+        void inspectDevices(GroupCreateActivity screen, String address);
+        void confirmDevice(GroupCreateActivity screen, String token);
+        void openFinal(GroupCreateActivity screen, Selection selection);
+        void closed(GroupCreateActivity screen);
+    }
+    public static final class Contact {
+        public final String address, displayName;
+        public Contact(String address, String displayName) {
+            this.address = requiredLoomValue(address, 320);
+            this.displayName = displayName == null || displayName.isEmpty() ? address : requiredLoomValue(displayName, 200);
+        }
+    }
+    public static final class Device {
+        public final String token, address, displayName, identityFingerprint, deviceFingerprint;
+        public final boolean alreadyConfirmed;
+        public Device(String token, String address, String displayName, String identityFingerprint, String deviceFingerprint, boolean alreadyConfirmed) {
+            this.token = requiredLoomValue(token, 200);
+            this.address = requiredLoomValue(address, 320);
+            this.displayName = displayName == null || displayName.isEmpty() ? address : requiredLoomValue(displayName, 200);
+            this.identityFingerprint = requiredLoomValue(identityFingerprint, 512);
+            this.deviceFingerprint = requiredLoomValue(deviceFingerprint, 512);
+            this.alreadyConfirmed = alreadyConfirmed;
+        }
+    }
+    public static final class Selection {
+        public final String token, address, displayName, identityFingerprint, deviceFingerprint;
+        private Selection(Device device) {
+            token = device == null ? null : device.token; address = device == null ? null : device.address;
+            displayName = device == null ? null : device.displayName;
+            identityFingerprint = device == null ? null : device.identityFingerprint;
+            deviceFingerprint = device == null ? null : device.deviceFingerprint;
+        }
+        public boolean solo() { return token == null; }
+    }
+    private static String requiredLoomValue(String value, int bound) {
+        if (value == null || value.isEmpty() || value.length() > bound) throw new IllegalArgumentException("Invalid Loom group projection");
+        for (int i=0;i<value.length();i++) {
+            char c=value.charAt(i);
+            if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029' || c >= '\u202a' && c <= '\u202e' || c >= '\u2066' && c <= '\u2069') throw new IllegalArgumentException("Unsafe Loom group projection");
+        }
+        return value;
+    }
+    private LoomGroupSource loomSource;
+    private final ArrayList<Contact> loomContacts = new ArrayList<>();
+    private final ArrayList<Device> loomDevices = new ArrayList<>();
+    private String loomInspectingAddress, loomConfirmingToken;
+    private Selection loomSelection;
+    private boolean loomWaiting, loomDestroyed, loomRequested;
+    private CharSequence loomStatus = "";
+    private android.widget.TextView loomStatusView;
+    private android.widget.Button loomSolo, loomNext, loomBack;
+    private LoomGroupRowsAdapter loomRows;
+    public static GroupCreateActivity forLoom(LoomGroupSource source) {
+        if (source == null) throw new IllegalArgumentException("Authenticated Loom group source required");
+        Bundle args = new Bundle(); args.putBoolean("loom_transport", true);
+        GroupCreateActivity fragment = new GroupCreateActivity(args); fragment.loomSource = source; return fragment;
+    }
+    public boolean isLoomTransport() { return getArguments() != null && getArguments().getBoolean("loom_transport", false); }
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+    private void loomMainThread() { if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Loom UI requires main thread"); }
+    public void showLoomContacts(java.util.List<Contact> rows, CharSequence status) {
+        loomMainThread(); if (loomDestroyed || !isLoomTransport() || loomInspectingAddress != null) return;
+        loomContacts.clear(); HashSet<String> seen = new HashSet<>();
+        if (rows != null) for (Contact row : rows) {
+            if (row == null || !seen.add(row.address)) throw new IllegalArgumentException("Duplicate contact");
+            loomContacts.add(row);
+        }
+        loomWaiting=false; loomStatus=status == null ? "" : status; updateLoomGroupView();
+    }
+    public void showLoomDevices(String address, java.util.List<Device> rows, CharSequence status) {
+        loomMainThread(); if (loomDestroyed || !isLoomTransport() || !java.util.Objects.equals(loomInspectingAddress,address) || loomConfirmingToken != null) return;
+        loomDevices.clear(); HashSet<String> tokens = new HashSet<>();
+        if (rows != null) for (Device row : rows) {
+            if (row == null || !address.equals(row.address) || !tokens.add(row.token)) throw new IllegalArgumentException("Unexpected device projection");
+            loomDevices.add(row);
+        }
+        loomWaiting=false; loomStatus=status == null ? "" : status; updateLoomGroupView();
+    }
+    public void finishLoomDeviceConfirmation(String token, boolean success, CharSequence status) {
+        loomMainThread(); if (loomDestroyed || !isLoomTransport() || loomConfirmingToken == null || !java.util.Objects.equals(loomConfirmingToken, token)) return;
+        Device selected = null; for(Device d:loomDevices) if(d.token.equals(token)) selected=d;
+        loomConfirmingToken=null; loomWaiting=false; loomSelection=success && selected!=null ? new Selection(selected) : null;
+        loomStatus=status == null ? "" : status; updateLoomGroupView();
+    }
+    public RecyclerListView getLoomMemberList() { return isLoomTransport() ? listView : null; }
+    public Selection getLoomSelection() { return isLoomTransport() ? loomSelection : null; }
+    private void inspectLoom(Contact row) {
+        if(loomWaiting || loomDestroyed || loomSource == null || !loomContacts.contains(row))return;
+        loomSelection=null;loomInspectingAddress=row.address;loomDevices.clear();loomWaiting=true;
+        loomStatus=getString(R.string.LoomGroupCheckingDevices);updateLoomGroupView();loomSource.inspectDevices(this,row.address);
+    }
+    private void confirmLoom(Device row) {
+        if(loomWaiting || loomDestroyed || loomSource == null || !loomDevices.contains(row) || !row.address.equals(loomInspectingAddress))return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle(getString(R.string.LoomGroupConfirmDevice));
+        builder.setMessage(getString(R.string.LoomGroupCompareDevice) + "\n\n" + row.address + "\n\n" + getString(R.string.LoomGroupIdentityFingerprint) + "\n" + row.identityFingerprint + "\n\n" + getString(R.string.LoomGroupDeviceFingerprint) + "\n" + row.deviceFingerprint);
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        builder.setPositiveButton(getString(R.string.LoomGroupCompared), (dialog, which) -> {
+            if(loomWaiting || loomDestroyed || loomSource == null || !loomDevices.contains(row) || !row.address.equals(loomInspectingAddress))return;
+            loomSelection=null;loomConfirmingToken=row.token;loomWaiting=true;
+            loomStatus=getString(R.string.LoomGroupCheckingDevices);updateLoomGroupView();loomSource.confirmDevice(this,row.token);
+        });
+        showDialog(builder.create());
+    }
+    private View createLoomGroupView(Context context) {
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back); actionBar.setTitle(getString(R.string.NewGroup)); actionBar.setAllowOverlayTitle(true);
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick(){@Override public void onItemClick(int id){if(id==-1)finishFragment();}});
+        LinearLayout root=new LinearLayout(context);root.setOrientation(LinearLayout.VERTICAL);ThemeBind.backgroundColor(root,Theme.key_windowBackgroundWhite);fragmentView=root;
+        GroupCreateSectionCell section=new GroupCreateSectionCell(context);section.setText(getString(R.string.LoomGroupSelectMember));root.addView(section,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,40));
+        loomStatusView=new android.widget.TextView(context);loomStatusView.setTextSize(14);loomStatusView.setPadding(dp(16),dp(10),dp(16),dp(10));ThemeBind.textColor(loomStatusView,Theme.key_windowBackgroundWhiteGrayText);loomStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(loomStatusView,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        listView=new RecyclerListView(context,getResourceProvider());listView.setLayoutManager(new LinearLayoutManager(context));loomRows=new LoomGroupRowsAdapter(context);listView.setAdapter(loomRows);
+        root.addView(listView,new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,0,1f));
+        listView.setOnItemClickListener((view,position,x,y)->{int actual=listView.getChildAdapterPosition(view);if(actual<0||loomRows==null||loomWaiting)return;Object row=loomRows.row(actual);if(row==null||view.getTag()!=row)return;if(row instanceof Contact)inspectLoom((Contact)row);else confirmLoom((Device)row);});
+        loomBack=new android.widget.Button(context);loomBack.setText(getString(R.string.LoomGroupBackToContacts));loomBack.setOnClickListener(v->{if(loomWaiting||loomDestroyed||loomSource==null)return;loomInspectingAddress=null;loomDevices.clear();loomSelection=null;loomStatus="";loomWaiting=true;updateLoomGroupView();loomSource.refreshContacts(this);});root.addView(loomBack,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        loomSolo=new android.widget.Button(context);loomSolo.setText(getString(R.string.LoomGroupSolo));loomSolo.setOnClickListener(v->{if(loomWaiting||loomDestroyed)return;loomSelection=new Selection(null);updateLoomGroupView();});root.addView(loomSolo,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        loomNext=new android.widget.Button(context);loomNext.setText(getString(R.string.LoomGroupContinue));loomNext.setOnClickListener(v->{if(!loomWaiting&&!loomDestroyed&&loomSelection!=null&&loomSource!=null)loomSource.openFinal(this,loomSelection);});root.addView(loomNext,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        updateLoomGroupView();if(!loomRequested){loomRequested=true;loomWaiting=true;updateLoomGroupView();loomSource.refreshContacts(this);}return fragmentView;
+    }
+    private void updateLoomGroupView(){
+        if(loomRows!=null)loomRows.notifyDataSetChanged();
+        if(loomStatusView==null)return;
+        CharSequence status=loomStatus;
+        if(loomSelection!=null&&!loomWaiting)status=loomSelection.solo()?getString(R.string.LoomGroupSoloSelected):getString(R.string.LoomGroupDeviceSelected)+"\n"+loomSelection.address;
+        if(TextUtils.isEmpty(status))status=loomWaiting?getString(R.string.LoomGroupCheckingDevices):loomInspectingAddress==null&&loomContacts.isEmpty()?getString(R.string.LoomGroupNoContacts):loomInspectingAddress!=null&&loomDevices.isEmpty()?getString(R.string.LoomGroupNoDevices):getString(R.string.LoomGroupChooseOne);
+        loomStatusView.setText(status);loomSolo.setEnabled(!loomWaiting);loomBack.setVisibility(loomInspectingAddress==null?View.GONE:View.VISIBLE);loomBack.setEnabled(!loomWaiting);loomNext.setEnabled(!loomWaiting&&loomSelection!=null);
+    }
+    private final class LoomGroupRowsAdapter extends RecyclerListView.SelectionAdapter {
+        private final Context context;LoomGroupRowsAdapter(Context c){context=c;}
+        Object row(int position){if(position<0||position>=getItemCount())return null;return loomInspectingAddress==null?loomContacts.get(position):loomDevices.get(position);}
+        @Override public int getItemCount(){return loomInspectingAddress==null?loomContacts.size():loomDevices.size();}
+        @Override public boolean isEnabled(RecyclerView.ViewHolder holder){return !loomWaiting;}
+        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){return new RecyclerListView.Holder(GroupCreateUserCell.forLoom(context,getResourceProvider()));}
+        @Override public void onBindViewHolder(RecyclerView.ViewHolder holder,int position){GroupCreateUserCell cell=(GroupCreateUserCell)holder.itemView;Object row=row(position);cell.setTag(row);
+            if(row instanceof Contact){Contact c=(Contact)row;cell.setLoomMember(c.address,c.displayName,c.address,false,position+1<getItemCount());}
+            else if(row instanceof Device){Device d=(Device)row;cell.setLoomMember(d.address,d.displayName,d.deviceFingerprint,loomSelection!=null&&d.token.equals(loomSelection.token),position+1<getItemCount());}
+        }
+    }
+
     public GroupCreateActivity(Bundle args) {
         super(args);
         chatType = args.getInt("chatType", ChatObject.CHAT_TYPE_CHAT);
@@ -240,7 +381,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         allowMiniApps = args.getBoolean("allowMiniapps", false);
         chatId = args.getLong("chatId");
         channelId = args.getLong("channelId");
-        if (isAlwaysShare || isNeverShare || addToGroup) {
+        if (isLoomTransport()) {
+            maxCount = 1;
+        } else if (isAlwaysShare || isNeverShare || addToGroup) {
             maxCount = 0;
         } else if (isCall) {
             maxCount = getMessagesController().config.conferenceCallSizeLimit.get() - 1;
@@ -248,7 +391,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             maxCount = chatType == ChatObject.CHAT_TYPE_CHAT ? getMessagesController().maxMegagroupCount : getMessagesController().maxBroadcastCount;
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (!isLoomTransport() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
             iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
         } else {
@@ -259,6 +402,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomSource != null && super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.contactsDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.chatDidCreated);
@@ -269,6 +413,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            loomDestroyed=true;loomContacts.clear();loomDevices.clear();loomSelection=null;loomConfirmingToken=null;loomInspectingAddress=null;
+            LoomGroupSource source=loomSource;loomSource=null;super.onFragmentDestroy();if(source!=null)source.closed(this);return;
+        }
         super.onFragmentDestroy();
         getNotificationCenter().removeObserver(this, NotificationCenter.contactsDidLoad);
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
@@ -294,6 +442,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomGroupView(context);
         searching = false;
         searchWas = false;
         allSpans.clear();
@@ -782,7 +931,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     @Override
     public ActionBar createActionBar(Context context) {
         ActionBar actionBar = super.createActionBar(context);
-        actionBar.setAddToContainer(false);
+        if (!isLoomTransport()) actionBar.setAddToContainer(false);
         return actionBar;
     }
 
@@ -946,11 +1095,13 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean canBeginSlide() {
+        if (isLoomTransport()) return !loomWaiting;
         return checkDiscard(true);
     }
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return super.onBackPressed(invoked);
         if (!checkDiscard(invoked)) {
             return false;
         }
@@ -1692,6 +1843,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return new ArrayList<>();
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
@@ -1760,7 +1912,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
     @Override
     public boolean drawEdgeNavigationBar() {
@@ -1777,6 +1929,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public void onAnimatedInsetsChanged(View view, WindowInsetsCompat insets) {
+        if (isLoomTransport()) return;
         imeInsetAnimatedHeight = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
         checkUi_floatingButton();
     }
@@ -1887,6 +2040,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) { super.onThemeColorsChanged(); return; }
         try {
             super.onThemeColorsChanged();
             cellDelegateThemeColors();

@@ -161,8 +161,10 @@ public final class VoicePreparation {
         for(File f:old)if(!f.delete()&&f.exists())throw new IOException("Cannot clear stale voice capture");
         File temp=File.createTempFile("voice-",".m4a",dir);RandomAccessFile file=null;boolean success=false;
         try{
-            Os.chmod(temp.getPath(),0600);file=new RandomAccessFile(temp,"rw");Os.unlink(temp.getPath());
-            if(temp.exists())throw new IOException("Could not unlink private capture");success=true;return file;
+            Os.chmod(temp.getPath(),0600);file=new RandomAccessFile(temp,"rw");
+            // File.delete is the public Android/Java unlink path on this local
+            // Linux filesystem; retaining the opened FD preserves the inode.
+            if(!temp.delete()||temp.exists())throw new IOException("Could not unlink private capture");success=true;return file;
         }catch(Exception e){throw new IOException("Private voice capture unavailable");}
         finally{if(!success){if(file!=null)try{file.close();}catch(IOException ignored){}temp.delete();}}
     }

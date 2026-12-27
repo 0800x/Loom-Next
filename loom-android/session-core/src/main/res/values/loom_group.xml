@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_group_encrypted">Encrypted group</string>
+    <string name="loom_group_waiting">Waiting for verified group invitation</string>
+    <string name="loom_group_syncing">Synchronizing encrypted group…</string>
+    <string name="loom_group_local_only">Group is available locally only</string>
+    <string name="loom_group_inactive">You are no longer an active member</string>
+    <string name="loom_group_pending">A previous encrypted operation is pending. Retry it instead of creating another copy.</string>
+    <string name="loom_group_verify">Verify the selected member device before continuing.</string>
+    <string name="loom_group_busy">Group service is busy. Try again shortly.</string>
+    <string name="loom_group_failed">Could not complete the encrypted group operation.</string>
+    <string name="loom_group_unread">Unread messages</string>
+    <string name="loom_group_unsupported">Unsupported authenticated group content</string>
+    <string name="loom_group_retry">Retry pending operation</string>
+</resources>

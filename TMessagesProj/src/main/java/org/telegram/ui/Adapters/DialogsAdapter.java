@@ -646,6 +646,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     DialogsActivity.LoomDialogRow b = newItem.loomRow;
                     return a != null && b != null && a.displayId == b.displayId
                             && a.title.equals(b.title) && a.preview.equals(b.preview)
+                            && a.group == b.group && a.groupStatus.equals(b.groupStatus)
                             && a.date == b.date && a.unreadCount == b.unreadCount
                             && a.sentState == b.sentState && oldItem.loomLast == newItem.loomLast;
                 }
@@ -1021,7 +1022,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             DialogCell.CustomDialog presentation = new DialogCell.CustomDialog();
             presentation.id = row.displayId; // avatar seed only; not adapter ID or network identity
             presentation.name = row.title;
-            presentation.message = row.preview;
+            presentation.message = row.renderedPreview(); // group status is backed by the MLS coordinator
             presentation.date = row.date;
             presentation.unread_count = row.unreadCount;
             presentation.sent = row.sentState;

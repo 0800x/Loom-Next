@@ -1,6 +1,9 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 def loomNative = providers.gradleProperty('loomNative').map { it == 'true' }.orElse(false).get()
+def loomGroupsCandidate = providers.gradleProperty('loomGroupsCandidate').map { it == 'true' }.orElse(false).get()
+if (loomGroupsCandidate && !loomNative) throw new GradleException('loomGroupsCandidate requires loomNative')
+if (loomGroupsCandidate && gradle.startParameter.taskNames.any { def name = it.tokenize(':').last().toLowerCase(); name.contains('release') || name.contains('standalone') }) throw new GradleException('Isolated group candidate is not a release variant')
 def loomEmulatorOnly = providers.gradleProperty('loomEmulatorOnly').map { it == 'true' }.orElse(false).get()
 if (loomEmulatorOnly && !loomNative) throw new GradleException('loomEmulatorOnly requires loomNative')
 if (loomEmulatorOnly && gradle.startParameter.taskNames.any { def task = it.tokenize(':').last().toLowerCase(); task.contains('release') || task.contains('standalone') }) throw new GradleException('Internal emulator-only build is not a release variant')
@@ -23,6 +26,7 @@ dependencies {
     implementation project(':TMessagesProj')
     if (loomNative) {
         implementation project(':session-core')
+        if (loomGroupsCandidate) implementation project(':group-session')
         androidTestImplementation 'androidx.test.ext:junit:1.2.1'
         androidTestImplementation 'androidx.test:runner:1.6.2'
         androidTestImplementation 'androidx.test:core:1.6.1'
@@ -89,6 +93,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            if (loomGroupsCandidate) keepDebugSymbols += ['**/libloom_mls.so', '**/libloom_mls_jni.so']
         }
     }
 
@@ -120,9 +125,10 @@ android {
 
     if (loomNative) {
         sourceSets.main.manifest.srcFile 'src/loom/AndroidManifest.xml'
-        sourceSets.main.java.setSrcDirs(['src/loom/java'])
+        sourceSets.main.java.setSrcDirs(loomGroupsCandidate ? ['src/loom/java', 'src/loomGroups/java'] : ['src/loom/java'])
         sourceSets.main.res.setSrcDirs(['src/loom/res', '../loom-android/app/src/main/res'])
-        sourceSets.androidTest.java.setSrcDirs(['src/loomAndroidTest/java'])
+        sourceSets.androidTest.java.setSrcDirs(loomGroupsCandidate ? ['src/loomAndroidTest/java','src/loomGroupsAndroidTest/java'] : ['src/loomAndroidTest/java'])
+        sourceSets.androidTest.assets.setSrcDirs(['src/loomAndroidTest/assets'])
     } else {
         sourceSets.debug.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
         sourceSets.standalone.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
@@ -179,3 +185,21 @@ telegramApp {
 }
 
 if (!loomNative) apply plugin: 'com.google.gms.google-services'
+
+// Candidate native files are built separately using the pinned original Rust/NDK script.
+// This gate fails build rather than allowing a Java-only group probe APK.
+if (loomGroupsCandidate) {
+    def requiredGroupAbis = loomEmulatorOnly ? ['x86_64'] : ['arm64-v8a','x86_64']
+    def nativeDir = project(':mls-native').layout.buildDirectory.dir('generated/loomMls/jniLibs')
+    tasks.register('verifyLoomGroupNativeLibraries') {
+        doLast {
+            requiredGroupAbis.each { abi ->
+                ['libloom_mls.so','libloom_mls_jni.so'].each { lib ->
+                    def binary = nativeDir.get().file("${abi}/${lib}").asFile
+                    if (!binary.isFile() || binary.length() < 4096) throw new GradleException("Missing original MLS native library: ${abi}/${lib}; run scripts/build-mls-native-android.sh before candidate build")
+                }
+            }
+        }
+    }
+    tasks.named('preBuild').configure { dependsOn tasks.named('verifyLoomGroupNativeLibraries') }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_group_encrypted">گروه رمزنگاری‌شده</string>
+    <string name="loom_group_waiting">در انتظار دعوت تأییدشدهٔ گروه</string>
+    <string name="loom_group_syncing">در حال همگام‌سازی گروه رمزنگاری‌شده…</string>
+    <string name="loom_group_local_only">گروه فعلاً فقط به‌صورت محلی در دسترس است</string>
+    <string name="loom_group_inactive">دیگر عضو فعال گروه نیستید</string>
+    <string name="loom_group_pending">عملیات رمزنگاری‌شدهٔ قبلی در انتظار است. به جای ایجاد نسخهٔ دیگر، آن را دوباره امتحان کنید.</string>
+    <string name="loom_group_verify">پیش از ادامه، دستگاه عضو انتخاب‌شده را تأیید کنید.</string>
+    <string name="loom_group_busy">سرویس گروه مشغول است. کمی بعد دوباره امتحان کنید.</string>
+    <string name="loom_group_failed">عملیات گروه رمزنگاری‌شده انجام نشد.</string>
+    <string name="loom_group_unread">پیام‌های خوانده‌نشده</string>
+    <string name="loom_group_unsupported">محتوای احرازشدهٔ گروه پشتیبانی نمی‌شود</string>
+    <string name="loom_group_retry">تلاش مجدد برای عملیات در انتظار</string>
+</resources>

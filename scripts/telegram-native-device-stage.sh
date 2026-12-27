@@ -4,6 +4,12 @@ set -euo pipefail
 PACKAGE=io.loom.next.telegrampreview
 LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirectionalDirectText
+group_gate="${LOOM_GROUP_GATE:-false}"
+case "$group_gate" in
+  true) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
+  false) ;;
+  *) echo 'Unknown gate' >&2; exit 2 ;;
+esac
 [[ "${LOOM_TEST_NODE_URL:-}" == https://127.0.0.1:17483 ]] || { echo 'Refuse non-loopback staging URL' >&2; exit 1; }
 [[ -f "${LOOM_TEST_NODE_CA:-}" && $# -eq 3 ]] || { echo 'Usage: stage APK TEST_APK EVIDENCE_DIR' >&2; exit 1; }
 apk="$1"; tests="$2"; evidence="$3"
@@ -139,16 +145,20 @@ adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.
-python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
-# Only successful synthetic disposable test screens. The instrumented view
-# evidence binds each authentic PNG to actual upstream fragment/header bounds.
-for role in setup account contacts dialogs chat drawer settings; do
-  for suffix in png json; do
-    f="loom-ci-$role.$suffix"
-    adb exec-out run-as "$PACKAGE" cat "files/$f" > "$evidence/$f"
+if [[ "$group_gate" == true ]]; then
+  python3 scripts/verify-group-ui-instrumentation.py "$evidence/instrumentation.txt"
+else
+  python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
+  # Only successful synthetic disposable test screens. The instrumented view
+  # evidence binds each authentic PNG to actual upstream fragment/header bounds.
+  for role in setup account contacts dialogs chat drawer settings; do
+    for suffix in png json; do
+      f="loom-ci-$role.$suffix"
+      adb exec-out run-as "$PACKAGE" cat "files/$f" > "$evidence/$f"
+    done
   done
-done
-python3 scripts/verify-telegram-visuals.py "$evidence" --output "$evidence/visual-validation.json"
+  python3 scripts/verify-telegram-visuals.py "$evidence" --output "$evidence/visual-validation.json"
+fi
 adb shell am force-stop "$PACKAGE"
 counters e2e
 echo 'Actual Telegram launcher, fragments, cold-start and isolated Node E2E passed.'
