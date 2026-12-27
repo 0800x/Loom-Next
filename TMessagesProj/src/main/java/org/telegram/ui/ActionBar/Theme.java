@@ -9127,6 +9127,20 @@ public class Theme {
         if (wallpaper != null) {
             return;
         }
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
+            // The currently supported Loom text presentation uses a local solid
+            // wallpaper. Do not initialize native gradient or remote wallpaper paths.
+            wallpaper = new ColorDrawable(getColor(key_chat_wallpaper));
+            themedWallpaper = null;
+            isWallpaperMotion = false;
+            isPatternWallpaper = false;
+            isCustomTheme = false;
+            patternIntensity = 0;
+            calcBackgroundColor(wallpaper, 1);
+            // Theme may still be in its static initializer. The actual chat view
+            // creates local paints when opened; do not recursively initialize UI.
+            return;
+        }
         boolean defaultTheme = currentTheme.firstAccentIsDefault && currentTheme.currentAccentId == DEFALT_THEME_ACCENT_ID;
         String patternSlug;
         boolean wallpaperMotion;

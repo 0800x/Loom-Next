@@ -158,6 +158,11 @@ android {
 
     defaultConfig {
         minSdk 23
+        if (loomNative) {
+            ndk {
+                abiFilters "arm64-v8a", "x86_64"
+            }
+        }
         buildConfigField 'boolean', 'LOOM_NATIVE', loomNative.toString()
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']

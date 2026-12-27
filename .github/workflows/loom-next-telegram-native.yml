@@ -41,14 +41,24 @@ jobs:
           "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Install the pinned original Loom Node
         run: npm ci --prefix .staging-upstream/services/loom_server
-      - name: Test structural gate and build actual Telegram variant
+      - name: Test structural gate and prepare evidence
+        run: |
+          mkdir -p telegram-evidence
+          python3 scripts/test_verify_telegram_apk.py
+      - name: Merge genuine application manifest (before native build)
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p telegram-evidence
-          python3 scripts/test_verify_telegram_apk.py
           ./gradlew -PloomNative=true :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee telegram-evidence/telegram-manifest.log
+      - name: Compile actual upstream app, library and instrumentation Java
+        shell: bash
+        run: |
+          set -euo pipefail
           ./gradlew -PloomNative=true :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee telegram-evidence/telegram-javac.log
+      - name: Assemble actual upstream APK and verify structure
+        shell: bash
+        run: |
+          set -euo pipefail
           ./gradlew -PloomNative=true :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
           mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
           mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)

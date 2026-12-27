@@ -4539,6 +4539,7 @@ public class LocaleController {
 
     // patch to force reinstalling of langpack in case some strings are missing after 9.0
     private boolean shouldReinstallLangpack(String lng) {
+        if (BuildConfig.LOOM_NATIVE) return false;
         int mustBeCount = MessagesController.getInstance(UserConfig.selectedAccount).config.checkResetLangpack.get();
         if (mustBeCount <= 0) {
             return false;

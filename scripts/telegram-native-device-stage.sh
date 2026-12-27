@@ -36,6 +36,11 @@ echo "App UID: $app_uid"
 cleanup() {
   result=$?
   trap - EXIT INT TERM
+  if [[ "$result" -ne 0 ]]; then
+    # Crash buffer only, from this disposable emulator. Preserve a concrete
+    # startup/renderer stack trace without dumping unrelated/logged UI content.
+    adb logcat -d -b crash -v threadtime -t 500 > "$evidence/android-crash.txt" 2>&1 || true
+  fi
   adb shell am force-stop "$PACKAGE" >/dev/null 2>&1 || true
   adb shell iptables -w 5 -D OUTPUT -m owner --uid-owner "$app_uid" -j LOOM_CI_UID4 >/dev/null 2>&1 || true
   adb shell iptables -w 5 -D OUTPUT -j LOOM_CI_GLOBAL4 >/dev/null 2>&1 || true
