@@ -2,6 +2,11 @@
 # Disposable real original Node + genuine call UI. Guest-only firewall allows
 # actual reciprocal RTC on local interface and test Node loopback, nothing else.
 set -euo pipefail
+ADB_BIN="$(command -v adb)"
+# Bound the host transport too: iptables -w only bounds a guest lock, not adbd.
+adb() { timeout --kill-after=5s "${LOOM_ADB_TIMEOUT:-30}s" "$ADB_BIN" "$@"; }
+phase() { printf 'LoomShellStage: %s
+' "$*"; }
 PACKAGE=io.loom.next.callscandidate
 LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramCallEndToEndTest#genuinePinnedDirectCallAndMediaConsent
@@ -13,20 +18,23 @@ x=ET.fromstring(sys.stdin.read());a="{http://schemas.android.com/apk/res/android
 assert len(i)==1 and i[0].get(a+"targetPackage")=="io.loom.next.callscandidate"
 assert i[0].get(a+"name")=="androidx.test.runner.AndroidJUnitRunner"
 print(x.get("package")+"/"+i[0].get(a+"name"))')"
+phase emulator-root-provisioning
 rooted=false
 for attempt in 1 2 3 4 5; do
-  timeout 45 adb wait-for-device || true; timeout 30 adb root || true
-  if timeout 45 adb wait-for-device && [[ "$(timeout 10 adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then rooted=true;break;fi
+  timeout --kill-after=5s 45s "$ADB_BIN" wait-for-device || true; timeout --kill-after=5s 30s "$ADB_BIN" root || true
+  if timeout --kill-after=5s 45s "$ADB_BIN" wait-for-device && [[ "$(timeout --kill-after=5s 10s "$ADB_BIN" shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then rooted=true;break;fi
   sleep 3
 done
 [[ "$rooted" == true ]] || { echo 'Rooted disposable emulator required' >&2; exit 1; }
 adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
 adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-adb install -r -t "$apk";adb install -r -t "$tests"
+phase install-application; LOOM_ADB_TIMEOUT=240 adb install -r -t "$apk";phase install-instrumentation; LOOM_ADB_TIMEOUT=120 adb install -r -t "$tests"
 app_uid="$(adb shell cmd package list packages -U "$PACKAGE" | tr -d '\r' | awk -v p="package:$PACKAGE" '$1==p && $2 ~ /^uid:[0-9]+$/ {sub(/^uid:/,"",$2);print $2}')"
 [[ "$app_uid" =~ ^[0-9]+$ && "$app_uid" -ge 10000 ]]
 cleanup(){
  result=$?;trap - EXIT INT TERM
+ LOOM_ADB_TIMEOUT=8
+ phase "device-cleanup-exit=$result"
  adb shell am force-stop "$PACKAGE" >/dev/null 2>&1 || true
  if [[ "$result" -ne 0 ]];then adb logcat -d -b crash -v threadtime -t 500 > "$evidence/android-crash.txt" 2>&1 || true;fi
  for family in 4 6;do
@@ -42,6 +50,7 @@ cleanup(){
  exit "$result"
 }
 trap cleanup EXIT;trap 'exit 130' INT;trap 'exit 143' TERM
+phase firewall-install
 for family in 4 6;do
  table=iptables;[[ "$family" == 4 ]]||table=ip6tables
  adb shell "$table" -w 5 -N LOOM_CALL_UID$family
@@ -82,13 +91,15 @@ else:assert v4[0]>0 and v4[1]+v6[0]>0,'Missing real Node and local native RTC pa
 print(phase,'Node TCP packets',v4[0],'local RTC/loopback packets',v4[1]+v6[0],'off-loopback app packets',0)
 PY
 }
-adb shell pm clear "$PACKAGE" | grep -Fx Success
-adb shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
+phase coldstart-clear; adb shell pm clear "$PACKAGE" | grep -Fx Success
+timeout --kill-after=10s 60s "$ADB_BIN" shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
 grep -Fx 'Status: ok' "$evidence/coldstart-launch.txt";sleep 15
 adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' > "$evidence/coldstart-resumed.txt"
 grep -F "$PACKAGE/$LAUNCHER" "$evidence/coldstart-resumed.txt"
 adb shell am force-stop "$PACKAGE";counters coldstart;adb shell pm clear "$PACKAGE" | grep -Fx Success
+phase exact-instrumentation-start
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
-adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner" | tr -d '\r' | tee "$evidence/instrumentation.txt"
+timeout --kill-after=20s 900s "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner" | tr -d '\r' | tee "$evidence/instrumentation.txt"
+phase exact-instrumentation-result-verification
 python3 scripts/verify-call-ui-instrumentation.py "$evidence/instrumentation.txt"
 adb shell am force-stop "$PACKAGE";counters e2e

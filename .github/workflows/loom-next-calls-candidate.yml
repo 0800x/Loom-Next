@@ -98,6 +98,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Genuine call button, ICE approval, original window and actual audio transport
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -105,7 +106,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim
-          script: bash scripts/with-staging-call-node.sh .staging-call-node bash scripts/telegram-call-candidate-device-stage.sh call-evidence/candidate.apk call-evidence/candidate-test.apk call-evidence
+          script: timeout --kill-after=25s 1500s bash scripts/with-staging-call-node.sh .staging-call-node bash scripts/telegram-call-candidate-device-stage.sh call-evidence/candidate.apk call-evidence/candidate-test.apk call-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

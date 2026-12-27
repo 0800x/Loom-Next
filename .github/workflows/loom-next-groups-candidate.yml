@@ -124,6 +124,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Real Telegram launcher, egress guard and bidirectional encrypted Node E2E
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -131,7 +132,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
+          script: timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

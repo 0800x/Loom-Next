@@ -15,13 +15,29 @@ git -C "$repo" diff --quiet "$pin" -- services/loom_server || { echo 'Modified L
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"
 node_pid= proxy_pid=
+stop_child() {
+  local pid="$1" label="$2" attempt
+  [[ -n "$pid" ]] || return 0
+  # Only these exact runner-created child jobs, never another listening process.
+  if jobs -pr | grep -Fxq "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if ! jobs -pr | grep -Fxq "$pid"; then wait "$pid" 2>/dev/null || true; return 0; fi
+    sleep 1
+  done
+  if jobs -pr | grep -Fxq "$pid"; then
+    echo "LoomShellStage: $label graceful shutdown exceeded 10s; terminating disposable child" >&2
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || true
+}
 cleanup() {
   result=$?
   trap - EXIT INT TERM
-  if [[ -n "$proxy_pid" ]]; then kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true; fi
-  if [[ -n "$node_pid" ]]; then kill "$node_pid" 2>/dev/null || true; wait "$node_pid" 2>/dev/null || true; fi
+  echo "LoomShellStage: disposable Node teardown (exit=$result)" >&2
+  stop_child "$proxy_pid" tls-proxy
+  stop_child "$node_pid" node
   # Only bootstrap diagnostics, never the temporary DB or private keys.
-  if (( result != 0 )); then echo 'Disposable Node bootstrap diagnostics:' >&2; tail -n 40 "$tmp/node.log" "$tmp/proxy.log" 2>/dev/null >&2 || true; fi
+  if (( result != 0 )); then echo 'Disposable Node bootstrap diagnostics:' >&2; if [[ -f "$tmp/bootstrap.log" ]]; then cat "$tmp/bootstrap.log" >&2; else tail -n 40 "$tmp/node.log" "$tmp/proxy.log" 2>/dev/null >&2 || true; fi; fi
   rm -rf -- "$tmp"
   exit "$result"
 }
@@ -56,5 +72,8 @@ curl --silent --fail --max-time 3 --cacert "$tmp/tls.crt" "$origin/.well-known/l
 export LOOM_TEST_NODE_URL="$origin"
 export LOOM_TEST_NODE_CA="$tmp/tls.crt"
 export LOOM_TEST_NODE_TRUSTSTORE="$tmp/trust.p12"
+# Snapshot startup diagnostics BEFORE any disposable enrollment/traffic; no post-request logs.
+head -n 40 "$tmp/node.log" "$tmp/proxy.log" > "$tmp/bootstrap.log" 2>/dev/null || true
+echo "LoomShellStage: disposable Node ready; entering test command"
 # Test source configures HTTPS trust in only its own JUnit process; do not modify system trust.
 "$@"

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Called only by scripts/with-staging-node.sh (real pinned disposable Node).
 set -euo pipefail
+ADB_BIN="$(command -v adb)"
+# Bound the host transport too: iptables -w only bounds a guest lock, not adbd.
+adb() { timeout --kill-after=5s "${LOOM_ADB_TIMEOUT:-30}s" "$ADB_BIN" "$@"; }
+phase() { printf 'LoomShellStage: %s
+' "$*"; }
 PACKAGE=io.loom.next.telegrampreview
 LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirectionalDirectText
@@ -28,11 +33,12 @@ print(x.get("package")+"/"+name)
 ')"
 # Hosted emulator adbd occasionally closes immediately after boot. Retry only
 # provisioning, before installing/launching the APK; root is still mandatory.
+phase emulator-root-provisioning
 rooted=false
 for attempt in 1 2 3 4 5; do
-  timeout 45 adb wait-for-device || true
-  timeout 30 adb root || true
-  if timeout 45 adb wait-for-device && [[ "$(timeout 10 adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then
+  timeout --kill-after=5s 45s "$ADB_BIN" wait-for-device || true
+  timeout --kill-after=5s 30s "$ADB_BIN" root || true
+  if timeout --kill-after=5s 45s "$ADB_BIN" wait-for-device && [[ "$(timeout --kill-after=5s 10s "$ADB_BIN" shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then
     rooted=true
     break
   fi
@@ -44,8 +50,8 @@ if [[ "$rooted" != true ]]; then
   exit 1
 fi
 adb shell am force-stop "$PACKAGE" || true
-adb install -r -t "$apk"
-adb install -r -t "$tests"
+phase install-application; LOOM_ADB_TIMEOUT=240 adb install -r -t "$apk"
+phase install-instrumentation; LOOM_ADB_TIMEOUT=120 adb install -r -t "$tests"
 app_uid="$(adb shell cmd package list packages -U "$PACKAGE" | tr -d '\r' | awk -v p="package:$PACKAGE" '$1==p && $2 ~ /^uid:[0-9]+$/ {sub(/^uid:/,"",$2);print $2}')"
 [[ "$app_uid" =~ ^[0-9]+$ && "$app_uid" -ge 10000 ]] || { echo 'Exact non-system app UID unavailable' >&2; exit 1; }
 echo "App UID: $app_uid"
@@ -56,6 +62,8 @@ echo "App UID: $app_uid"
 cleanup() {
   result=$?
   trap - EXIT INT TERM
+  LOOM_ADB_TIMEOUT=8
+  phase "device-cleanup-exit=$result"
   if [[ "$result" -ne 0 ]]; then
     # Crash buffer only, from this disposable emulator. Preserve a concrete
     # startup/renderer stack trace without dumping unrelated/logged UI content.
@@ -83,6 +91,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+phase firewall-install
 adb shell iptables -w 5 -N LOOM_CI_UID4
 adb shell iptables -w 5 -N LOOM_CI_GLOBAL4
 adb shell ip6tables -w 5 -N LOOM_CI_UID6
@@ -129,8 +138,8 @@ elif phase=="e2e": assert allowed>0, "No real Node TCP packets observed during E
 print(phase,"Node packets",allowed,"off-node app packets",0)
 PY
 }
-adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
-timeout --kill-after=10s 60s adb shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
+phase coldstart-clear; adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
+timeout --kill-after=10s 60s "$ADB_BIN" shell am start -W -n "$PACKAGE/$LAUNCHER" | tee "$evidence/coldstart-launch.txt"
 grep -Fx 'Status: ok' "$evidence/coldstart-launch.txt"
 sleep 20
 adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' > "$evidence/coldstart-resumed.txt"
@@ -139,18 +148,21 @@ adb shell pidof "$PACKAGE" | grep -E '[0-9]+'
 adb shell am force-stop "$PACKAGE"
 counters coldstart
 adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
+phase exact-instrumentation-start
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
-timeout --kill-after=20s 900s adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
+timeout --kill-after=20s 900s "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.
+phase exact-instrumentation-result-verification
 if [[ "$group_gate" == true ]]; then
   python3 scripts/verify-group-ui-instrumentation.py "$evidence/instrumentation.txt"
 else
   python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
   # Only successful synthetic disposable test screens. The instrumented view
   # evidence binds each authentic PNG to actual upstream fragment/header bounds.
+  phase extract-authenticated-visual-evidence
   for role in setup account contacts dialogs chat drawer settings; do
     for suffix in png json; do
       f="loom-ci-$role.$suffix"
