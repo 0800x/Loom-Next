@@ -10,10 +10,12 @@ PACKAGE=io.loom.next.telegrampreview
 LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirectionalDirectText
 group_gate="${LOOM_GROUP_GATE:-false}"
-case "$group_gate" in
-  true) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
-  false) ;;
-  *) echo 'Unknown gate' >&2; exit 2 ;;
+forward_gate="${LOOM_FORWARD_GATE:-false}"
+case "$group_gate:$forward_gate" in
+  true:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
+  false:true) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
+  false:false) ;;
+  *) echo 'Unknown or conflicting gate' >&2; exit 2 ;;
 esac
 [[ "${LOOM_TEST_NODE_URL:-}" == https://127.0.0.1:17483 ]] || { echo 'Refuse non-loopback staging URL' >&2; exit 1; }
 [[ -f "${LOOM_TEST_NODE_CA:-}" && $# -eq 3 ]] || { echo 'Usage: stage APK TEST_APK EVIDENCE_DIR' >&2; exit 1; }
@@ -158,6 +160,8 @@ timeout --kill-after=20s 900s "$ADB_BIN" shell am instrument -w -r -e class "$TE
 phase exact-instrumentation-result-verification
 if [[ "$group_gate" == true ]]; then
   python3 scripts/verify-group-ui-instrumentation.py "$evidence/instrumentation.txt"
+elif [[ "$forward_gate" == true ]]; then
+  python3 scripts/verify-forward-ui-instrumentation.py "$evidence/instrumentation.txt"
 else
   python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
   # Only successful synthetic disposable test screens. The instrumented view

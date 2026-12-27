@@ -1,0 +1,22 @@
+name: Loom Next genuine isolated forward UI
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/loom-next-forward-ui.yml'
+      - '.github/workflows/loom-next-telegram-build.yml'
+      - 'scripts/telegram-native-device-stage.sh'
+      - 'scripts/verify-forward-ui-instrumentation.py'
+      - 'TMessagesProj_AppStandalone/src/loomAndroidTest/java/org/telegram/ui/LoomTelegramForwardEndToEndTest.java'
+      - 'TMessagesProj_AppStandalone/src/loomAndroidTest/java/io/loom/next/session/NativePublicEnrollmentFixture.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/LoomContentProjection.java'
+permissions:
+  contents: read
+jobs:
+  forward:
+    name: Independent genuine forward UI / fresh disposable Node
+    uses: ./.github/workflows/loom-next-telegram-build.yml
+    with:
+      emulator_only: true
+      forward_only: true
