@@ -16,4 +16,4 @@ See [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md), [actual Telegram acc
 
 ## License
 
-Upstream [Telegram Android](https://github.com/TelegramMessenger/Telegram-Android) source and GPL notices are preserved. Loom protocol code is implemented independently. Original Loom server/source and Telegram baseline history are unchanged.
+Upstream [Telegram Android](https://github.com/TelegramMessenger/Telegram-Android) source and GPL notices are preserved. Direct transport/custody code is implemented independently. The source-only native MLS dependency reuses exact original Loom OpenMLS source and vendor trees under their preserved terms; see [native MLS integration](docs/MLS-NATIVE-INTEGRATION.md). Any future combined MLS binary distribution must satisfy compatible GPLv3 terms and complete corresponding source/dependency notices; no such binary or group feature is distributed in this checkpoint. Original Loom server/source and Telegram baseline history are unchanged.

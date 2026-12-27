@@ -1,0 +1,83 @@
+name: Loom Next original MLS native dependency
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'native/loom_mls/**'
+      - 'native/loom_mls_jni/**'
+      - 'third_party/hax-lib-macros/**'
+      - 'third_party/hpke-rs-libcrux/**'
+      - 'third_party/openmls-basic-credential/**'
+      - 'third_party/openmls-rust-crypto/**'
+      - 'loom-android/mls-native/**'
+      - 'scripts/verify-mls-native-host.sh'
+      - 'scripts/build-mls-native-android.sh'
+      - '.github/workflows/loom-next-mls-native.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    name: Exact Rust and real C ABI/JNI group interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Pin Rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup override set 1.101.0
+          rustc --version
+          cargo --version
+      - name: Actual Rust and JNI group state tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/verify-mls-native-host.sh 2>&1 | tee mls-host-evidence.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mls-host-test-evidence-${{ github.sha }}
+          path: mls-host-evidence.log
+          if-no-files-found: warn
+  cross-abi:
+    name: Android MLS ELF build and ABI verification (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    needs: host
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact toolchain and isolated Android NDK
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target '${{ matrix.target }}'
+          rustup override set 1.101.0
+          cargo install cargo-ndk --version 4.1.2 --locked
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build and verify actual ARM64 or x86_64 library (not an APK or device test)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-mls-native-android.sh '${{ matrix.abi }}' "$RUNNER_TEMP/loom-mls-jni" 2>&1 | tee mls-abi-evidence.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mls-abi-evidence-${{ matrix.abi }}-${{ github.sha }}
+          path: mls-abi-evidence.log
+          if-no-files-found: warn

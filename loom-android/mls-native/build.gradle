@@ -1,0 +1,18 @@
+// Isolated Android library seam. Do not enable in the genuine app until MLS
+// state/outbox custody and real Node + instrumentation acceptance exist.
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.mls'
+    compileSdk 36
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets {
+        main {
+            jniLibs.srcDir layout.buildDirectory.dir('generated/loomMls/jniLibs')
+        }
+    }
+    lint { abortOnError true }
+}

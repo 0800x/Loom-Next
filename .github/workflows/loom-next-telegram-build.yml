@@ -156,8 +156,17 @@ jobs:
             telegram-evidence/SHA256SUMS
             telegram-evidence/TEST-SHA256SUMS
             telegram-evidence/ARM64-SHA256SUMS
-            ${{ success() && 'telegram-evidence/loom-ci-*.png' || '' }}
           if-no-files-found: warn
+      - name: Upload successful actual visual evidence (disposable test screens only)
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: telegram-native-visuals-${{ inputs.emulator_only && 'smoke' || 'preview' }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            telegram-evidence/loom-ci-*.png
+            telegram-evidence/loom-ci-*.json
+            telegram-evidence/visual-validation.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: success() && !inputs.emulator_only
         with:
