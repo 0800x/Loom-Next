@@ -194,7 +194,7 @@ public final class LoomMessengerView extends LinearLayout {
     private void open(Chat chat){
         endSearch();
         currentId=chat.id;currentTitle=chat.title;messages=Collections.emptyList();messageLoading=true;messageError=null;sendAllowed=false;
-        draft.setText(drafts.getOrDefault(chat.id,""));
+        String savedDraft=drafts.get(chat.id);draft.setText(savedDraft==null?"":savedDraft);
         drawConversation(true);
         delegate.openChat(chat.id);
     }

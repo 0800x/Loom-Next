@@ -1,0 +1,99 @@
+package io.loom.next.session;
+
+import android.content.Context;
+import android.util.Base64;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import io.loom.next.auth.AccountIdentity;
+import io.loom.next.identity.DiscoveryVerifier;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class KeystoreEnrollmentTest {
+    private static Context context(){return InstrumentationRegistry.getInstrumentation().getTargetContext();}
+    private static String namespace(){return "test-"+UUID.randomUUID().toString().replace("-","");}
+    @Test public void actualAndroidKeystoreRoundTripAndTamper()throws Exception{
+        String ns=namespace();KeystoreVault a=new KeystoreVault(context(),ns,"test-binding",1024);
+        byte[] first="test-private-sentinel".getBytes(StandardCharsets.UTF_8);
+        assertNull(a.load());a.save(first);
+        assertArrayEquals(first,new KeystoreVault(context(),ns,"test-binding",1024).load());
+        byte[] replacement="replacement".getBytes(StandardCharsets.UTF_8);a.save(replacement);
+        assertArrayEquals(replacement,a.load());
+        File f=new File(context().getNoBackupFilesDir(),"loom-"+ns+"-v1.enc");
+        try(RandomAccessFile r=new RandomAccessFile(f,"rw")){
+            assertTrue(r.length()>replacement.length);
+            long last=r.length()-1;r.seek(last);int b=r.read();r.seek(last);r.write(b^1);
+        }
+        try{a.load();fail("Tampered vault accepted");}catch(java.security.GeneralSecurityException expected){}
+    }
+
+    private static final String ORIGIN="https://node.example:8443";
+    private static final String KEY="11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+    private static final String PIN="node:If4x36FUomFia_hUBG_SJxt77UtqvkWqWId-9H-XIbk";
+    private static final String SIG="aHYow2J8DVnDod9hS16oU6gc+4KXyn6vlyEUlao3bH9Zcf2IammCaUYluxg4vMgIQXoj+Tv0MUYQqjMM+4+9CA==";
+    private static AccountApi.Response challenge(byte[] body)throws Exception{
+        String nonce=new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("challenge");
+        String hex="9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+        byte[] seed=new byte[32];for(int i=0;i<32;i++)seed[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+        byte[] sig=AccountIdentity.sign(seed,("loom-node-challenge-v1\n"+nonce).getBytes(StandardCharsets.UTF_8));
+        return new AccountApi.Response(200,new JSONObject().put("nodeId",PIN).put("challenge",nonce).put("signature",Base64.encodeToString(sig,Base64.NO_WRAP)));
+    }
+    private static JSONObject response(String access,String refresh)throws org.json.JSONException{
+        return new JSONObject().put("accountId","account-example").put("deviceId","dev_00000000-0000-0000-0000-000000000001").put("address","@alice:node.example:8443")
+            .put("accessToken",access).put("refreshToken",refresh).put("accessTokenExpiresInSeconds",300);
+    }
+    @Test public void sameDeviceResumesAfterLostPublicationThenPersistsRefresh()throws Exception{
+        String ns=namespace();
+        KeystoreVault vault=new KeystoreVault(context(),ns,"enrollment-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        int[] registrations={0}, publications={0}, refreshes={0};byte[][] bundleBody={null};
+        String[] nonce={null};
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            String path=uri.getPath();
+            if(path.endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(path.endsWith("/register")){registrations[0]++;return new AccountApi.Response(201,response("access-first","refresh-first"));}
+            if(path.endsWith("/key-bundle")){
+                publications[0]++;assertNotNull(h.get("X-Loom-Request-Signature"));
+                if(publications[0]==1){bundleBody[0]=body.clone();nonce[0]=h.get("X-Loom-Request-Nonce");throw new IOException("lost acknowledgement after publication");}
+                assertArrayEquals("Same signed bundle must be republished",bundleBody[0],body);assertNotEquals(nonce[0],h.get("X-Loom-Request-Nonce"));
+                return new AccountApi.Response(200,new JSONObject());
+            }
+            if(path.endsWith("/refresh")){
+                refreshes[0]++;assertEquals("refresh-first",new JSONObject(new String(body,StandardCharsets.UTF_8)).getString("refreshToken"));
+                return new AccountApi.Response(200,response("access-second","refresh-second"));
+            }
+            throw new IOException("Unexpected operation");
+        });
+        AccountEnrollment initial=new AccountEnrollment(vault,api);
+        List<String> words=initial.prepareRegistration("alice");
+        StringBuilder phrase=new StringBuilder();for(String word:words){if(phrase.length()>0)phrase.append(' ');phrase.append(word);}
+        char[] wrong="correct-password".toCharArray();
+        try{initial.register("alice","Alice",wrong,"Android","bad phrase");fail("Recovery was not checked");}catch(IllegalArgumentException expected){}
+        assertEquals(0,registrations[0]);assertEquals(AccountEnrollment.State.PREPARED,initial.state());for(char c:wrong)assertEquals('\0',c);
+        char[] password="correct-password".toCharArray();
+        try{initial.register("alice","Alice",password,"Android",phrase.toString());fail("Expected lost response");}catch(IOException expected){}
+        assertEquals(AccountEnrollment.State.DEVICE_KEYS_SAVED,initial.state());assertEquals(1,registrations[0]);
+        for(char c:password)assertEquals('\0',c);
+        AccountEnrollment reopened=new AccountEnrollment(new KeystoreVault(context(),ns,"enrollment-test",64*1024),api);
+        assertEquals(AccountEnrollment.State.ENROLLED,reopened.resumePublication().state);
+        assertEquals(2,publications[0]);assertEquals(1,registrations[0]);
+        // Simulate expiry of only the locally recorded access token, keeping the real
+        // Keystore encrypted envelope and all identity/device material unchanged.
+        byte[] bytes=vault.load();JSONObject persisted=new JSONObject(new String(bytes,StandardCharsets.UTF_8));Arrays.fill(bytes,(byte)0);
+        persisted.put("accessExpiresAt",0L);vault.save(persisted.toString().getBytes(StandardCharsets.UTF_8));
+        assertEquals("access-second",reopened.session().accessToken);
+        AccountEnrollment afterRestart=new AccountEnrollment(new KeystoreVault(context(),ns,"enrollment-test",64*1024),api);
+        assertEquals("refresh-second",afterRestart.session().refreshToken);assertEquals(1,refreshes[0]);
+        try(AccountEnrollment.DeviceContext device=afterRestart.openDeviceContext()){assertEquals(afterRestart.session().deviceId,device.local.deviceId);}
+    }
+}

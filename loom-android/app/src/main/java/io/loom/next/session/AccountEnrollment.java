@@ -3,6 +3,7 @@ package io.loom.next.session;
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
 import io.loom.next.auth.RecoveryPhrase;
+import io.loom.next.auth.VerifiedDevice;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -193,6 +194,30 @@ public final class AccountEnrollment {
                 DeviceBundle bundle=reconstruct(r,identity,signing,agreement);
                 AccountApi.Session next=api.refresh(previous,api.restoredPublication(previous,bundle),signing);
                 storeSession(r,next);save(r);return next;
+            }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
+        }
+    }
+    /** Scoped credentials for encrypted messages. Never pass to the view or log them. */
+    static final class DeviceContext implements AutoCloseable{
+        final AccountApi.Session session;final String identityPublicKey;final VerifiedDevice local;
+        final byte[] signingSeed,agreementSeed;
+        DeviceContext(AccountApi.Session session,String identityPublicKey,VerifiedDevice local,byte[] signing,byte[] agreement){
+            this.session=session;this.identityPublicKey=identityPublicKey;this.local=local;this.signingSeed=signing;this.agreementSeed=agreement;
+        }
+        @Override public void close(){Arrays.fill(signingSeed,(byte)0);Arrays.fill(agreementSeed,(byte)0);}
+    }
+    DeviceContext openDeviceContext()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            AccountApi.Session session=session();JSONObject r=read();
+            byte[] identity=null, signing=null, agreement=null;
+            try{
+                identity=entropy(r);signing=seed(r,"deviceSigningSeed");agreement=seed(r,"deviceAgreementSeed");
+                AccountIdentity key=AccountIdentity.fromEntropy(identity);
+                if(!session.identityId.equals(key.identityId))throw new SecurityException("Identity does not match enrolled session");
+                DeviceBundle b=reconstruct(r,identity,signing,agreement);
+                VerifiedDevice verified=VerifiedDevice.verify(new JSONObject(new String(b.wireBytes(),StandardCharsets.UTF_8)),key.identityId,key.publicKey);
+                DeviceContext ctx=new DeviceContext(session,key.publicKey,verified,signing,agreement);
+                signing=null;agreement=null;return ctx;
             }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
         }
     }
