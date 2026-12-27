@@ -1,0 +1,16 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    plugins { id 'com.android.library' version '9.5.2' }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google(); mavenCentral()
+        // Only the exact LiveKit POM's AudioSwitch transitive group.
+        maven { url 'https://jitpack.io'; content { includeGroup 'com.github.davidliu' } }
+    }
+}
+rootProject.name='LoomIsolatedConferenceMedia'
+['device-auth','node-identity','node-transport','session-core','mls-native','group-media'].each { name ->
+    include(":$name"); project(":$name").projectDir=file("../$name")
+}

@@ -1,0 +1,46 @@
+// Isolated SDK candidate. No dependency from actual Loom Telegram application.
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.conference'
+    compileSdk 36
+    defaultConfig {
+        minSdk 24
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { jniLibs { keepDebugSymbols += ["**/liblkjingle_peerconnection_so.so", "**/liblivekit_ffi.so"] } }
+    lint { abortOnError true }
+}
+dependencies {
+    implementation project(':session-core')
+    implementation 'io.livekit:livekit-android:2.32.0'
+    implementation('io.github.webrtc-sdk:android-prefixed:150.7871.10') { version { strictly '150.7871.10' } }
+    implementation('io.livekit:livekit-ffi-android:0.13.2') { version { strictly '0.13.2' } }
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation project(':mls-native')
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'junit:junit:4.13.2'
+}
+tasks.register('verifyConferenceNativeArtifacts') {
+    doLast {
+        def expected=[
+            'livekit-android-2.32.0.aar':'716cc74675800ed288a12a52e456c0773e8676a4c44cb56bd2aef29ccc178a76',
+            'livekit-ffi-android-0.13.2.aar':'609596d670d175819bdcdb4874f3281885f39b1512765399f142e68026a5b0fb',
+            'android-prefixed-150.7871.10.aar':'7f397209478d71e922b8d7458449899bf1e205ac11dead655d5807468878cd55'
+        ]
+        def found=[:] as Map
+        configurations.debugRuntimeClasspath.incoming.artifacts.artifactFiles.files.each { f ->
+            if(expected.containsKey(f.name)) {
+                if(found.containsKey(f.name)) throw new GradleException('Duplicate conference SDK artifact')
+                def md=java.security.MessageDigest.getInstance('SHA-256')
+                f.withInputStream { input -> byte[] buf = new byte[65536]; int n; while ((n=input.read(buf))!=-1) md.update(buf,0,n) }
+                found[f.name]=md.digest().encodeHex().toString()
+            }
+        }
+        if(found!=expected) throw new GradleException('Conference SDK artifact hash/version mismatch')
+    }
+}

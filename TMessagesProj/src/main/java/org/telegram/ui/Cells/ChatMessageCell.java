@@ -2242,7 +2242,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 clock.setColor(getThemedColor(Theme.key_chat_outSentClock));
                 clock.setBounds(right - clock.getIntrinsicWidth(), y - clock.getIntrinsicHeight(), right, y);
                 clock.draw(canvas);
-                postInvalidateOnAnimation();
+                // A durable offline QUEUED row can outlive any active send.
+                // Keep the genuine clock visible without scheduling frames forever.
+                if (loomDeliveryState == org.telegram.ui.ChatActivity.LoomDeliveryState.SENDING) postInvalidateOnAnimation();
                 break;
             }
             case SENT:

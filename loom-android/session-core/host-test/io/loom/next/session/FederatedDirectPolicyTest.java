@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+package io.loom.next.session;
+import io.loom.next.auth.*;
+import io.loom.next.identity.DiscoveryVerifier;
+import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.json.*;
+import org.junit.Test;
+import static org.junit.Assert.*;
+/** Host-only adversarial home response fixture; actual original Node integration separate. */
+public final class FederatedDirectPolicyTest {
+    private static byte[] seed(int value){byte[] b=new byte[32];Arrays.fill(b,(byte)value);return b;}
+    private static String homeId(int seed){return AccountIdentity.fromEntropy(seed(seed)).identityId.replace("chn:","node:");}
+    @Test public void strictCanonicalAuthorityAndLiteralOnlyContent()throws Exception{
+        assertEquals("node.example",FederatedAddress.parse("@alice:node.example").authority);assertEquals("127.0.0.1:17583",FederatedAddress.parse("@alice:127.0.0.1:17583").authority);assertEquals("[::1]:8443",FederatedAddress.parse("@alice:[::1]:8443").authority);
+        for(String invalid:Arrays.asList("@Alice:node.example","@alice:Node.example","@alice:node.example.","@alice:node.example:443","@alice:node.example:0443","@alice:node.example:65536","@alice:127.1","@alice:0x7f000001","@alice:example.123","@alice:127.000.0.1","@alice:node.example/path","@alice:user@node.example","@alice:node.example?query","@alice:node.example#x","@alice:node.example\r\n","@alice:node_example","@alice:node.example:0"))assertThrows(SecurityException.class,()->FederatedAddress.parse(invalid));
+        RemoteTextPolicy.require("سلام 🌿",null,"TEXT");RemoteTextPolicy.require(LoomContentProjection.encodeLiteral("\u2063loom.content.v1:literal"),null,"TEXT");String p="\u2063loom.content.v1:";for(String invalid:Arrays.asList(p+"{\"v\":1,\"text\":\"\",\"location\":{}}",p+"{\"v\":1,\"text\":\"\",\"attachment\":{}}",p+"{\"v\":1,\"text\":\"\",\"control\":{}}",p+"{\"v\":1,\"text\":\"hi\",\"reply\":{}}",p+"{\"v\":1,\"text\":\"hi\",\"forwarded\":true}",p+"{\"v\":1,\"v\":1,\"text\":\"hi\"}",p+"{\"v\":1,\"text\":\"hi\",\"t\\u0065xt\":\"dup\"}"," "+p+"{\"v\":1,\"text\":\"\",\"attachment\":null}"))assertThrows(SecurityException.class,()->RemoteTextPolicy.require(invalid,null,"TEXT"));assertThrows(SecurityException.class,()->RemoteTextPolicy.require("text","reply-id","TEXT"));assertThrows(SecurityException.class,()->RemoteTextPolicy.require("text",null,"SYSTEM"));
+    }
+    private static DiscoveryVerifier.Verified node(String authority,int n)throws Exception{AccountIdentity a=AccountIdentity.fromEntropy(seed(n));String origin="https://"+authority,id=a.identityId.replace("chn:","node:");String canonical=authority+"\nloom-federation-v1\n"+origin+"\n"+id+"\n"+a.publicKey;String signature=Base64.getEncoder().encodeToString(AccountIdentity.sign(seed(n),canonical.getBytes(StandardCharsets.UTF_8)));return DiscoveryVerifier.verify(origin,origin,DiscoveryVerifier.PROTOCOL,id,a.publicKey,signature);}
+    private static ChatApi api(DiscoveryVerifier.Verified node)throws Exception{AccountIdentity own=AccountIdentity.fromEntropy(seed(4));AccountApi a=new AccountApi(node,node.nodeId);AccountApi.Session session=a.restoreSession(new JSONObject().put("username","alice").put("identityId",own.identityId).put("accountId","acc-test").put("deviceId","dev_00000000-0000-4000-8000-000000000101").put("address","@alice:"+node.authority).put("accessToken","access-test").put("refreshToken","refresh-test"));return new ChatApi(node,node.nodeId,session,seed(5));}
+    private static JSONObject profile(String address,String home,String nodeId,int identity)throws Exception{AccountIdentity root=AccountIdentity.fromEntropy(seed(identity));DeviceBundle b=DeviceBundle.create(seed(identity),seed(identity+1),seed(identity+2),"dev_00000000-0000-4000-8000-000000000102","Remote fixture",1760000000000L);return new JSONObject().put("address",address).put("displayName","Remote").put("identity",new JSONObject().put("identityId",root.identityId).put("publicKey",root.publicKey).put("fingerprint",root.fingerprint)).put("homeNode",new JSONObject().put("nodeId",nodeId).put("domain",home)).put("version","fixture-1").put("updatedAt","2026-12-27T00:00:00.000Z").put("devices",new JSONArray().put(new JSONObject(new String(b.wireBytes(),StandardCharsets.UTF_8))));}
+    private static ChatApi.Peer parse(ChatApi api,JSONObject profile,String address)throws Exception{Method method=ChatApi.class.getDeclaredMethod("parsePeer",JSONObject.class,String.class,boolean.class);method.setAccessible(true);try{return (ChatApi.Peer)method.invoke(api,profile,address,true);}catch(InvocationTargetException e){Throwable cause=e.getCause();if(cause instanceof Exception)throw (Exception)cause;throw e;}}
+    @Test public void maliciousDelegatedMetadataAndRootOrNodeChangeOrCrossHomeProofFailClosed()throws Exception{
+        DiscoveryVerifier.Verified local=node("home.example",20),other=node("other.example",20);String addr="@bob:remote.example",remote=homeId(30),replacement=homeId(31);JSONObject valid=profile(addr,"remote.example",remote,40);
+        try(ChatApi a=api(local);ChatApi b=api(other)){
+            ChatApi.Peer p=parse(a,valid,addr);assertTrue(p.federated);assertEquals(remote,p.nodeId);assertEquals("remote.example",p.homeAuthority);p.requirePin(p.identityId,p.publicKey,remote);assertThrows(SecurityException.class,()->p.requirePin(p.identityId,p.publicKey));
+            ChatApi.Peer changedNode=parse(a,profile(addr,"remote.example",replacement,40),addr);assertThrows(SecurityException.class,()->changedNode.requirePin(p.identityId,p.publicKey,remote));
+            ChatApi.Peer changedRoot=parse(a,profile(addr,"remote.example",remote,50),addr);assertThrows(SecurityException.class,()->changedRoot.requirePin(p.identityId,p.publicKey,remote));
+            assertThrows(SecurityException.class,()->parse(a,profile(addr,"remote.example",local.nodeId,40),addr));assertThrows(SecurityException.class,()->parse(a,profile(addr,"evil.example",remote,40),addr));assertThrows(SecurityException.class,()->parse(a,profile("@bob:home.example","home.example",remote,40),"@bob:home.example"));
+            JSONObject forged=new JSONObject(valid.toString());forged.getJSONArray("devices").getJSONObject(0).put("agreementPublicKey",AccountIdentity.fromEntropy(seed(99)).publicKey);assertThrows(SecurityException.class,()->parse(a,forged,addr));JSONObject missing=new JSONObject(valid.toString());missing.remove("updatedAt");assertThrows(Exception.class,()->parse(a,missing,addr));JSONObject wrongRoot=new JSONObject(valid.toString());wrongRoot.getJSONObject("identity").put("publicKey",AccountIdentity.fromEntropy(seed(90)).publicKey);assertThrows(SecurityException.class,()->parse(a,wrongRoot,addr));
+            Method require=ChatApi.class.getDeclaredMethod("requirePeer",ChatApi.Peer.class);require.setAccessible(true);InvocationTargetException cross=assertThrows(InvocationTargetException.class,()->require.invoke(b,p));assertTrue(cross.getCause() instanceof SecurityException);
+        }
+    }
+}

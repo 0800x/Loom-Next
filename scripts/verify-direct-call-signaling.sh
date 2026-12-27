@@ -21,7 +21,7 @@ fetch org/java-websocket/Java-WebSocket/1.6.0/Java-WebSocket-1.6.0.jar eae29213e
 fetch org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar e7c2a48e8515ba1f49fa637d57b4e2f590b3f5bd97407ac699c3aa5efb1204a9
 fetch org/slf4j/slf4j-nop/2.0.13/slf4j-nop-2.0.13.jar 8962a107b4a8bdf80b6c17e470cd3614ad3329643833ff5cf0c60c7dce9deaac
 mapfile -t sources < <(find "$root/loom-android/device-auth/src/main/java" "$root/loom-android/node-identity/src/main/java" "$root/loom-android/node-transport/src/main/java" -name '*.java' -print | sort)
-for class in AccountApi ChatApi GroupApi; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$class.java"); done
+for class in AccountApi ChatApi FederatedAddress RemoteTextPolicy GroupApi; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$class.java"); done
 for class in DirectCallSignalApi CallVerification; do sources+=("$root/loom-android/call-signaling/src/main/java/io/loom/next/session/$class.java"); done
 sources+=("$root/native/call-signaling/test/RealNodeDirectCallSignalTest.java" "$root/native/call-signaling/test/CallVerificationTest.java")
 "$JAVA_HOME/bin/javac" --release 17 -cp "$tmp/jars/*" -d "$tmp/classes" "${sources[@]}"

@@ -63,15 +63,19 @@ public final class ChatApi implements AutoCloseable {
 
     /** Profile identity is cryptographically consistent, but initial trust still needs explicit user confirmation. */
     public static final class Peer {
-        public final String address,displayName,identityId,publicKey,fingerprint,nodeId;
+        public final String address,displayName,identityId,publicKey,fingerprint,nodeId,homeAuthority;
+        public final boolean federated;private final String verifiedByHomeNode,verifiedByHomeAuthority;
         public final List<VerifiedDevice> devices;
-        private Peer(String address,String displayName,String identity,String key,String fp,String node,List<VerifiedDevice> devices){
-            this.address=address;this.displayName=displayName;identityId=identity;publicKey=key;fingerprint=fp;nodeId=node;
+        private Peer(String address,String displayName,String identity,String key,String fp,String node,String authority,String verifiedBy,String verifiedAuthority,List<VerifiedDevice> devices){
+            this.address=address;this.displayName=displayName;identityId=identity;publicKey=key;fingerprint=fp;nodeId=node;homeAuthority=authority;verifiedByHomeNode=verifiedBy;verifiedByHomeAuthority=verifiedAuthority;federated=!node.equals(verifiedBy);
             this.devices=Collections.unmodifiableList(new ArrayList<>(devices));
         }
         public void requirePin(String expectedIdentityId,String expectedPublicKey) {
-            if(!identityId.equals(expectedIdentityId)||!publicKey.equals(expectedPublicKey))
-                throw new SecurityException("Peer identity changed; verify it before continuing");
+            if(federated)throw new SecurityException("Federated pin must include verified remote home Node ID");
+            requirePin(expectedIdentityId,expectedPublicKey,nodeId);
+        }
+        public void requirePin(String expectedIdentityId,String expectedPublicKey,String expectedHomeNodeId){
+            if(!identityId.equals(expectedIdentityId)||!publicKey.equals(expectedPublicKey)||!nodeId.equals(expectedHomeNodeId))throw new SecurityException("Peer identity or home Node changed; verify before continuing");
         }
         public VerifiedDevice requireDevice(String id) {
             for(VerifiedDevice d:devices)if(d.deviceId.equals(id))return d;
@@ -159,20 +163,30 @@ public final class ChatApi implements AutoCloseable {
         JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,PROFILE_RESPONSE);
         return parsePeer(response,address,true);
     }
+    /** Only direct text uses this explicit federation-aware directory. All legacy resolvePeer
+     * callers remain local-only (groups/calls/media/other modules cannot silently opt in). The
+     * pinned home Node verifies original signed remote discovery/profile and strips the remote
+     * signature in its response; we trust that home assertion over authenticated HTTPS, verify
+     * root fingerprint and both bundle signatures independently, and persist exact remote nodeId.
+     * Never dial any peer URL/address from this client or transfer account credentials off home. */
+    public Peer resolveDirectPeer(String address)throws IOException,JSONException{
+        FederatedAddress.parse(address);JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,PROFILE_RESPONSE);return parsePeer(response,address,true);
+    }
     private Peer parsePeer(JSONObject j,String expectedAddress,boolean includeDevices) throws IOException,JSONException {
         String address=string(j,"address",512);
-        if(!address.equals(expectedAddress)||!localAddress(address,node.authority))throw new SecurityException("Unexpected peer address");
+        FederatedAddress parsed=FederatedAddress.parse(address);if(!address.equals(expectedAddress))throw new SecurityException("Unexpected peer address");
         JSONObject identity=j.getJSONObject("identity"),home=j.getJSONObject("homeNode");
         String id=string(identity,"identityId",256),key=string(identity,"publicKey",64),fp=string(identity,"fingerprint",128);
-        if(!validIdentity(id)||!node.nodeId.equals(string(home,"nodeId",256))||!node.authority.equals(string(home,"domain",320)))
-            throw new SecurityException("Unexpected peer node or identity");
+        String homeId=string(home,"nodeId",256),domain=string(home,"domain",320);
+        if(!validIdentity(id)||!parsed.authority.equals(domain)||!FederatedAddress.validPeerNode(address,homeId,node.authority,node.nodeId))throw new SecurityException("Unexpected peer node or identity");
         byte[] raw=decodeKey(key),digest=sha256(raw);
         if(!id.equals("chn:"+base64(digest).replace('+','-').replace('/','_').replace("=",""))||!fp.equals(fingerprint(digest)))
             throw new SecurityException("Peer identity key does not match fingerprint");
         List<VerifiedDevice> devices=new ArrayList<>();
+        boolean remote=!node.nodeId.equals(homeId);if(remote){string(j,"version",128);String updated=string(j,"updatedAt",64);if(!updated.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z"))throw new SecurityException("Malformed delegated federation metadata");}
         if(includeDevices){
             JSONArray bundles=j.getJSONArray("devices");
-            if(bundles.length()>DirectMessageCodec.MAX_DEVICES)throw new IOException("Too many active peer devices");
+            if(bundles.length()>(remote?64:DirectMessageCodec.MAX_DEVICES))throw new IOException("Too many active peer devices");
             Set<String> seen=new HashSet<>();
             for(int i=0;i<bundles.length();i++){
                 VerifiedDevice verified=VerifiedDevice.verify(bundles.getJSONObject(i),id,key);
@@ -180,10 +194,10 @@ public final class ChatApi implements AutoCloseable {
                 devices.add(verified);
             }
         }
-        return new Peer(address,string(j,"displayName",256),id,key,fp,node.nodeId,devices);
+        return new Peer(address,string(j,"displayName",256),id,key,fp,homeId,domain,node.nodeId,node.authority,devices);
     }
     private void requirePeer(Peer peer) {
-        if(peer==null||!node.nodeId.equals(peer.nodeId)||!localAddress(peer.address,node.authority))throw new SecurityException("Peer belongs to a different node");
+        if(peer==null||!node.nodeId.equals(peer.verifiedByHomeNode)||!node.authority.equals(peer.verifiedByHomeAuthority)||!FederatedAddress.parse(peer.address).authority.equals(peer.homeAuthority)||!FederatedAddress.validPeerNode(peer.address,peer.nodeId,node.authority,node.nodeId))throw new SecurityException("Peer belongs to a different verified home context");
     }
     /** The caller must pass a profile compared to its persistent, explicitly confirmed identity pin. */
     public Conversation openDirect(Peer pinnedPeer) throws IOException,JSONException {
@@ -192,7 +206,8 @@ public final class ChatApi implements AutoCloseable {
         JSONObject result=request("POST","/api/v1/conversations",new JSONObject().put("address",pinnedPeer.address),201,PROFILE_RESPONSE);
         if(!pinnedPeer.address.equals(string(result,"peerAddress",512)))throw new SecurityException("Conversation peer mismatch");
         Peer profile=parsePeer(result.getJSONObject("profile"),pinnedPeer.address,false);
-        profile.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey);
+        profile.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey,pinnedPeer.nodeId);
+        if(pinnedPeer.federated){Peer fresh=resolveDirectPeer(pinnedPeer.address);fresh.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey,pinnedPeer.nodeId);if(fresh.devices.isEmpty())throw new SecurityException("No active federated recipient device");}
         String id=string(result,"conversationId",256);requireConversation(id);
         return new Conversation(id,"direct",pinnedPeer.displayName,pinnedPeer.address,0,0);
     }
@@ -212,17 +227,19 @@ public final class ChatApi implements AutoCloseable {
     /** Call on fresh resolved/pin-checked profiles. Outbox stores this immutable snapshot to
      * stop retries after enrollment/revocation changes; never re-encrypt an existing clientId. */
     public static String deviceSet(Peer own,Peer peer) {
-        if(own==null||peer==null||own.identityId.equals(peer.identityId))throw new IllegalArgumentException("Expected two distinct verified identities");
+        if(own==null||peer==null||own.federated||!own.verifiedByHomeNode.equals(peer.verifiedByHomeNode)||!own.verifiedByHomeAuthority.equals(peer.verifiedByHomeAuthority)||own.identityId.equals(peer.identityId))throw new IllegalArgumentException("Expected two distinct verified identities");
         List<String> rows=new ArrayList<>();
         for(VerifiedDevice d:own.devices)rows.add(d.identityId+"|"+d.deviceId+"|"+d.fingerprint);
         for(VerifiedDevice d:peer.devices)rows.add(d.identityId+"|"+d.deviceId+"|"+d.fingerprint);
         Collections.sort(rows);
+        if(peer.federated)rows.add(0,"remote-home|"+peer.homeAuthority+"|"+peer.nodeId);
         StringBuilder snapshot=new StringBuilder();for(String row:rows){if(snapshot.length()>0)snapshot.append('\n');snapshot.append(row);}
         return snapshot.toString();
     }
+    public static boolean isFederatedSnapshot(String snapshot){return snapshot!=null&&snapshot.startsWith("remote-home|");}
     private void requireOwn(Peer own) {
         requirePeer(own);
-        if(!session.address.equals(own.address)||!session.identityId.equals(own.identityId))throw new SecurityException("Own account identity mismatch");
+        if(own.federated||!session.address.equals(own.address)||!session.identityId.equals(own.identityId))throw new SecurityException("Own account identity mismatch");
     }
     /** Resolve fresh device sets and bind the selected conversation to the pinned peer before encrypting. */
     public PendingMessage prepareText(String conversationId,Peer own,Peer pinnedPeer,String plaintext,String clientId,String replyId) throws IOException,JSONException {return prepare(conversationId,own,pinnedPeer,plaintext,clientId,replyId,"TEXT");}
@@ -230,11 +247,10 @@ public final class ChatApi implements AutoCloseable {
     private PendingMessage prepare(String conversationId,Peer own,Peer pinnedPeer,String plaintext,String clientId,String replyId,String type)throws IOException,JSONException{
         requireOwn(own);requirePeer(pinnedPeer);requireConversation(conversationId);
         if(session.address.equals(pinnedPeer.address)||session.identityId.equals(pinnedPeer.identityId))throw new IllegalArgumentException("Direct peer must be another identity");
-        boolean matching=false;
-        for(Conversation c:listConversations())if(c.id.equals(conversationId)&&"direct".equals(c.kind)&&pinnedPeer.address.equals(c.peerAddress))matching=true;
-        if(!matching)throw new SecurityException("Conversation does not belong to the pinned peer");
-        Peer freshOwn=resolvePeer(own.address),freshPeer=resolvePeer(pinnedPeer.address);
-        freshOwn.requirePin(own.identityId,own.publicKey);freshPeer.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey);
+        if(pinnedPeer.federated)RemoteTextPolicy.require(plaintext,replyId,type);
+        requireConversationPeer(conversationId,pinnedPeer.address);
+        Peer freshOwn=resolvePeer(own.address),freshPeer=pinnedPeer.federated?resolveDirectPeer(pinnedPeer.address):resolvePeer(pinnedPeer.address);
+        freshOwn.requirePin(own.identityId,own.publicKey,own.nodeId);freshPeer.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey,pinnedPeer.nodeId);
         VerifiedDevice local=freshOwn.requireDevice(session.deviceId);
         List<VerifiedDevice> recipients=new ArrayList<>(freshOwn.devices);recipients.addAll(freshPeer.devices);
         byte[] seed=copySeed();
@@ -244,8 +260,25 @@ public final class ChatApi implements AutoCloseable {
             return new PendingMessage(core.conversationId,core.clientId,core.ciphertext,core.replyToMessageId,deviceSet(freshOwn,freshPeer),core.type);
         }finally{Arrays.fill(seed,(byte)0);}
     }
+    private String requireConversationPeer(String conversation,String expected)throws IOException,JSONException{
+        requireConversation(conversation);for(Conversation c:listConversations())if(c.id.equals(conversation)&&"direct".equals(c.kind)&&c.peerAddress!=null&&(expected==null||expected.equals(c.peerAddress))){FederatedAddress.parse(c.peerAddress);return c.peerAddress;}throw new SecurityException("Conversation does not belong to the pinned peer");
+    }
+    /** Preserve local media/control behavior, but never let restored untyped pending bytes bypass
+     * remote content policy. The authenticated home conversation determines whether route is local. */
     public SendReceipt send(PendingMessage pending) throws IOException,JSONException {
         if(pending==null)throw new IllegalArgumentException("Missing encrypted message");
+        if(!localAddress(requireConversationPeer(pending.conversationId,null),node.authority)||isFederatedSnapshot(pending.deviceSet))throw new SecurityException("Federated text requires verified remote send path");return sendInternal(pending);
+    }
+    /** Freshly revalidate both independently pinned identities, exact remote home node and
+     * recipient snapshot; decrypt the existing own-recipient box to enforce literal text policy.
+     * Supports immutable outbox restart/retry without trusting serialized claims or re-encrypting. */
+    public SendReceipt sendFederatedText(PendingMessage pending,Peer own,Peer pinnedPeer,byte[] agreementSeed)throws IOException,JSONException{
+        if(pending==null)throw new IllegalArgumentException("Missing encrypted message");requireOwn(own);requirePeer(pinnedPeer);if(!pinnedPeer.federated||!"TEXT".equals(pending.type)||pending.replyToMessageId!=null)throw new SecurityException("Federated direct supports literal text only");requireConversationPeer(pending.conversationId,pinnedPeer.address);
+        Peer freshOwn=resolvePeer(own.address),freshPeer=resolveDirectPeer(pinnedPeer.address);freshOwn.requirePin(own.identityId,own.publicKey,own.nodeId);freshPeer.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey,pinnedPeer.nodeId);
+        if(!Objects.equals(deviceSet(freshOwn,freshPeer),pending.deviceSet)||freshPeer.devices.isEmpty())throw new SecurityException("Federated recipient device set changed; do not re-encrypt or retry");
+        VerifiedDevice local=freshOwn.requireDevice(session.deviceId);String plaintext=DirectMessageCodec.decrypt(pending.ciphertext,session.address,local,local,agreementSeed,freshPeer.identityId,null);RemoteTextPolicy.require(plaintext,null,pending.type);RemoteTextPolicy.requireRecipients(pending.ciphertext,freshOwn.devices,freshPeer.devices);return sendInternal(pending);
+    }
+    private SendReceipt sendInternal(PendingMessage pending) throws IOException,JSONException {
         DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
         if(!session.address.equals(header.senderAddress)||!session.identityId.equals(header.senderIdentityId)||!session.deviceId.equals(header.senderDeviceId))
             throw new SecurityException("Encrypted message belongs to another device");
@@ -287,14 +320,14 @@ public final class ChatApi implements AutoCloseable {
         if(!type.equals(string(payload,"type",32))||!DirectMessageCodec.PROTOCOL_VERSION.equals(string(payload,"protocolVersion",128)))
             throw new SecurityException("Unsupported or unauthenticated message type");
         String sender=string(payload,"senderAddress",512),ciphertext=string(payload,"ciphertext",DirectMessageCodec.MAX_ENVELOPE_BYTES);
-        String reply=nullableString(payload,"replyToMessageId",256);if("SYSTEM".equals(type)&&reply!=null)throw new SecurityException("Control reply binding forbidden");
+        String reply=nullableString(payload,"replyToMessageId",256);if("SYSTEM".equals(type)&&reply!=null)throw new SecurityException("Control reply binding forbidden");if(pinnedPeer.federated&&(!"TEXT".equals(type)||reply!=null))throw new SecurityException("Federated direct supports literal text only");
         DirectMessageCodec.Header header=DirectMessageCodec.inspect(ciphertext);
         Peer actualSender;
         if(own.address.equals(sender))actualSender=own;
         else if(pinnedPeer.address.equals(sender))actualSender=pinnedPeer;
         else throw new SecurityException("Unexpected sender address");
         if(!actualSender.identityId.equals(header.senderIdentityId))throw new SecurityException("Unexpected sender identity");
-        return DirectMessageCodec.decrypt(ciphertext,sender,actualSender.requireDevice(header.senderDeviceId),own.requireDevice(session.deviceId),agreementSeed,pinnedPeer.identityId,reply);
+        String plaintext=DirectMessageCodec.decrypt(ciphertext,sender,actualSender.requireDevice(header.senderDeviceId),own.requireDevice(session.deviceId),agreementSeed,pinnedPeer.identityId,reply);if(pinnedPeer.federated)RemoteTextPolicy.require(plaintext,reply,type);return plaintext;
     }
     public void ackReceived(List<String> clientIds) throws IOException,JSONException {
         if(clientIds==null||clientIds.isEmpty()||clientIds.size()>50)throw new IllegalArgumentException("Invalid receipt batch");

@@ -138,6 +138,13 @@ final class LoomFileTransfers {
     /** Activity recreation stops a local file operation; durably staged file
      * transfers can be resumed by the new controller for the same device. */
     void close(){closed.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();clearVideo();videoLoadToken.set(Long.MIN_VALUE);PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
+    /** Lock is not revocation: preserve encrypted accepted drafts/history, but
+     * cancel provider writes and drain exact old media worker before re-opening. */
+    java.util.concurrent.CompletableFuture<Void> closeAndDrain(){
+        close();java.util.concurrent.CompletableFuture<Void> mediaDone=new java.util.concurrent.CompletableFuture<>(),exportDone=new java.util.concurrent.CompletableFuture<>();
+        MEDIA.execute(()->mediaDone.complete(null));CANCELLATIONS.execute(()->{try{if(!EXPORT_BARRIER.cancelAndDrain(5,TimeUnit.SECONDS))throw new IOException("Export cleanup incomplete");exportDone.complete(null);}catch(Exception failure){exportDone.completeExceptionally(new IOException("Export cleanup incomplete"));}});
+        java.util.concurrent.CompletableFuture<Void> done=java.util.concurrent.CompletableFuture.allOf(mediaDone,exportDone);ScheduledFuture<?> limit=DEADLINES.schedule(()->done.completeExceptionally(new IOException("Media cleanup deadline")),35,TimeUnit.SECONDS);done.whenComplete((unused,error)->limit.cancel(false));return done;
+    }
     /** Explicit signout/recovery must not finish while old plaintext can still
      * be written. Fail without changing account credentials if provider won't stop. */
     void revokeAuthorization()throws IOException{

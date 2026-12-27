@@ -1,0 +1,62 @@
+name: Loom Next original federated direct text
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/session-core/**'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'native/loom_mls_jni/test/host-shims/**'
+      - 'scripts/verify-federated-direct.sh'
+      - 'scripts/with-staging-federation.sh'
+      - 'scripts/staging-federation-tls-proxy.mjs'
+      - '.github/workflows/loom-next-federated-direct.yml'
+permissions:
+  contents: read
+jobs:
+  original-dual-node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: ['0cc390fb33183b5c303e112efc2277dc07cd3a54','f8e6fe326bc33d8ec6da04e8b7a6225cd6849825']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-loom
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Pinned original Node dependencies
+        working-directory: original-loom/services/loom_server
+        run: npm ci
+      - name: Actual two distinct original HTTPS Nodes, strict mutual trust and hostile changes
+        run: |
+          set -euo pipefail
+          bash scripts/verify-federated-direct.sh original-loom | tee federation-host.log
+          grep -F 'OK (2 tests)' federation-host.log
+          test "$(grep -cF 'OK (1 test)' federation-host.log)" = 3
+          grep -F 'ACTUAL_FEDERATED_DIRECT_TEXT_RECEIPT_IDEMPOTENCE_PASS' federation-host.log
+          grep -F 'ORIGINAL_TRUST_REGISTRY_AUTOMATIC_NODE_CHANGE_REJECTED' federation-host.log
+          grep -F 'ACTUAL_REMOTE_NODE_ROTATION_PIN_REJECTED' federation-host.log
+          grep -F 'ACTUAL_REMOTE_ADDRESS_REASSIGNMENT_PIN_REJECTED' federation-host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: federated-direct-${{ matrix.pin }}-${{ github.sha }}
+          path: federation-host.log
+          if-no-files-found: warn
+          retention-days: 14

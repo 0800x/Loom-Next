@@ -116,6 +116,9 @@ def main():
     require(len(storage)==1 and attr(storage[0],"maxSdkVersion") in ("32","0x20"),"Legacy audio access must end at SDK32")
     require(permission_names.count("android.permission.ACCESS_COARSE_LOCATION")==1 and permission_names.count("android.permission.ACCESS_FINE_LOCATION")==1,"Explicit foreground GPS requires precise and coarse permissions")
     allowed_permissions={"android.permission.ACCESS_COARSE_LOCATION","android.permission.ACCESS_FINE_LOCATION","android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.RECORD_AUDIO","android.permission.READ_MEDIA_AUDIO","android.permission.READ_EXTERNAL_STORAGE"}
+    if args.package == "io.loom.next.lockcandidate" and args.version == "0.0.1-alpha-telegram-lock-candidate":
+        require(permission_names.count("android.permission.USE_BIOMETRIC")==1,"Internal app-lock requires system biometric permission")
+        allowed_permissions.add("android.permission.USE_BIOMETRIC")
     # AndroidX may generate a package-local dynamic receiver guard. It is safe
     # only if the same manifest declares it as signature-protected.
     self_permission=args.package+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"

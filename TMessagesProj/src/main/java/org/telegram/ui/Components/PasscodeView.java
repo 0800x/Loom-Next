@@ -34,6 +34,7 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.TextUtils;
 import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.ActionMode;
@@ -95,6 +96,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if(loomLock)return;
         if (id == NotificationCenter.didGenerateFingerprintKeyPair) {
             checkFingerprintButton();
             if ((boolean) args[0] && SharedConfig.appLocked) {
@@ -481,8 +483,8 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     // glass of the number buttons, as on the QR screen: the background keeps a low-res copy of itself
     // that is used directly as the blur source
     private static final int GLASS_WIDTH = 54;
-    private final GlassSourceBitmap glassSource = new GlassSourceBitmap();
-    private final BlurredBackgroundDrawableViewFactory glassFactory = new BlurredBackgroundDrawableViewFactory(glassSource);
+    private final GlassSourceBitmap glassSource;
+    private final BlurredBackgroundDrawableViewFactory glassFactory;
     private final ReferenceList<View> glassViews = new ReferenceList<>();
     private @Nullable Bitmap glassBitmap;
     private @Nullable Canvas glassCanvas;
@@ -533,14 +535,103 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
             R.id.passcode_btn_fingerprint
     };
 
+    /** Local system authentication only. The view is never granted access to a PIN, password or biometric. */
+    public interface LoomLockSource { void requestAuthentication(PasscodeView view); }
+    private final boolean loomLock;
+    private LoomLockSource loomLockSource;
+    private PasscodeButton loomUnlockButton;
+    private TextView loomUnlockStatus;
+    private boolean loomAuthenticating,loomCanAuthenticate;
+    public static PasscodeView forLoom(Context context,Theme.ResourcesProvider provider,LoomLockSource source){
+        if(source==null)throw new IllegalArgumentException("Real system authentication source required");
+        return new PasscodeView(context,LocaleController.getString(R.string.LoomAppLocked),null,provider,source);
+    }
+    public boolean isLoomLockView(){return loomLock;}
+    public boolean isLoomAuthenticating(){return loomLock&&loomAuthenticating;}
+    public View getLoomUnlockButton(){return loomLock?loomUnlockButton:null;}
+
+    /** Fail closed: an opaque, full-window lock view; host alone owns system prompt/generation and secure unlock. */
+    public void showLoomLocked(CharSequence status,boolean authenticating,boolean canAuthenticate){
+        if(!loomLock)throw new IllegalStateException("Local lock view required");
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Lock state must be main-thread");
+        loomAuthenticating=authenticating&&loomLockSource!=null;loomCanAuthenticate=canAuthenticate&&loomLockSource!=null;
+        setVisibility(VISIBLE);
+        loomUnlockButton.setEnabled(loomCanAuthenticate&&!loomAuthenticating);
+        loomUnlockButton.setAlpha(loomUnlockButton.isEnabled()?1f:.45f);
+        loomUnlockButton.setContentDescription(LocaleController.getString(loomAuthenticating?R.string.Loading:R.string.LoomUnlockWithDevice));
+        loomUnlockStatus.setText(!TextUtils.isEmpty(status)?status:loomAuthenticating?LocaleController.getString(R.string.LoomDeviceAuthenticationPending)
+                :loomCanAuthenticate?"":LocaleController.getString(R.string.LoomDeviceAuthenticationUnavailable));
+        loomUnlockStatus.setVisibility(TextUtils.isEmpty(loomUnlockStatus.getText())?GONE:VISIBLE);
+    }
+    /** Drops callbacks on removal/teardown, never accepts or unlocks. Host removes the view only after verified success. */
+    public void clearLoomLockSource(){
+        if(!loomLock)return;
+        loomLockSource=null;loomAuthenticating=false;loomCanAuthenticate=false;
+        if(loomUnlockButton!=null){loomUnlockButton.setEnabled(false);loomUnlockButton.setAlpha(.45f);}
+    }
+    private void initLoomLock(Context context,Theme.ResourcesProvider provider,LoomLockSource source){
+        loomLockSource=source;
+        setSaveEnabled(false);setClickable(true);setFocusableInTouchMode(true);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        // Original PasscodeView uses a white lock/title over a dark opaque background.
+        // Never capture the chat wallpaper, view contents or real credentials into a glass bitmap.
+        int accent=Theme.getColor(Theme.key_actionBarDefault,provider)|0xff000000;
+        int top=androidx.core.graphics.ColorUtils.blendARGB(accent,0xff142638,.76f)|0xff000000;
+        int bottom=androidx.core.graphics.ColorUtils.blendARGB(accent,0xff081823,.90f)|0xff000000;
+        setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{top,bottom}));
+        android.widget.ScrollView scroll=new android.widget.ScrollView(context);
+        scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);scroll.setSaveEnabled(false);
+        LinearLayout column=new LinearLayout(context);column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);column.setPadding(dp(24),dp(24),dp(24),dp(24));column.setSaveEnabled(false);
+        // Same 58dp original static lock geometry, no RLottie fingerprint simulation.
+        ImageView lockIcon=new ImageView(context);
+        lockIcon.setImageResource(R.drawable.ic_lock_white);lockIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        lockIcon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        column.addView(lockIcon,new LinearLayout.LayoutParams(dp(58),dp(58)));
+        passcodeTextView=new TextView(context);passcodeTextView.setText(title);passcodeTextView.setTypeface(AndroidUtilities.bold());
+        passcodeTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP,18.33f);passcodeTextView.setTextColor(0xffffffff);passcodeTextView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT);titleParams.topMargin=dp(18);column.addView(passcodeTextView,titleParams);
+        subtitleView=new TextView(context);subtitleView.setText(LocaleController.getString(R.string.LoomDeviceAuthenticationInfo));
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP,15);subtitleView.setTextColor(0xccffffff);subtitleView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subtitleParams=new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT);subtitleParams.topMargin=dp(10);column.addView(subtitleView,subtitleParams);
+        // Genuine original PasscodeButton component, neutral lock glyph (not a false enrolled fingerprint).
+        loomUnlockButton=new PasscodeButton(context);loomUnlockButton.setImage(R.drawable.ic_lock_white);
+        loomUnlockButton.setBackground(Theme.createSimpleSelectorCircleDrawable(dp(60),0x30ffffff,0x55ffffff));
+        loomUnlockButton.setFocusable(true);
+        loomUnlockButton.setOnClickListener(v->{
+            if(!loomCanAuthenticate||loomAuthenticating||loomLockSource==null)return;
+            showLoomLocked("",true,true);
+            try{loomLockSource.requestAuthentication(this);}
+            catch(RuntimeException failure){showLoomLocked(LocaleController.getString(R.string.LoomDeviceAuthenticationError),false,loomLockSource!=null);}
+        });
+        LinearLayout.LayoutParams buttonParams=new LinearLayout.LayoutParams(dp(60),dp(60));buttonParams.topMargin=dp(32);column.addView(loomUnlockButton,buttonParams);
+        TextView buttonLabel=new TextView(context);buttonLabel.setText(LocaleController.getString(R.string.LoomUnlockWithDevice));
+        buttonLabel.setGravity(Gravity.CENTER);buttonLabel.setTextColor(0xffffffff);buttonLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP,15);
+        buttonLabel.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT);labelParams.topMargin=dp(10);column.addView(buttonLabel,labelParams);
+        loomUnlockStatus=new TextView(context);loomUnlockStatus.setTextColor(0xccffffff);loomUnlockStatus.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14);
+        loomUnlockStatus.setGravity(Gravity.CENTER);loomUnlockStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT);statusParams.topMargin=dp(14);column.addView(loomUnlockStatus,statusParams);
+        scroll.addView(column,new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        addView(scroll,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT));
+        // Disabled until host provides verified device credential availability. No automatic prompt or fake keypad.
+        showLoomLocked("",false,false);
+    }
+
     public PasscodeView(final Context context) {
         this(context, LocaleController.getString(R.string.UnlockToUse), null);
     }
 
     public PasscodeView(final Context context, String title, String subtitle) {
+        this(context,title,subtitle,null,null);
+    }
+    private PasscodeView(final Context context,String title,String subtitle,Theme.ResourcesProvider provider,LoomLockSource source){
         super(context);
-        this.title = title;
-        this.subtitle = subtitle;
+        this.title=title;this.subtitle=subtitle;this.loomLock=source!=null;
+        if(loomLock){
+            glassSource=null;glassFactory=null;
+            initLoomLock(context,provider,source);return;
+        }
+        glassSource=new GlassSourceBitmap();glassFactory=new BlurredBackgroundDrawableViewFactory(glassSource);
 
         setWillNotDraw(false);
         setVisibility(GONE);
@@ -1088,6 +1179,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     public void setDelegate(PasscodeViewDelegate delegate) {
+        if(loomLock){if(delegate!=null)throw new IllegalStateException("No Telegram passcode delegate in Loom");return;}
         this.delegate = delegate;
     }
 
@@ -1096,6 +1188,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     protected void processDone(boolean fingerprint) {
+        if(loomLock)return;
         if (dismissing || getVisibility() != VISIBLE) return;
         if (!fingerprint) {
             if (SharedConfig.passcodeRetryInMs > 0) {
@@ -1152,6 +1245,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
 
     /** Cancels a confirmation view without accepting the passcode or unlocking the app. */
     public void dismiss() {
+        if(loomLock)return; // A caller cannot dismiss/accept the system-auth gate via Telegram's old path.
         if (isAppLock() || dismissing) return;
         dismissing = true;
         onPause();
@@ -1161,6 +1255,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     private void hide(boolean accepted) {
+        if(loomLock)return;
         if (showAnimator != null) {
             showAnimator.cancel();
             showAnimator = null;
@@ -1271,6 +1366,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
 
     int resumeCount = 0;
     public void onResume() {
+        if(loomLock)return;
         if (dismissing) return;
         checkRetryTextView();
         if (retryTextView.getVisibility() != VISIBLE) {
@@ -1291,6 +1387,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     public boolean onBackPressed() {
+        if(loomLock)return false;
         if (keyboardNotifier != null && keyboardNotifier.keyboardVisible()) {
             AndroidUtilities.hideKeyboard(passwordEditText);
             return false;
@@ -1299,6 +1396,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     public void onPause() {
+        if(loomLock)return;
         AndroidUtilities.cancelRunOnUIThread(checkRunnable);
     }
 
@@ -1306,6 +1404,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if(loomLock){requestFocus();return;}
 
         if (isAppLock()) {
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didGenerateFingerprintKeyPair);
@@ -1328,6 +1427,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if(loomLock){clearLoomLockSource();return;}
         onPause();
         dismissing = true;
         if (showAnimator != null) showAnimator.cancel();
@@ -1383,6 +1483,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     protected void checkFingerprint() {
+        if(loomLock)return;
         if (dismissing) return;
         if (Build.VERSION.SDK_INT < 23) {
             return;
@@ -1430,6 +1531,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     protected boolean hasFingerprint() {
+        if(loomLock)return false;
         Activity parentActivity = AndroidUtilities.findActivity(getContext());
         if (Build.VERSION.SDK_INT >= 23 && parentActivity != null && SharedConfig.useFingerprintLock) {
             try {
@@ -1454,6 +1556,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
     }
 
     public void onShow(boolean fingerprint, boolean animated, int x, int y, Runnable onShow, Runnable onStart) {
+        if(loomLock){setVisibility(VISIBLE);return;}
         if (getVisibility() != VISIBLE) dismissing = false;
         checkFingerprintButton();
         checkRetryTextView();
@@ -1720,6 +1823,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if(loomLock){super.onMeasure(widthMeasureSpec,heightMeasureSpec);return;}
         int width = MeasureSpec.getSize(widthMeasureSpec);
         int height = AndroidUtilities.displaySize.y - (Build.VERSION.SDK_INT >= 21 ? 0 : AndroidUtilities.statusBarHeight);
         if (!isAppLock()) height = MeasureSpec.getSize(heightMeasureSpec);
@@ -1837,6 +1941,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if(loomLock){super.onLayout(changed,left,top,right,bottom);return;}
         View rootView = getRootView();
         int usableViewHeight = rootView.getHeight() - AndroidUtilities.statusBarHeight - AndroidUtilities.getViewInset(rootView);
         getWindowVisibleDisplayFrame(rect);

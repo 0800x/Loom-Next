@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_federated_text_only">Federated conversations support plain text only for now.</string>
+    <string name="loom_federated_pin_explanation">Remote server: %1$s\nNode ID: %2$s\nYour trusted home server verified the remote directory signature. This app verified the identity and device keys, but did not independently verify the remote server signature. Compare the identity fingerprint and node ID before trusting.</string>
+</resources>

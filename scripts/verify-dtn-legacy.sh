@@ -21,7 +21,7 @@ fetch org/bouncycastle/bcprov-jdk15to18/1.87/bcprov-jdk15to18-1.87.jar 0f1ae1e90
 fetch junit/junit/4.13.2/junit-4.13.2.jar 8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3
 fetch org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar 66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9
 mapfile -t sources < <(find "$root/loom-android/device-auth/src/main/java" "$root/loom-android/node-identity/src/main/java" "$root/loom-android/node-transport/src/main/java" "$root/loom-android/dtn-core/src/main/java" "$root/loom-android/dtn-legacy/src/main/java" "$root/loom-android/dtn-legacy/src/test/java" "$root/loom-android/dtn-legacy/host-test" -name '*.java' -print | sort)
-for target in AccountApi ChatApi; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$target.java"); done
+for target in AccountApi ChatApi FederatedAddress RemoteTextPolicy; do sources+=("$root/loom-android/session-core/src/main/java/io/loom/next/session/$target.java"); done
 "$JAVA_HOME/bin/javac" --release 17 -cp "$tmp/jars/*" -d "$tmp/classes" "${sources[@]}"
 cp="$tmp/classes:$tmp/jars/*"
 "$JAVA_HOME/bin/java" -cp "$cp" org.junit.runner.JUnitCore io.loom.next.auth.LegacyCapsuleCodecTest

@@ -191,7 +191,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private int versionViewPressCount = 0;
 
     /** Verified Loom account presentation; the host retains credentials and executes account operations. */
-    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, CALL_NETWORK, SIGN_OUT }
+    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, CALL_NETWORK, APP_LOCK, SIGN_OUT }
 
     public interface LoomSettingsSource {
         CharSequence displayName();
@@ -199,6 +199,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         CharSequence actionTitle(LoomSettingsAction action);
         default CharSequence actionSubtitle(LoomSettingsAction action) { return null; }
         default boolean supportsCallNetwork(){return false;}
+        default boolean supportsAppLock(){return false;}
         void onAction(SettingsActivity screen, LoomSettingsAction action);
         default void closed(SettingsActivity screen) {}
     }
@@ -216,6 +217,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             throw new IllegalArgumentException("Verified Loom account identity required");
         for (LoomSettingsAction action : LoomSettingsAction.values()) {
             if (action==LoomSettingsAction.CALL_NETWORK&&!source.supportsCallNetwork())continue;
+            if (action==LoomSettingsAction.APP_LOCK&&!source.supportsAppLock())continue;
             if (TextUtils.isEmpty(source.actionTitle(action))) throw new IllegalArgumentException("Missing localized action title");
         }
         Bundle args = new Bundle();
@@ -235,17 +237,20 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     public void refreshLoomSettings(){if(isLoomTransport()&&loomSettingsList!=null&&loomSettingsList.getAdapter()!=null)loomSettingsList.getAdapter().notifyDataSetChanged();}
     private boolean loomHasCallNetwork(){return loomSettingsSource!=null&&loomSettingsSource.supportsCallNetwork();}
+    private boolean loomHasAppLock(){return loomSettingsSource!=null&&loomSettingsSource.supportsAppLock();}
+    private int loomSettingsCount(){return loomSettingsSource==null?0:8+(loomHasCallNetwork()?1:0)+(loomHasAppLock()?1:0);}
     private LoomSettingsAction loomActionAt(int position) {
-        switch (position) {
-            case 2: return LoomSettingsAction.EDIT_DISPLAY_NAME;
-            case 3: return LoomSettingsAction.BACKUP_RECOVERY;
-            case 4: return LoomSettingsAction.IDENTITY_FINGERPRINT;
-            case 5: return LoomSettingsAction.RECOVER_SESSION;
-            case 6: return loomHasCallNetwork()?LoomSettingsAction.CALL_NETWORK:null;
-            case 7: return loomHasCallNetwork()?null:LoomSettingsAction.SIGN_OUT;
-            case 8: return loomHasCallNetwork()?LoomSettingsAction.SIGN_OUT:null;
-            default: return null;
+        switch(position){
+            case 2:return LoomSettingsAction.EDIT_DISPLAY_NAME;
+            case 3:return LoomSettingsAction.BACKUP_RECOVERY;
+            case 4:return LoomSettingsAction.IDENTITY_FINGERPRINT;
+            case 5:return LoomSettingsAction.RECOVER_SESSION;
+            default:break;
         }
+        int next=6;
+        if(loomHasCallNetwork()){if(position==next)return LoomSettingsAction.CALL_NETWORK;next++;}
+        if(loomHasAppLock()){if(position==next)return LoomSettingsAction.APP_LOCK;next++;}
+        return position==next+1?LoomSettingsAction.SIGN_OUT:null;
     }
 
     private View createLoomProfile(Context context) {
@@ -317,6 +322,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.settings_devices; break;
             case CALL_NETWORK:
                 top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.msg_calls; break;
+            case APP_LOCK:
+                top = IconBackgroundColors.GREEN.top; bottom = IconBackgroundColors.GREEN.bottom; icon = R.drawable.settings_privacy; break;
             case SIGN_OUT:
                 top = IconBackgroundColors.RED.top; bottom = IconBackgroundColors.RED.bottom; icon = R.drawable.msg_leave; break;
             default: throw new IllegalArgumentException("Unsupported Loom setting");
@@ -335,7 +342,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         loomSettingsList.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
         loomSettingsList.setVerticalScrollBarEnabled(false);
         loomSettingsList.setAdapter(new RecyclerListView.SelectionAdapter() {
-            @Override public int getItemCount() { return loomSettingsSource == null ? 0 : loomHasCallNetwork()?9:8; }
+            @Override public int getItemCount() { return loomSettingsCount(); }
             @Override public int getItemViewType(int position) {
                 return position == 0 ? LOOM_PROFILE : loomActionAt(position) == null ? LOOM_GAP : LOOM_ACTION;
             }
@@ -356,13 +363,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
                 LoomSettingsAction action = loomActionAt(position);
                 if (position == 0) bindLoomProfile();
-                else if (action != null && loomSettingsSource != null) bindLoomSetting((SettingCell) holder.itemView, action);
+                else if (action != null && loomSettingsSource != null){holder.itemView.setTag(action);bindLoomSetting((SettingCell) holder.itemView,action);}
             }
         });
         loomSettingsList.setOnItemClickListener((view, position) -> {
-            LoomSettingsAction action = loomActionAt(position);
-            if (action != null && loomSettingsSource != null)
-                loomSettingsSource.onAction(SettingsActivity.this, action);
+            int bound=loomSettingsList.getChildAdapterPosition(view);
+            LoomSettingsAction action=bound<0?null:loomActionAt(bound);
+            if(action!=null&&loomSettingsSource!=null&&view.getTag()==action)
+                loomSettingsSource.onAction(SettingsActivity.this,action);
         });
         root.addView(loomSettingsList, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (actionBar != null) {

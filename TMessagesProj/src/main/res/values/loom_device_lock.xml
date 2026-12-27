@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomAppLocked">Loom is locked</string>
+    <string name="LoomUnlockWithDevice">Unlock with device lock</string>
+    <string name="LoomDeviceAuthenticationInfo">Use your device screen lock or supported biometrics. Loom does not collect your PIN or fingerprint.</string>
+    <string name="LoomDeviceAuthenticationPending">Waiting for device authentication…</string>
+    <string name="LoomDeviceAuthenticationUnavailable">Device authentication is unavailable. Set up a secure screen lock in Android settings.</string>
+    <string name="LoomDeviceAuthenticationError">Could not start device authentication.</string>
+    <string name="LoomDeviceAppLockSetting">App lock</string>
+    <string name="LoomDeviceAppLockEnabled">On · Device screen lock</string>
+    <string name="LoomDeviceAppLockDisabled">Off</string>
+    <string name="LoomDeviceAppLockNeedsSecureDevice">Secure device screen lock required</string>
+</resources>

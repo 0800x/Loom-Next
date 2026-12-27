@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomAppLocked">لوم قفل است</string>
+    <string name="LoomUnlockWithDevice">باز کردن با قفل دستگاه</string>
+    <string name="LoomDeviceAuthenticationInfo">از قفل صفحهٔ دستگاه یا روش بیومتریک پشتیبانی‌شده استفاده کنید. لوم رمز یا اثر انگشت شما را دریافت نمی‌کند.</string>
+    <string name="LoomDeviceAuthenticationPending">در انتظار تأیید هویت دستگاه…</string>
+    <string name="LoomDeviceAuthenticationUnavailable">تأیید هویت دستگاه در دسترس نیست. قفل امن صفحه را در تنظیمات اندروید فعال کنید.</string>
+    <string name="LoomDeviceAuthenticationError">شروع تأیید هویت دستگاه ممکن نشد.</string>
+    <string name="LoomDeviceAppLockSetting">قفل برنامه</string>
+    <string name="LoomDeviceAppLockEnabled">فعال · قفل صفحهٔ دستگاه</string>
+    <string name="LoomDeviceAppLockDisabled">غیرفعال</string>
+    <string name="LoomDeviceAppLockNeedsSecureDevice">قفل امن صفحهٔ دستگاه لازم است</string>
+</resources>

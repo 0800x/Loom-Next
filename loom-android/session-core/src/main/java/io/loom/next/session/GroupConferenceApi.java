@@ -137,6 +137,15 @@ public final class GroupConferenceApi implements AutoCloseable {
             fresh();return new Ticket(c,participant,uri,token,expiry,relays,this::live);
         }catch(Exception invalid){for(Relay r:relays)r.close();try{request("leave",new JSONObject().put("callId",id));}catch(Exception ignored){}throw invalid;}
     }
+    /** One actual fresh signed heartbeat receipt. Media owners consume only
+     * monotonically newer receipts, never cached Call snapshots. */
+    public static final class HeartbeatReceipt {
+        public final Call call;public final String participantId;public final long receivedAtNanos;
+        private HeartbeatReceipt(Call call,String id){this.call=call;participantId=id;receivedAtNanos=System.nanoTime();}
+    }
+    public HeartbeatReceipt heartbeatReceipt(String id,String participant)throws Exception{
+        return new HeartbeatReceipt(heartbeat(id,participant),participant);
+    }
     public Call heartbeat(String id,String participant)throws Exception{
         uuid(id,"");uuid(participant,"p_");JSONObject j=request("heartbeat",new JSONObject().put("callId",id));keys(j,set("call"),set());
         Call c=same(call(j),id);Participant p=c.participant(participant);if(c.phase!=Phase.ACTIVE||p==null||p!=c.own(scope))throw new SecurityException("Conference authorization lost");return c;

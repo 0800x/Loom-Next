@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_app_lock_enable_warning">Require the device screen lock or supported strong biometrics whenever Loom returns from the background. Unsent picker and recording previews are closed. Loom does not collect your PIN or fingerprint.</string>
+    <string name="loom_app_lock_disable_warning">Turn off Loom’s app privacy lock? Confirm with your device screen lock.</string>
+    <string name="loom_app_lock_cleaning">Finishing private media and session cleanup…</string>
+    <string name="loom_app_lock_cleanup_failed">Private session cleanup could not be verified. Loom stays locked. Fully restart the app.</string>
+    <string name="loom_app_lock_storage_failed">The lock setting could not be saved. Existing protection is unchanged.</string>
+    <string name="loom_app_lock_retry">Authentication was canceled or expired. Unlock again.</string>
+</resources>

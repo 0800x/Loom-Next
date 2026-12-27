@@ -96,6 +96,7 @@ final class EncryptedChatStore {
         return true;
     }
     void pin(String address,String identity,String publicKey,String nodeId)throws Exception{
+        if(!FederatedAddress.validPeerNode(address,nodeId,FederatedAddress.parse(ownAddress).authority,ownNode))throw new SecurityException("Invalid peer home-node pin");
         if(isPinned(address,identity,publicKey,nodeId))return;
         JSONObject n=copy();n.getJSONObject("pins").put(key(address),new JSONObject().put("address",address)
                 .put("identity",identity).put("publicKey",publicKey).put("node",nodeId));commit(n);
@@ -159,8 +160,12 @@ final class EncryptedChatStore {
     private DirectMessageCodec.Header requireEnvelope(JSONObject snapshot,String conversation,String senderIdentity,String ciphertext,String signature,String reply,boolean outgoing)throws JSONException{
         DirectMessageCodec.Header h=DirectMessageCodec.inspect(ciphertext);JSONObject c=snapshot.getJSONObject("conversations").optJSONObject(conversation);
         if(c==null||outgoing!=ownIdentity.equals(senderIdentity))throw new SecurityException("Unknown direct conversation or sender direction");String peer=c.getString("peer");JSONObject p=snapshot.getJSONObject("pins").optJSONObject(key(peer));
-        if(p==null||!ownNode.equals(p.getString("node"))||!peer.equals(p.getString("address"))||!senderIdentity.equals(outgoing?ownIdentity:p.getString("identity"))||!h.senderIdentityId.equals(senderIdentity)||!h.senderAddress.equals(outgoing?ownAddress:peer)||!h.signature.equals(signature)||!Objects.equals(h.replyToMessageId,reply)||!stableBinding(ownIdentity,p.getString("identity")).equals(h.conversationId))throw new SecurityException("Direct envelope does not match stored participant pin");return h;
+        if(p==null||!FederatedAddress.validPeerNode(peer,p.getString("node"),FederatedAddress.parse(ownAddress).authority,ownNode)||!peer.equals(p.getString("address"))||!senderIdentity.equals(outgoing?ownIdentity:p.getString("identity"))||!h.senderIdentityId.equals(senderIdentity)||!h.senderAddress.equals(outgoing?ownAddress:peer)||!h.signature.equals(signature)||!Objects.equals(h.replyToMessageId,reply)||!stableBinding(ownIdentity,p.getString("identity")).equals(h.conversationId))throw new SecurityException("Direct envelope does not match stored participant pin");return h;
     }
+    private boolean remoteConversation(JSONObject snapshot,String conversation)throws JSONException{
+        JSONObject c=snapshot.getJSONObject("conversations").optJSONObject(conversation);if(c==null)throw new SecurityException("Unknown direct conversation");return !FederatedAddress.isLocal(c.getString("peer"),FederatedAddress.parse(ownAddress).authority);
+    }
+    private void requireRemoteText(JSONObject snapshot,String conversation,String plaintext,String reply,String type)throws JSONException{if(remoteConversation(snapshot,conversation))RemoteTextPolicy.require(plaintext,reply,type);}
     private static String candidateOutcome(JSONObject candidate,String conversation,String digest,String ciphertext,String plaintext,String signature,String reply,String client)throws JSONException{
         if(!conversation.equals(candidate.getString("conversation"))||!digest.equals(candidate.getString("envelopeDigest"))||!ciphertext.equals(candidate.getString("ciphertext"))||!hash(plaintext).equals(candidate.getString("textDigest"))||!signature.equals(candidate.getString("signature"))||!Objects.equals(reply,optional(candidate,"replyId")))return "REJECTED_CANDIDATE_CONTEXT";
         return client.equals(candidate.getString("untrustedClientId"))?"RECONCILED_MATCHED_HINT":"RECONCILED_DIFFERENT_HINT";
@@ -175,7 +180,7 @@ final class EncryptedChatStore {
         while(rows.hasNext()){
             String rowKey=rows.next();JSONObject row=ms.getJSONObject(rowKey);String sender=row.getString("senderIdentity"),client=id(row.getString("clientId"),256),ct=row.getString("ciphertext"),sig=row.getString("signature"),conversation=row.getString("conversation");
             if(!rowKey.equals(messageKey(sender,client))||!rowKey.equals(row.getString("id")))throw new SecurityException("Invalid existing direct row identity");
-            DirectMessageCodec.Header h=DirectMessageCodec.inspect(ct);String reply=row.has("replyId")?optional(row,"replyId"):h.replyToMessageId;requireEnvelope(n,conversation,sender,ct,sig,reply,row.getBoolean("outgoing"));String digest=hash(ct);
+            DirectMessageCodec.Header h=DirectMessageCodec.inspect(ct);String reply=row.has("replyId")?optional(row,"replyId"):h.replyToMessageId;requireEnvelope(n,conversation,sender,ct,sig,reply,row.getBoolean("outgoing"));requireRemoteText(n,conversation,row.getString("text"),reply,row.optString("type","TEXT"));String digest=hash(ct);
             if(!digests.add(digestKey(sender,digest))||!signatures.add(digestKey(sender,sig)))throw new SecurityException("Existing canonical direct replay conflict");
             if(row.has("envelopeDigest")){if(!digest.equals(row.getString("envelopeDigest")))throw new SecurityException("Existing direct digest mismatch");}else{row.put("envelopeDigest",digest);changed=true;}
             String ck=digestKey(sender,digest);JSONObject candidate=candidates.optJSONObject(ck);
@@ -191,7 +196,7 @@ final class EncryptedChatStore {
     private void validateCandidate(JSONObject snapshot,String candidateKey,JSONObject c)throws JSONException{
         String sender=c.getString("senderIdentity"),digest=c.getString("envelopeDigest"),ciphertext=c.getString("ciphertext"),sig=c.getString("signature"),conversation=c.getString("conversation");
         id(c.getString("untrustedClientId"),256);if(c.length()!=10||!digest.matches("[0-9a-f]{64}")||!c.getString("textDigest").matches("[0-9a-f]{64}")||!candidateKey.equals(digestKey(sender,digest))||!digest.equals(hash(ciphertext))||!ownDevice.equals(c.getString("localDevice")))throw new SecurityException("Invalid durable DTN candidate");
-        DirectMessageCodec.Header h=requireEnvelope(snapshot,conversation,sender,ciphertext,sig,optional(c,"replyId"),false);if(!h.senderAddress.equals(c.getString("senderAddress")))throw new SecurityException("Candidate sender mismatch");
+        if(remoteConversation(snapshot,conversation))throw new SecurityException("Federated legacy recipient custody unsupported");DirectMessageCodec.Header h=requireEnvelope(snapshot,conversation,sender,ciphertext,sig,optional(c,"replyId"),false);if(!h.senderAddress.equals(c.getString("senderAddress")))throw new SecurityException("Candidate sender mismatch");
     }
     /** Worker-only speculative legacy intake. No row enters messages or receipt/read/cursor paths.
      * Outer clientId is an untrusted hint, never a uniqueness reservation; different verified
@@ -200,7 +205,7 @@ final class EncryptedChatStore {
      * across packet IDs, retry generations and process restarts. */
     LegacyStage stageLegacy(String conversation,String untrustedClientId,DirectMessageCodec.VerifiedEnvelope proof)throws Exception{
         requireUsable();id(untrustedClientId,256);if(proof==null||!ownIdentity.equals(proof.localIdentityId)||!ownDevice.equals(proof.localDeviceId)||ownIdentity.equals(proof.header.senderIdentityId)||!proof.peerIdentityId.equals(proof.header.senderIdentityId))throw new SecurityException("Legacy proof enrollment/direction mismatch");
-        JSONObject n=copy(),ms=n.getJSONObject("messages"),candidates=n.getJSONObject("legacyCandidates");String ct=proof.exactCiphertext(),digest=hash(ct),sender=proof.header.senderIdentityId,sig=proof.header.signature,reply=proof.header.replyToMessageId;
+        JSONObject n=copy(),ms=n.getJSONObject("messages"),candidates=n.getJSONObject("legacyCandidates");if(remoteConversation(n,conversation))throw new SecurityException("Federated legacy recipient custody unsupported");String ct=proof.exactCiphertext(),digest=hash(ct),sender=proof.header.senderIdentityId,sig=proof.header.signature,reply=proof.header.replyToMessageId;
         if(!digest.equals(proof.digest))throw new SecurityException("Legacy proof canonical digest mismatch");requireEnvelope(n,conversation,sender,ct,sig,reply,false);String ck=digestKey(sender,digest);JSONObject current=replay(ms,sender,sig,digest);
         if(current!=null){if(!digest.equals(current.getString("envelopeDigest"))||!ct.equals(current.getString("ciphertext"))||!conversation.equals(current.getString("conversation"))||!proof.verifiedPlaintext().equals(current.getString("text")))throw new SecurityException("Legacy envelope conflicts with authenticated message");return untrustedClientId.equals(current.getString("clientId"))?LegacyStage.ALREADY_AUTHENTICATED:LegacyStage.REWRAPPED_AUTHENTICATED;}
         JSONObject existing=candidates.optJSONObject(ck);if(existing!=null){validateCandidate(n,ck,existing);if(!conversation.equals(existing.getString("conversation"))||!ct.equals(existing.getString("ciphertext"))||!hash(proof.verifiedPlaintext()).equals(existing.getString("textDigest")))throw new SecurityException("Legacy candidate context conflict");return untrustedClientId.equals(existing.getString("untrustedClientId"))?LegacyStage.DUPLICATE_CANDIDATE:LegacyStage.REWRAPPED_CANDIDATE;}
@@ -254,6 +259,7 @@ final class EncryptedChatStore {
     }
     private ReplyTarget verifiedTarget(String conversation,JSONObject row)throws Exception{return verifiedTarget(conversation,row,false);}
     private ReplyTarget verifiedTarget(String conversation,JSONObject row,boolean control)throws Exception{
+        if(remoteConversation(root,conversation))throw new SecurityException("Federated direct replies and controls unsupported");
         if(row==null||!conversation.equals(row.getString("conversation"))||!DirectControlFold.normal(row)||!LoomReplyBinding.eligible(row)||isDeleted(conversation,row.getString("id")))
             throw new SecurityException("Reply target is not a confirmed message in this conversation");
         JSONObject c=conversation(conversation);
@@ -320,7 +326,7 @@ final class EncryptedChatStore {
     void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,replyId,time,"TEXT");}
     private void queueTyped(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time,String type)throws Exception{
         if(replyId!=null)requireQueuedReply(conversation,replyId,ciphertext,signature,plaintext);
-        JSONObject n=copy(), ms=n.getJSONObject("messages");requireEnvelope(n,conversation,ownIdentity,ciphertext,signature,replyId,true);String digest=hash(ciphertext);id(clientId,256);
+        JSONObject n=copy(), ms=n.getJSONObject("messages");requireEnvelope(n,conversation,ownIdentity,ciphertext,signature,replyId,true);requireRemoteText(n,conversation,plaintext,replyId,type);if(remoteConversation(n,conversation)!=ChatApi.isFederatedSnapshot(deviceSet))throw new SecurityException("Direct outbox recipient scope mismatch");String digest=hash(ciphertext);id(clientId,256);
         if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
         String id=messageKey(ownIdentity,clientId);
         if(ms.has(id)||replay(ms,ownIdentity,signature,digest)!=null)throw new SecurityException("Duplicate outgoing message");
@@ -358,7 +364,7 @@ final class EncryptedChatStore {
         if(!"TEXT".equals(type)&&!"SYSTEM".equals(type)||"SYSTEM".equals(type)&&replyId!=null)throw new SecurityException("Unsupported authenticated record type");
         id(clientId,256);id(messageId,256);if(order<1)throw new SecurityException("Invalid authenticated server order");
         JSONObject n=copy(),ms=n.getJSONObject("messages"),events=n.getJSONObject("events");
-        requireEnvelope(n,conversation,senderIdentity,ciphertext,signature,replyId,outgoing);String digest=hash(ciphertext);
+        requireEnvelope(n,conversation,senderIdentity,ciphertext,signature,replyId,outgoing);requireRemoteText(n,conversation,plaintext,replyId,type);String digest=hash(ciphertext);
         if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
         if(outgoing!=ownIdentity.equals(senderIdentity))throw new SecurityException("Sender direction mismatch");
         String id=messageKey(senderIdentity,clientId);

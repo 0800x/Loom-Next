@@ -80,7 +80,7 @@ public final class VoicePreparation {
             synchronized(LOCK){
                 if(closed||startedOnce)throw new IllegalStateException("Voice recorder already used");
                 if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw new SecurityException("Microphone permission required");
-                if(active!=null&&active!=this)active.cancelLocked();
+                if(active!=null&&active!=this){active.cancelLocked();if(active!=null)throw new IOException("Previous microphone cleanup incomplete");}
                 startedOnce=true;active=this;
                 try{
                     output=openPrivateUnlinked(app);
@@ -119,7 +119,7 @@ public final class VoicePreparation {
             if(recording)finishLocked();
             if(failure!=null)throw failure;
             if(ready==null)throw new IOException("No completed voice take");
-            Prepared result=ready;ready=null;if(active==this)active=null;return result;
+            Prepared result=ready;ready=null;if(active==this&&recorder==null&&output==null)active=null;return result;
         }}
         private void finishLocked()throws IOException{
             if(!recording)return;
@@ -128,10 +128,10 @@ public final class VoicePreparation {
             try{
                 if(stoppedMillis<MIN_MS||stoppedMillis>MAX_MS)throw new IOException("Voice duration outside supported range");
                 if(peaks.size()<MAX_MS/PEAK_INTERVAL+2)peaks.add(normalizedAmplitude(recorder.getMaxAmplitude()));
-                recorder.stop();releaseRecorder();
+                recorder.stop();if(!releaseRecorder())throw new IOException("Microphone cleanup incomplete");
                 long n=output.length();if(n<1||n>MAX_BYTES)throw new IOException("Voice size outside supported range");
                 bytes=new byte[(int)n];output.seek(0);output.readFully(bytes);if(output.read()!=-1)throw new IOException("Voice size changed");
-                closeOutput();
+                if(!closeOutput())throw new IOException("Voice output cleanup incomplete");
                 int duration=validateAuthenticated(bytes,0);
                 // Hardware timestamps may differ slightly from monotonic elapsed.
                 if(Math.abs(duration-stoppedMillis)>2000)throw new IOException("Voice track duration differs from capture");
@@ -140,12 +140,13 @@ public final class VoicePreparation {
             finally{if(bytes!=null)Arrays.fill(bytes,(byte)0);releaseRecorder();closeOutput();peaks.clear();amplitude=0;}
         }
         private void cancelTimer(){if(timer!=null){timer.cancel(false);timer=null;}}
-        private void releaseRecorder(){if(recorder!=null){try{recorder.reset();}catch(RuntimeException ignored){}try{recorder.release();}catch(RuntimeException ignored){}recorder=null;}}
-        private void closeOutput(){if(output!=null){try{output.close();}catch(IOException ignored){}output=null;}}
+        private boolean releaseRecorder(){if(recorder!=null){try{recorder.reset();}catch(RuntimeException ignored){}try{recorder.release();recorder=null;}catch(RuntimeException incomplete){return false;}}return true;}
+        private boolean closeOutput(){if(output!=null){try{output.close();output=null;}catch(IOException incomplete){return false;}}return true;}
         private void abortLocked(){recording=false;cancelTimer();releaseRecorder();closeOutput();peaks.clear();amplitude=0;}
-        private void cancelLocked(){closed=true;abortLocked();if(ready!=null){ready.close();ready=null;}if(active==this)active=null;}
+        private void cancelLocked(){closed=true;abortLocked();if(ready!=null){ready.close();ready=null;}if(active==this&&recorder==null&&output==null)active=null;}
         public void cancel(){synchronized(LOCK){cancelLocked();}}
-        @Override public void close(){cancel();}
+        public boolean closeAndDrain(){synchronized(LOCK){cancelLocked();return recorder==null&&output==null&&ready==null;}}
+        @Override public void close(){closeAndDrain();}
     }
 
     /** File is seekable but unlinked BEFORE any microphone bytes exist. Even

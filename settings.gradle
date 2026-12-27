@@ -48,6 +48,10 @@ if (rootLocalProperties.exists()) {
 
 includeMedia3.execute(media3Dir)
 
+// App-lock candidate deliberately excludes other optional native sessions until their drains are proven.
+if (gradle.startParameter.projectProperties.get('loomAppLockCandidate') == 'true' && (gradle.startParameter.projectProperties.get('loomNative') != 'true' || gradle.startParameter.projectProperties.get('loomGroupsCandidate') == 'true' || gradle.startParameter.projectProperties.get('loomCallsCandidate') == 'true')) {
+    throw new GradleException('loomAppLockCandidate requires direct-only loomNative')
+}
 // Deliberate Loom build of the actual upstream Telegram Android application.
 if (gradle.startParameter.projectProperties.get('loomNative') == 'true') {
     include ':node-transport', ':node-identity', ':device-auth', ':session-core'

@@ -1,0 +1,65 @@
+name: Loom Next isolated conference native SDK
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/group-media/**'
+      - 'loom-android/group-media-harness/**'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/GroupConferenceApi.java'
+      - '.github/workflows/loom-next-conference-native.yml'
+permissions:
+  contents: read
+jobs:
+  native-candidate:
+    name: Actual Android native raw MLS key and disconnected muted SDK fixture (no SFU or media)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Pinned SDK dependency checks and host policy
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          ./gradlew -p loom-android/group-media-harness :group-media:verifyConferenceNativeArtifacts :group-media:testDebugUnitTest :group-media:compileDebugAndroidTestKotlin --no-daemon --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual Android native key and no-capture room resources
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            ./gradlew -p loom-android/group-media-harness :group-media:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.loom.next.conference.NativeConferenceMediaInstrumentedTest --no-daemon --stacktrace
+      - name: Require actual native instrumented test result
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path('loom-android/group-media/build/outputs/androidTest-results/connected')
+          cases=[c for p in root.rglob('*.xml') for c in ET.parse(p).iter('testcase') if c.get('classname')=='io.loom.next.conference.NativeConferenceMediaInstrumentedTest']
+          assert len(cases)==1 and cases[0].get('name')=='actualNativeRawKeyAndMutedRoomWithoutCapture'
+          assert all(cases[0].find(x) is None for x in ('failure','error','skipped'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-conference-native-junit-${{ github.sha }}
+          path: |
+            loom-android/group-media/build/test-results/testDebugUnitTest/TEST-*.xml
+            loom-android/group-media/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7

@@ -44,7 +44,7 @@ public final class LegacyDtnBridge {
      * window matches original accepted-send mirror; no self-chat path in current native app. */
     public static List<Outbound> mirrorAccepted(ChatApi api,AccountApi.Session scope,ChatApi.PendingMessage pending,ChatApi.SendReceipt receipt,Pin ownPin,Pin peerPin,long now,MirrorLedger existing)throws Exception {
         Objects.requireNonNull(existing);
-        Objects.requireNonNull(api);Objects.requireNonNull(receipt);receipt.requireExactAccepted(pending,scope);if(!"TEXT".equals(pending.type))throw new SecurityException("Legacy capsule has no authoritative SYSTEM type");
+        Objects.requireNonNull(api);Objects.requireNonNull(receipt);receipt.requireExactAccepted(pending,scope);if(ChatApi.isFederatedSnapshot(pending.deviceSet))throw new SecurityException("Federated legacy custody/gateway unsupported");if(!"TEXT".equals(pending.type))throw new SecurityException("Legacy capsule has no authoritative SYSTEM type");
         if(!scope.address.equals(ownPin.address)||!scope.identityId.equals(ownPin.identityId)||scope.identityId.equals(peerPin.identityId))throw new SecurityException("Invalid mirror identity binding");
         long created=LegacyCapsuleCodec.parseTime(receipt.createdAt);if(created>now+5*60*1000||now-created>6L*86400000)throw new SecurityException("Accepted message outside mirror window");
         ChatApi.Peer own=api.resolvePeer(ownPin.address),peer=api.resolvePeer(peerPin.address);ownPin.require(own);peerPin.require(peer);if(!scope.nodeId.equals(own.nodeId)||!scope.nodeId.equals(peer.nodeId))throw new SecurityException("Legacy peer node mismatch");
@@ -61,7 +61,7 @@ public final class LegacyDtnBridge {
      * endpoint is invoked or gateway authority granted. Sending this later requires separate
      * authenticated gateway policy; never treat an unsigned gateway reply as an online receipt. */
     public static byte[] signedAcceptedRequest(AccountApi.Session scope,ChatApi.PendingMessage pending,ChatApi.SendReceipt receipt,Pin ownPin,ChatApi.Peer freshOwn,String pinnedAuthority,byte[] signingSeed,long now){
-        receipt.requireExactAccepted(pending,scope);if(!"TEXT".equals(pending.type))throw new SecurityException("Legacy capsule has no authoritative SYSTEM type");ownPin.require(freshOwn);if(!scope.address.equals(ownPin.address)||!scope.identityId.equals(ownPin.identityId)||!scope.nodeId.equals(freshOwn.nodeId))throw new SecurityException("Legacy proof enrollment mismatch");
+        receipt.requireExactAccepted(pending,scope);if(ChatApi.isFederatedSnapshot(pending.deviceSet))throw new SecurityException("Federated legacy custody/gateway unsupported");if(!"TEXT".equals(pending.type))throw new SecurityException("Legacy capsule has no authoritative SYSTEM type");ownPin.require(freshOwn);if(!scope.address.equals(ownPin.address)||!scope.identityId.equals(ownPin.identityId)||!scope.nodeId.equals(freshOwn.nodeId))throw new SecurityException("Legacy proof enrollment mismatch");
         return LegacyGatewayRequest.encode(pinnedAuthority,scope.accountId,scope.identityId,scope.deviceId,scope.address,pending.conversationId,pending.clientId,pending.ciphertext,pending.replyToMessageId,freshOwn.requireDevice(scope.deviceId),signingSeed,now);
     }
     /** Recipient-only first step. Capsule server IDs/time/metadata aren't sender-authenticated. For

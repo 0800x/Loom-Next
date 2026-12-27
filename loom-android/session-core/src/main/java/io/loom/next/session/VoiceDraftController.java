@@ -33,6 +33,7 @@ public final class VoiceDraftController implements AutoCloseable {
         void stage(String conversation,long requestToken,VoicePreparation.Prepared prepared);
     }
     private final Context context;private final Executor callback;private final Port port;
+    private static final ScheduledExecutorService DRAIN_DEADLINE=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"Loom voice cleanup deadline");t.setDaemon(true);return t;});
     private static final ScheduledExecutorService WORKER=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"Loom voice");t.setDaemon(true);return t;});
     private final AtomicLong epoch=new AtomicLong();
     private volatile String selected;private volatile boolean closed;
@@ -51,7 +52,7 @@ public final class VoiceDraftController implements AutoCloseable {
         selected=conversation;long token=epoch.incrementAndGet();
         WORKER.execute(()->{
             if(!current(token,conversation))return;
-            cleanup();workEpoch=token;this.locked=locked;phase=Phase.STARTING;publish(token,conversation);
+            if(!cleanup()){workEpoch=token;phase=Phase.FAILED;publish(token,conversation);return;}workEpoch=token;this.locked=locked;phase=Phase.STARTING;publish(token,conversation);
             try{
                 recorder=new VoicePreparation.Recorder(context);recorder.start();
                 if(!current(token,conversation)){cleanup();return;}
@@ -80,7 +81,7 @@ public final class VoiceDraftController implements AutoCloseable {
         phase=Phase.STOPPING;publish(token,conversation);
         try{
             if(recorder==null)throw new IllegalStateException("Recorder absent");
-            prepared=recorder.stop();recorder.close();recorder=null;
+            prepared=recorder.stop();if(!recorder.closeAndDrain())throw new IllegalStateException("Microphone cleanup incomplete");recorder=null;
             if(!current(token,conversation)){cleanup();return;}
             if(prepared==null)throw new IllegalStateException("Capture absent");
             duration=prepared.durationMillis();phase=Phase.READY;publish(token,conversation);
@@ -90,7 +91,7 @@ public final class VoiceDraftController implements AutoCloseable {
     public void togglePreview(String conversation){long token=epoch.get();WORKER.execute(()->{
         if(!current(token,conversation)||phase!=Phase.READY||prepared==null)return;
         if(playing){releasePlayback();progress=0;publish(token,conversation);return;}
-        byte[] raw=null;
+        if(!releasePlayback()){fail(token,conversation);return;}byte[] raw=null;
         try{
             raw=prepared.copyBytes();source=VoicePreparation.authenticatedSource(raw,duration);
             player=new MediaPlayer();player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
@@ -102,7 +103,7 @@ public final class VoiceDraftController implements AutoCloseable {
     });}
     public void send(String conversation){long token=epoch.get();WORKER.execute(()->{
         if(!current(token,conversation)||phase!=Phase.READY||prepared==null)return;
-        releasePlayback();VoicePreparation.Prepared take=prepared;prepared=null;phase=Phase.SENDING;publish(token,conversation);
+        if(!releasePlayback()){fail(token,conversation);return;}VoicePreparation.Prepared take=prepared;prepared=null;phase=Phase.SENDING;publish(token,conversation);
         callback.execute(()->{if(current(token,conversation)){try{port.stage(conversation,token,take);}catch(RuntimeException e){take.close();WORKER.execute(()->fail(token,conversation));}}else take.close();});
     });}
     public void finishSend(String conversation,long token,boolean accepted){WORKER.execute(()->{
@@ -121,6 +122,10 @@ public final class VoiceDraftController implements AutoCloseable {
     public synchronized void cancelAndThen(Runnable completion){
         cancelCurrent();WORKER.execute(()->callback.execute(completion));
     }
+    /** Bound old capture generation and drain actual native cleanup before unlocking. */
+    public synchronized java.util.concurrent.CompletableFuture<Void> cancelAndDrain(){
+        cancelCurrent();java.util.concurrent.CompletableFuture<Void> done=new java.util.concurrent.CompletableFuture<>();WORKER.execute(()->{try{if(!cleanup())throw new IllegalStateException("Voice draft cleanup incomplete");done.complete(null);}catch(RuntimeException failure){done.completeExceptionally(new IllegalStateException("Voice draft cleanup incomplete"));}});java.util.concurrent.ScheduledFuture<?> limit=DRAIN_DEADLINE.schedule(()->done.completeExceptionally(new IllegalStateException("Voice draft cleanup deadline")),45,TimeUnit.SECONDS);done.whenComplete((unused,error)->limit.cancel(false));return done;
+    }
     private void fail(long token,String conversation){
         cleanup();if(!current(token,conversation))return;
         workEpoch=token;phase=Phase.FAILED;publish(token,conversation);
@@ -133,13 +138,14 @@ public final class VoiceDraftController implements AutoCloseable {
         Snapshot snap=new Snapshot(phase,duration,locked,playing,phase==Phase.READY&&prepared!=null,progress,peaks);
         callback.execute(()->{if(current(token,conversation))port.changed(conversation,snap);});
     }
-    private void releasePlayback(){
-        playing=false;if(player!=null){try{player.release();}catch(RuntimeException ignored){}player=null;}
-        if(source!=null){try{source.close();}catch(Exception ignored){}source=null;}
+    private boolean releasePlayback(){
+        playing=false;if(player!=null){try{player.setVolume(0f,0f);}catch(RuntimeException ignored){}try{player.pause();}catch(RuntimeException ignored){}try{player.release();player=null;}catch(RuntimeException ignored){}}
+        if(source!=null){try{source.close();source=null;}catch(Exception ignored){}}
+        return player==null&&source==null;
     }
-    private void cleanup(){
-        releasePlayback();if(recorder!=null){recorder.close();recorder=null;}
-        if(prepared!=null){prepared.close();prepared=null;}livePeaks.clear();duration=0;progress=0;phase=null;locked=false;
+    private boolean cleanup(){
+        boolean playerClean=releasePlayback();if(recorder!=null&&recorder.closeAndDrain())recorder=null;
+        if(prepared!=null){prepared.close();prepared=null;}livePeaks.clear();duration=0;progress=0;phase=null;locked=false;return playerClean&&recorder==null;
     }
     @Override public synchronized void close(){if(closed)return;cancelCurrent();closed=true;epoch.incrementAndGet();WORKER.execute(()->cleanup());}
 }

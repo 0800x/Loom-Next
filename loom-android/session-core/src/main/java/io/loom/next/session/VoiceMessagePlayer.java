@@ -33,7 +33,7 @@ public final class VoiceMessagePlayer implements AutoCloseable {
         if(incoming==null){if(matches(token,conversation,messageId)){state=State.FAILED;publish(token,conversation,messageId,state,0);}return;}
         WORKER.execute(()->{
             if(!matches(token,conversation,messageId)){closeSource(incoming);return;}
-            release();source=incoming;active=token;
+            if(!release()){closeSource(incoming);state=State.FAILED;publish(token,conversation,messageId,state,0);return;}source=incoming;active=token;
             try{
                 player=new MediaPlayer();player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(music?android.media.AudioAttributes.CONTENT_TYPE_MUSIC:android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
                 player.setDataSource(source);player.prepare();duration=player.getDuration();
@@ -82,7 +82,8 @@ public final class VoiceMessagePlayer implements AutoCloseable {
     }
     public synchronized void stopAndThen(Runnable completion){stop();WORKER.execute(()->callback.execute(completion));}
     private static void closeSource(MediaDataSource s){if(s!=null)try{s.close();}catch(Exception ignored){}}
-    private void release(){if(player!=null){try{player.release();}catch(RuntimeException ignored){}player=null;}closeSource(source);source=null;duration=0;}
+    private boolean release(){if(player!=null){try{player.setVolume(0f,0f);}catch(RuntimeException ignored){}try{player.pause();}catch(RuntimeException ignored){}try{player.release();player=null;}catch(RuntimeException ignored){}}if(source!=null)try{source.close();source=null;}catch(Exception ignored){}duration=0;return player==null&&source==null;}
+    public synchronized java.util.concurrent.CompletableFuture<Void> closeAndDrain(){close();java.util.concurrent.CompletableFuture<Void> done=new java.util.concurrent.CompletableFuture<>();WORKER.execute(()->{try{if(!release())throw new IllegalStateException("Voice player cleanup incomplete");done.complete(null);}catch(RuntimeException failure){done.completeExceptionally(new IllegalStateException("Voice player cleanup incomplete"));}});return done;}
     @Override public synchronized void close(){if(closed)return;stop();closed=true;epoch.incrementAndGet();WORKER.execute(()->release());}
 }
 

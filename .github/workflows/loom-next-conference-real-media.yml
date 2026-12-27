@@ -1,0 +1,93 @@
+name: Loom Next real isolated conference media
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/group-media/**'
+      - 'loom-android/group-media-harness/**'
+      - 'loom-android/mls-native/**'
+      - 'native/loom_mls/**'
+      - 'native/loom_mls_jni/**'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/GroupConferenceApi.java'
+      - 'scripts/with-staging-conference-media.sh'
+      - 'scripts/staging-conference-media-tls-proxy.mjs'
+      - 'scripts/conference-media-device-stage.sh'
+      - '.github/workflows/loom-next-conference-real-media.yml'
+permissions:
+  contents: read
+jobs:
+  actual-media:
+    name: Actual original Node and Android MLS/SFU/TURN synthetic media (${{ matrix.version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.10.18'
+            pin: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          - version: '0.10.19'
+            pin: f8e6fe326bc33d8ec6da04e8b7a6225cd6849825
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: .staging-conference-node
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact SDK, original native MLS and Node dependencies
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target x86_64-linux-android
+          rustup override set 1.101.0
+          cargo install cargo-ndk --version 4.1.2 --locked
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          npm ci --prefix .staging-conference-node/services/loom_server
+          bash scripts/build-mls-native-android.sh x86_64
+      - name: Pinned actual native SDK and instrumentation APK (private test only)
+        run: |
+          ./gradlew -p loom-android/group-media-harness :group-media:verifyConferenceNativeArtifacts :group-media:testDebugUnitTest :group-media:assembleDebugAndroidTest --no-daemon --stacktrace
+          test -f loom-android/group-media/build/outputs/apk/androidTest/debug/group-media-debug-androidTest.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual private SFU + real TURN + original Node + Android synthetic encrypted PCM
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            bash scripts/with-staging-conference-media.sh .staging-conference-node bash scripts/conference-media-device-stage.sh loom-android/group-media/build/outputs/apk/androidTest/debug/group-media-debug-androidTest.apk conference-media-evidence
+      - name: Require actual sanitized media evidence
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('conference-media-evidence/conference-media-evidence.json')
+          d=json.loads(p.read_text())
+          assert d['result']=='pass' and d['offScopePackets']==0 and d['NodeTcpPackets']>0 and d['TurnUdpPackets']>0
+          assert len(d['markers'])==7 and all(v=='pass' for v in d['markers'].values())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-conference-real-media-${{ matrix.version }}-${{ github.sha }}
+          path: conference-media-evidence/conference-media-evidence.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,123 @@
+name: Loom Next genuine isolated system app lock candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/loom-next-app-lock-candidate.yml'
+      - 'settings.gradle'
+      - 'TMessagesProj_AppStandalone/build.gradle'
+      - 'TMessagesProj_AppStandalone/src/loom/**'
+      - 'TMessagesProj_AppStandalone/src/loomLock/**'
+      - 'TMessagesProj_AppStandalone/src/loomLockAndroidTest/**'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Components/PasscodeView.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java'
+      - 'TMessagesProj_AppStandalone/src/loomLockTest/**'
+      - 'scripts/verify-telegram-apk.py'
+      - 'scripts/verify-telegram-instrumentation.py'
+      - 'loom-android/session-core/**'
+      - 'scripts/verify-app-lock-candidate-apk.py'
+      - 'scripts/verify-lock-ui-instrumentation.py'
+      - 'scripts/telegram-lock-candidate-device-stage.sh'
+      - 'scripts/with-staging-node.sh'
+permissions:
+  contents: read
+jobs:
+  genuine-lock-candidate:
+    name: Actual genuine Telegram device credential lock on original Node (internal only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          path: .staging-lock-node
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Create runner-local ephemeral Android debug signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/loom-lock-candidate-signing"
+          debug_key="$RUNNER_TEMP/loom-lock-candidate-signing/loom-debug.keystore"
+          test ! -e "$debug_key"
+          keytool -genkeypair -storetype JKS -keystore "$debug_key" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$debug_key"
+          echo "LOOM_PREVIEW_DEBUG_KEYSTORE=$debug_key" >> "$GITHUB_ENV"
+      - name: Install exact Android SDK and NDK
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install pinned original disposable Node
+        run: npm ci --prefix .staging-lock-node/services/loom_server
+      - name: Candidate manifest and genuine Java compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p lock-evidence
+          ./gradlew -PloomNative=true -PloomAppLockCandidate=true -PloomEmulatorOnly=true :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee lock-evidence/manifest.log
+          ./gradlew -PloomNative=true -PloomAppLockCandidate=true -PloomEmulatorOnly=true :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee lock-evidence/javac.log
+      - name: Assemble actual isolated lock candidate and verify actual classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PloomNative=true -PloomAppLockCandidate=true -PloomEmulatorOnly=true :TMessagesProj_AppStandalone:testAfatDebugUnitTest --tests org.telegram.loom.AppLockGateTest --no-daemon --stacktrace | tee lock-evidence/gate-unit.log
+          ./gradlew -PloomNative=true -PloomAppLockCandidate=true -PloomEmulatorOnly=true :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee lock-evidence/build.log
+          mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
+          mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)
+          [[ "${#apks[@]}" -eq 1 && "${#tests[@]}" -eq 1 ]]
+          cp "${apks[0]}" lock-evidence/candidate.apk
+          cp "${tests[0]}" lock-evidence/candidate-test.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs lock-evidence/candidate.apk > lock-evidence/apk-signature.txt
+          "$tools/zipalign" -c -P 16 4 lock-evidence/candidate.apk
+          "$tools/aapt" dump badging lock-evidence/candidate.apk > lock-evidence/apk-badging.txt
+          baseline="$(mktemp)"
+          trap 'rm -f -- "$baseline"' EXIT
+          curl --silent --show-error --fail --retry 3 https://raw.githubusercontent.com/0800x/Loom-Next/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java -o "$baseline"
+          python3 scripts/verify-telegram-apk.py --apk lock-evidence/candidate.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt "$tools/aapt" --baseline-buildvars "$baseline" --package io.loom.next.lockcandidate --version 0.0.1-alpha-telegram-lock-candidate --evidence lock-evidence/structure.json
+          python3 scripts/verify-app-lock-candidate-apk.py lock-evidence/candidate.apk
+          (cd lock-evidence && sha256sum candidate.apk candidate-test.apk > SHA256SUMS)
+      - name: Allow KVM on disposable runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Genuine original PasscodeView and actual system PIN opt-in, cancel, rejection, unlock, recreation, disable
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim
+          script: bash scripts/with-staging-node.sh .staging-lock-node bash scripts/telegram-lock-candidate-device-stage.sh lock-evidence/candidate.apk lock-evidence/candidate-test.apk lock-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-lock-ui-evidence-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            lock-evidence/*.json
+            lock-evidence/*.txt
+            lock-evidence/*.log
+            lock-evidence/SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove runner-local ephemeral debug signer
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${LOOM_PREVIEW_DEBUG_KEYSTORE:-}" && "$LOOM_PREVIEW_DEBUG_KEYSTORE" == "$RUNNER_TEMP/loom-lock-candidate-signing/loom-debug.keystore" ]]; then rm -f -- "$LOOM_PREVIEW_DEBUG_KEYSTORE"; fi

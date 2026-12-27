@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_app_lock_enable_warning">پس از بازگشت لوم از پس‌زمینه، قفل صفحهٔ دستگاه یا بیومتریک قوی پشتیبانی‌شده لازم است. پیش‌نمایش‌های ارسال‌نشده و ضبط صدا بسته می‌شوند. لوم رمز یا اثر انگشت شما را دریافت نمی‌کند.</string>
+    <string name="loom_app_lock_disable_warning">قفل حریم خصوصی برنامهٔ لوم غیرفعال شود؟ با قفل صفحهٔ دستگاه تأیید کنید.</string>
+    <string name="loom_app_lock_cleaning">در حال پایان دادن به رسانه‌ها و پاک‌سازی نشست خصوصی…</string>
+    <string name="loom_app_lock_cleanup_failed">پاک‌سازی نشست خصوصی تأیید نشد. لوم قفل می‌ماند. برنامه را کاملاً راه‌اندازی مجدد کنید.</string>
+    <string name="loom_app_lock_storage_failed">ذخیرهٔ تنظیم قفل ممکن نشد. حفاظت فعلی تغییری نکرده است.</string>
+    <string name="loom_app_lock_retry">تأیید هویت لغو یا منقضی شد. دوباره قفل را باز کنید.</string>
+</resources>
