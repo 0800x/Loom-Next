@@ -33,9 +33,9 @@ public final class LoomOnboardingView extends ScrollView {
     private final RadialProgressView spinner;
     private final EditText node, username, password, displayName;
     private final LinearLayout accountForm;
-    private final TextView primary, switchMode;
+    private final TextView primary, switchMode, submit, action;
     private final int background, text, secondary, accent, surface;
-    private boolean accountEnabled, registering, busy;
+    private boolean accountEnabled, registering, busy, usernameLocked;
 
     public LoomOnboardingView(Context context, Delegate delegate) {
         super(context);
@@ -93,12 +93,15 @@ public final class LoomOnboardingView extends ScrollView {
         password.setSaveEnabled(false);
         if(Build.VERSION.SDK_INT>=26) password.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
         accountForm.addView(password,row(0,0,0,12));
-        TextView submit = button(R.string.loom_sign_in);
+        submit = button(R.string.loom_sign_in);
         accountForm.addView(submit,row(0,4,0,8));
         switchMode=label(R.string.loom_create_account,15,accent);
         switchMode.setMinHeight(dp(48));
         accountForm.addView(switchMode,row(0,0,0,0));
         accountForm.setVisibility(GONE);
+        action=button(R.string.loom_continue);
+        action.setVisibility(GONE);
+        body.addView(action,row(0,4,0,8));
         primary.setOnClickListener(v -> {
             if(busy || node.getText().toString().trim().isEmpty()) return;
             closeAccountGate();
@@ -107,10 +110,7 @@ public final class LoomOnboardingView extends ScrollView {
         });
         switchMode.setOnClickListener(v -> {
             if(!accountEnabled || busy) return;
-            registering=!registering;
-            displayName.setVisibility(registering?VISIBLE:GONE);
-            submit.setText(registering?R.string.loom_create_account:R.string.loom_sign_in);
-            switchMode.setText(registering?R.string.loom_existing_account:R.string.loom_create_account);
+            setRegistrationMode(!registering);
         });
         submit.setOnClickListener(v -> {
             if(!accountEnabled || busy) return;
@@ -143,6 +143,8 @@ public final class LoomOnboardingView extends ScrollView {
         primary.setEnabled(!value);
         node.setEnabled(!value&&!accountEnabled);
         for(int i=0;i<accountForm.getChildCount();i++) accountForm.getChildAt(i).setEnabled(!value);
+        action.setEnabled(!value);
+        if(usernameLocked)username.setEnabled(false);
         if(!value) spinner.invalidate();
     }
     /** UI is not a security boundary: controller MUST enforce the same checks at submission.
@@ -157,8 +159,31 @@ public final class LoomOnboardingView extends ScrollView {
         message.setText(R.string.loom_verified_node);
         setBusy(false);
     }
+    public void configureAccount(String savedUsername,boolean register,boolean lockMode){
+        usernameLocked=savedUsername!=null;
+        if(savedUsername!=null)username.setText(savedUsername);
+        username.setEnabled(!usernameLocked&&!busy);
+        switchMode.setVisibility(lockMode?GONE:VISIBLE);
+        setRegistrationMode(register);
+    }
+    private void setRegistrationMode(boolean register){
+        registering=register;
+        displayName.setVisibility(registering?VISIBLE:GONE);
+        submit.setText(registering?R.string.loom_create_account:R.string.loom_sign_in);
+        switchMode.setText(registering?R.string.loom_existing_account:R.string.loom_create_account);
+    }
+    public void showAction(int label,Runnable operation){
+        closeAccountGate();primary.setVisibility(GONE);node.setEnabled(false);
+        action.setText(label);action.setVisibility(VISIBLE);
+        action.setOnClickListener(v->{if(!busy){setBusy(true);operation.run();}});
+        setBusy(false);node.setEnabled(false);
+    }
+    public void showEnrolled(){
+        closeAccountGate();primary.setVisibility(GONE);action.setVisibility(GONE);setBusy(false);node.setEnabled(false);
+    }
     public void closeAccountGate(){
         accountEnabled=false;
+        action.setVisibility(GONE);
         password.getText().clear();
         accountForm.setVisibility(GONE);
         primary.setVisibility(VISIBLE);

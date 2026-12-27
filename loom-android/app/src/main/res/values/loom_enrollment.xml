@@ -1,0 +1,17 @@
+<resources>
+<string name="loom_approved">Approved. Sign in with the recovery words you saved.</string>
+<string name="loom_registration_unknown">The previous registration did not return a receipt. Do not register again. Try signing in with your saved recovery words.</string>
+<string name="loom_pending">Waiting for the server owner to approve your account.</string>
+<string name="loom_check_approval">Check approval</string>
+<string name="loom_finish_enrollment">Finish device setup</string>
+<string name="loom_resume">Your device keys are saved. Continue setup without creating new keys.</string>
+<string name="loom_rejected">Registration was rejected by the server owner.</string>
+<string name="loom_enrolled">Account and device enrolled securely. Messaging is not enabled in this internal build.</string>
+<string name="loom_invalid_credentials">Check the username, password and display name. A new password must be at least 12 characters.</string>
+<string name="loom_recovery_title">Private recovery words</string>
+<string name="loom_write_recovery">Write these 24 words down in order and store them offline. Never send them to anyone. Enter all 24 words below to confirm that you have them.</string>
+<string name="loom_enter_recovery">Enter your saved 24 words. They stay on this device and are never sent to the server.</string>
+<string name="loom_recovery_hint">24 recovery words, separated by spaces</string>
+<string name="loom_confirm_recovery">Confirm and create account</string>
+<string name="loom_operation_failed">Could not complete the secure account operation. Your saved identity has not been replaced. Check your credentials, recovery words or connection.</string>
+</resources>

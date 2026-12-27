@@ -1,0 +1,17 @@
+<resources>
+<string name="loom_approved">حساب تأیید شد. با کلمات بازیابی ذخیره‌شده وارد شوید.</string>
+<string name="loom_registration_unknown">رسید ثبت‌نام قبلی دریافت نشد. دوباره ثبت‌نام نکنید؛ با کلمات بازیابی ذخیره‌شده وارد شوید.</string>
+<string name="loom_pending">در انتظار تأیید حساب توسط مدیر سرور.</string>
+<string name="loom_check_approval">بررسی تأیید</string>
+<string name="loom_finish_enrollment">تکمیل راه‌اندازی دستگاه</string>
+<string name="loom_resume">کلیدهای دستگاه ذخیره شده‌اند. بدون ساخت کلید تازه، راه‌اندازی را ادامه دهید.</string>
+<string name="loom_rejected">ثبت‌نام توسط مدیر سرور رد شد.</string>
+<string name="loom_enrolled">حساب و دستگاه ثبت امن شدند. پیام‌رسانی در این بیلد داخلی هنوز فعال نیست.</string>
+<string name="loom_invalid_credentials">نام کاربری، گذرواژه و نام نمایشی را بررسی کنید. رمز تازه باید دست‌کم ۱۲ نویسه باشد.</string>
+<string name="loom_recovery_title">کلمات خصوصی بازیابی</string>
+<string name="loom_write_recovery">این ۲۴ کلمه را به ترتیب یادداشت و آفلاین نگهداری کنید. آن‌ها را برای هیچ‌کس نفرستید. هر ۲۴ کلمه را در کادر پایین وارد کنید تا داشتنشان تأیید شود.</string>
+<string name="loom_enter_recovery">۲۴ کلمهٔ ذخیره‌شده را وارد کنید. کلمات فقط روی دستگاه می‌مانند و به سرور ارسال نمی‌شوند.</string>
+<string name="loom_recovery_hint">۲۴ کلمهٔ بازیابی با فاصله</string>
+<string name="loom_confirm_recovery">تأیید و ساخت حساب</string>
+<string name="loom_operation_failed">عملیات امن حساب کامل نشد. هویت ذخیره‌شده جایگزین نشده است. اطلاعات ورود، کلمات بازیابی یا اتصال را بررسی کنید.</string>
+</resources>

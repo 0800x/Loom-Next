@@ -23,7 +23,7 @@ public final class AccountEnrollment {
     private final AccountApi api;
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
-    public enum State { PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED }
+    public enum State { PREPARED, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED }
     public static final class Result {
         public final State state; public final String requestId;
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
@@ -71,6 +71,8 @@ public final class AccountEnrollment {
                 JSONObject record=read();
                 if(record==null || !State.PREPARED.name().equals(record.getString("state")) || !username.equals(record.getString("username")))
                     throw new IllegalStateException("Prepare and confirm a new identity before registration");
+                if(displayName==null || displayName.trim().isEmpty() || displayName.trim().length()>80 || password==null || password.length<12 || password.length>256 || deviceName==null || deviceName.trim().isEmpty() || deviceName.length()>80)
+                    throw new IllegalArgumentException("Invalid registration data");
                 local=entropy(record);confirmed=RecoveryPhrase.decode(confirmedPhrase);
                 if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
                 record.put("state",State.REGISTRATION_REQUESTED.name()); save(record);
@@ -110,7 +112,7 @@ public final class AccountEnrollment {
                 JSONObject record=read();
                 if(record!=null){
                     String state=record.getString("state");
-                    if(!State.PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state))
+                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state))
                         throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
                     prior=entropy(record);
                     if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret))
@@ -119,7 +121,7 @@ public final class AccountEnrollment {
                         throw new IllegalStateException("Operator approval not granted");
                 }else{
                     record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",normalized)
-                            .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name());save(record);
+                            .put("identityEntropy",encode(secret)).put("state",State.RESTORE_PREPARED.name());save(record);
                 }
                 AccountApi.Session session=api.login(normalized,new String(password));
                 if(!AccountIdentity.fromEntropy(secret).identityId.equals(session.identityId))
