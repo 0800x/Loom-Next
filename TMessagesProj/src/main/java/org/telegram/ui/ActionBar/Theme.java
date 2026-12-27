@@ -7426,6 +7426,7 @@ public class Theme {
             avatarDrawables[23] = resources.getDrawable(R.drawable.filled_giveaway_stars);
             avatarDrawables[24] = resources.getDrawable(R.drawable.filled_suggest_chat_avatar);
 
+            if (!org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
             if (dialogs_archiveAvatarDrawable != null) {
                 dialogs_archiveAvatarDrawable.setCallback(null);
                 dialogs_archiveAvatarDrawable.recycle(false);
@@ -7462,6 +7463,7 @@ public class Theme {
             dialogs_swipePinDrawable = new RLottieDrawable(R.raw.swipe_pin, dp(36), dp(36), false, null);
             dialogs_swipeCommunityUngroup = new RLottieDrawable(R.raw.swipe_community_ungroup, dp(28), dp(28), false, null);
 
+            }
             applyCommonTheme();
         }
     }
@@ -7477,6 +7479,7 @@ public class Theme {
             setDrawableColorByKey(avatarDrawables[a], key_avatar_text);
         }
 
+        if (!org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
         dialogs_archiveAvatarDrawable.beginApplyLayerColors();
         dialogs_archiveAvatarDrawable.setLayerColor("Arrow1", getNonAnimatedColor(key_avatar_backgroundArchived));
         dialogs_archiveAvatarDrawable.setLayerColor("Arrow2", getNonAnimatedColor(key_avatar_backgroundArchived));
@@ -7519,6 +7522,7 @@ public class Theme {
         dialogs_unarchiveDrawable.setLayerColor("Box1", getNonAnimatedColor(key_chats_archiveIcon));
         dialogs_unarchiveDrawable.commitApplyLayerColors();
 
+        }
         chat_animatedEmojiTextColorFilter = new PorterDuffColorFilter(getColor(key_windowBackgroundWhiteBlackText), PorterDuff.Mode.SRC_IN);
         chat_outAnimatedEmojiTextColorFilter = new PorterDuffColorFilter(getColor(key_chat_messageTextOut), PorterDuff.Mode.SRC_IN);
 

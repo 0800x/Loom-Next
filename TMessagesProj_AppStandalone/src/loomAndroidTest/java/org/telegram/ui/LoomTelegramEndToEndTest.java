@@ -106,7 +106,7 @@ public class LoomTelegramEndToEndTest {
     @Test public void genuineTelegramLauncherAndBidirectionalDirectText()throws Exception{
         Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode"),certificate=args.getString("loomTestCa");
         assertEquals("No production URL is allowed",ORIGIN,endpoint);assertNotNull(certificate);
-        assertTrue(BuildConfig.LOOM_NATIVE);assertEquals(0,BuildVars.APP_ID);assertEquals("",BuildVars.APP_HASH);assertEquals("",BuildVars.GOOGLE_AUTH_CLIENT_ID);
+        assertTrue(BuildConfig.LOOM_NATIVE);assertEquals(0,BuildVars.APP_ID);assertEquals("",BuildVars.APP_HASH);assertEquals("",BuildVars.GOOGLE_AUTH_CLIENT_ID);assertEquals("",BuildVars.SAFETYNET_KEY);assertEquals("",BuildVars.HUAWEI_APP_ID);
         try{ConnectionsManager.getInstance(0);fail("Telegram transport must not instantiate");}catch(IllegalStateException expected){}
         Certificate cert=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Base64.decode(certificate,Base64.DEFAULT)));
         KeyStore trust=KeyStore.getInstance(KeyStore.getDefaultType());trust.load(null);trust.setCertificateEntry("disposable-node",cert);
@@ -150,7 +150,7 @@ public class LoomTelegramEndToEndTest {
                 app.onActivity(a->{BaseFragment f=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
                     assertEquals(ChatActivity.class,f.getClass());ChatActivity chat=(ChatActivity)f;
                     assertNotNull(chat.getLoomMessageList());assertEquals(ChatActivityEnterView.class,chat.getLoomComposer().getClass());});
-                waitFor(withHint(org.telegram.messenger.R.string.TypeMessage),true).perform(replaceText("  "+OUTGOING+"  "),closeSoftKeyboard());
+                waitFor(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(org.telegram.ui.Components.ChatActivityEnterView.class))),true).perform(replaceText("  "+OUTGOING+"  "),closeSoftKeyboard());
                 waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
                 ChatApi.Event incoming=awaitIncoming(peerApi,nativeAddress);
                 ChatApi.Peer nativePeer=peerApi.resolvePeer(nativeAddress),own=peerApi.resolvePeer(remote.address);nativePeer.requirePin(expected.identityId,expected.publicKey);

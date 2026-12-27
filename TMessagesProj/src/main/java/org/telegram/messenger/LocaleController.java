@@ -687,7 +687,18 @@ public class LocaleController {
         languages.add(localeInfo);
         languagesDict.put(localeInfo.shortName, localeInfo);
 
-        loadOtherLanguages();
+        if (BuildConfig.LOOM_NATIVE) {
+            localeInfo = new LocaleInfo();
+            localeInfo.name = "فارسی";
+            localeInfo.nameEnglish = "Persian";
+            localeInfo.shortName = localeInfo.pluralLangCode = "fa";
+            localeInfo.pathToFile = null;
+            localeInfo.builtIn = true;
+            localeInfo.isRtl = true;
+            languages.add(localeInfo);
+            languagesDict.put(localeInfo.shortName, localeInfo);
+        }
+        if (!BuildConfig.LOOM_NATIVE) loadOtherLanguages();
         if (!BuildConfig.LOOM_NATIVE && remoteLanguages.isEmpty()) {
             AndroidUtilities.runOnUIThread(() -> loadRemoteLanguages(UserConfig.selectedAccount));
         }
@@ -729,6 +740,21 @@ public class LocaleController {
 
         systemDefaultLocale = Locale.getDefault();
         is24HourFormat = DateFormat.is24HourFormat(ApplicationLoader.applicationContext);
+        if (BuildConfig.LOOM_NATIVE) {
+            // Use Android's installed resources/system locale, not remote Telegram
+            // language packs or account-level language configuration.
+            currentLocale = systemDefaultLocale;
+            currentLocaleInfo = getLanguageFromDict(currentLocale.getLanguage());
+            if (currentLocaleInfo == null) currentLocaleInfo = getLanguageFromDict("en");
+            currentPluralRules = allRules.get(currentLocale.getLanguage());
+            if (currentPluralRules == null) currentPluralRules = new PluralRules_None();
+            isRTL = currentLocaleInfo.isRtl;
+            localizationExternal = Localization.EMPTY;
+            localizationExternalSize = 0;
+            currentSystemLocale = getSystemLocaleStringIso639();
+            recreateFormatters();
+            return;
+        }
         LocaleInfo currentInfo = null;
         boolean override = false;
 

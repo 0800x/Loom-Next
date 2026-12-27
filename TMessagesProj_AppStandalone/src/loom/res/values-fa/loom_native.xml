@@ -7,4 +7,5 @@
     <string name="loom_native_backup_confirmed">پشتیبان بازیابی تأیید شد.</string>
     <string name="loom_native_settings">تنظیمات لوم</string>
     <string name="loom_native_chat_pending">اتصال صفحهٔ اصلی گفت‌وگوی تلگرام هنوز در حال پیاده‌سازی است. هیچ ارتباطی با شبکهٔ تلگرام برقرار نمی‌شود.</string>
+<string name="loom_native_backup_unconfirmed">پشتیبان بازیابی هنوز تأیید نشده است. پیش از اتکا به این دستگاه، کلمات را در جای امن نگهداری کنید.</string>
 </resources>

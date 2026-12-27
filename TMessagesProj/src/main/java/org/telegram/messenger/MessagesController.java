@@ -1580,6 +1580,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalNotificationsSettings() {
+        if (BuildConfig.LOOM_NATIVE) return ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_notifications", Context.MODE_PRIVATE);
         return getInstance(0).notificationsPreferences;
     }
 
@@ -1588,6 +1589,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalMainSettings() {
+        if (BuildConfig.LOOM_NATIVE) return ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_main", Context.MODE_PRIVATE);
         return getInstance(0).mainPreferences;
     }
 
@@ -1596,6 +1598,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalEmojiSettings() {
+        if (BuildConfig.LOOM_NATIVE) return ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_emoji", Context.MODE_PRIVATE);
         return getInstance(0).emojiPreferences;
     }
 

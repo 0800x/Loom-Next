@@ -65,6 +65,7 @@ import androidx.core.view.WindowInsetsCompat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.MessagesController;
@@ -2442,7 +2443,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         if (onFragmentStackChangedListener != null) {
             onFragmentStackChangedListener.run();
         }
-        ImageLoader.getInstance().onFragmentStackChanged();
+        if (!BuildConfig.LOOM_NATIVE) ImageLoader.getInstance().onFragmentStackChanged();
         checkBlackScreen(action);
     }
 
