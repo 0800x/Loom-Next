@@ -1,0 +1,133 @@
+package io.loom.next.session;
+
+import io.loom.next.auth.AccountIdentity;
+import io.loom.next.auth.DeviceBundle;
+import io.loom.next.auth.RecoveryPhrase;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import android.util.Base64;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Single-account enrollment state machine. Mutations serialized; encrypted record written
+ * before irreversible network steps. No passwords persisted. Recovery must be explicitly
+ * confirmed by the UI before register. Do not use from the UI/main thread.
+ */
+public final class AccountEnrollment {
+    private final KeystoreVault vault;
+    private final AccountApi api;
+    private final String origin,nodeId;
+    private static final Object LOCK=new Object();
+    public enum State { PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, DEVICE_KEYS_SAVED, ENROLLED }
+    public static final class Result {
+        public final State state; public final String requestId;
+        private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
+    }
+    public AccountEnrollment(KeystoreVault vault,AccountApi api) {
+        this.vault=vault;this.api=api;this.origin=api.pinnedEndpoint();this.nodeId=api.pinnedNodeId();
+    }
+    private JSONObject read() throws IOException,GeneralSecurityException,JSONException{
+        byte[] bytes=vault.load();if(bytes==null)return null;
+        try{
+            JSONObject record=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+            if(!origin.equals(record.getString("origin")) || !nodeId.equals(record.getString("nodeId")))
+                throw new SecurityException("Stored account belongs to another node");
+            return record;
+        }finally{Arrays.fill(bytes,(byte)0);}
+    }
+    private void save(JSONObject record)throws IOException,GeneralSecurityException{
+        byte[] bytes=record.toString().getBytes(StandardCharsets.UTF_8);
+        try{vault.save(bytes);}finally{Arrays.fill(bytes,(byte)0);}
+    }
+    private static String encode(byte[] bytes){return Base64.encodeToString(bytes,Base64.NO_WRAP);}
+    private static byte[] entropy(JSONObject record)throws JSONException{
+        byte[] bytes=Base64.decode(record.getString("identityEntropy"),Base64.DEFAULT);
+        if(bytes.length!=32){Arrays.fill(bytes,(byte)0);throw new SecurityException("Invalid stored identity entropy");}
+        return bytes;
+    }
+    /** Create and save identity before displaying recovery words. Never replaces existing custody. */
+    public List<String> prepareRegistration(String username) throws IOException,GeneralSecurityException,JSONException {
+        if(username==null || !username.matches("[a-z0-9_][a-z0-9_.-]{2,31}"))throw new IllegalArgumentException("Invalid username");
+        synchronized(LOCK){
+            if(read()!=null)throw new IllegalStateException("Existing local account preparation cannot be overwritten");
+            byte[] secret=DeviceBundle.generateSecret();
+            try{
+                JSONObject record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",username)
+                        .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name());
+                save(record);return RecoveryPhrase.encode(secret);
+            }finally{Arrays.fill(secret,(byte)0);}
+        }
+    }
+    public Result register(String username,String displayName,char[] password,String deviceName,String confirmedPhrase)
+            throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            byte[] local=null, confirmed=null;
+            try{
+                JSONObject record=read();
+                if(record==null || !State.PREPARED.name().equals(record.getString("state")) || !username.equals(record.getString("username")))
+                    throw new IllegalStateException("Prepare and confirm a new identity before registration");
+                local=entropy(record);confirmed=RecoveryPhrase.decode(confirmedPhrase);
+                if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
+                record.put("state",State.REGISTRATION_REQUESTED.name()); save(record);
+                AccountApi.Registration response=api.register(username,displayName,new String(password),deviceName,AccountIdentity.fromEntropy(local));
+                if(response.session==null){
+                    record.put("registrationRequestId",response.requestId).put("state",State.PENDING_APPROVAL.name());save(record);
+                    return new Result(State.PENDING_APPROVAL,response.requestId);
+                }
+                return enroll(record,response.session,local,deviceName);
+            }finally{if(local!=null)Arrays.fill(local,(byte)0);if(confirmed!=null)Arrays.fill(confirmed,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
+        }
+    }
+    /** Restore the existing identity before login; no new identity generated for that account.
+     * An already enrolled record is never replaced by this flow. Pending approvals should use
+     * the same recovered identity and username after approval rather than resubmitting register.
+     */
+    public Result login(String username,char[] password,String deviceName,String recoveryPhrase)
+            throws IOException,GeneralSecurityException,JSONException {
+        synchronized(LOCK){
+            byte[] secret=null, prior=null;
+            try{
+                String normalized=username.trim().toLowerCase(Locale.ROOT);
+                secret=RecoveryPhrase.decode(recoveryPhrase);
+                JSONObject record=read();
+                if(record!=null){
+                    String state=record.getString("state");
+                    if(!State.PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state))
+                        throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
+                    prior=entropy(record);
+                    if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret))
+                        throw new SecurityException("Recovery does not match saved account");
+                }else{
+                    record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",normalized)
+                            .put("identityEntropy",encode(secret)).put("state",State.PREPARED.name());save(record);
+                }
+                AccountApi.Session session=api.login(normalized,new String(password));
+                if(!AccountIdentity.fromEntropy(secret).identityId.equals(session.identityId))
+                    throw new SecurityException("Recovered identity does not match server account");
+                return enroll(record,session,secret,deviceName);
+            }finally{if(secret!=null)Arrays.fill(secret,(byte)0);if(prior!=null)Arrays.fill(prior,(byte)0);if(password!=null)Arrays.fill(password,'\0');}
+        }
+    }
+    private Result enroll(JSONObject record,AccountApi.Session session,byte[] identity,String deviceName)
+            throws IOException,GeneralSecurityException,JSONException{
+        byte[] signing=DeviceBundle.generateSecret(),agreement=DeviceBundle.generateSecret();
+        try{
+            DeviceBundle bundle=DeviceBundle.create(identity,signing,agreement,session.deviceId,deviceName,System.currentTimeMillis());
+            record.put("state",State.DEVICE_KEYS_SAVED.name()).put("identityId",session.identityId).put("accountId",session.accountId)
+                    .put("deviceId",session.deviceId).put("address",session.address).put("accessToken",session.accessToken).put("refreshToken",session.refreshToken)
+                    .put("accessExpiresAt",System.currentTimeMillis()+1000L*session.expiresInSeconds)
+                    .put("deviceSigningSeed",encode(signing)).put("deviceAgreementSeed",encode(agreement))
+                    .put("deviceBundle",new JSONObject(new String(bundle.wireBytes(),StandardCharsets.UTF_8)));
+            // A crash/network failure keeps the same keys and receipt recoverable; no silent regen.
+            save(record);
+            api.publishInitialBundle(session,bundle);
+            record.put("state",State.ENROLLED.name());save(record);
+            return new Result(State.ENROLLED,null);
+        }finally{Arrays.fill(signing,(byte)0);Arrays.fill(agreement,(byte)0);}
+    }
+}

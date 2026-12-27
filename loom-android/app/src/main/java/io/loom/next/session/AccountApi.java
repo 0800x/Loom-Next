@@ -40,6 +40,8 @@ public final class AccountApi {
         if (node==null || !DiscoveryVerifier.matchesPin(node,confirmedPin)) throw new SecurityException("Confirm the node identity first");
         this.node=node; this.exchange=exchange;
     }
+    String pinnedEndpoint(){return node.endpoint;}
+    String pinnedNodeId(){return node.nodeId;}
     public static final class Session {
         public final String accountId, deviceId, address, identityId, nodeId;
         public final String accessToken, refreshToken;
