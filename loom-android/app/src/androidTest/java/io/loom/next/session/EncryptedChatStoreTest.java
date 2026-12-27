@@ -51,8 +51,15 @@ public class EncryptedChatStoreTest {
         reopened.acknowledge(Collections.singletonList("client-in"));
         reopened.stage("cursor3",Collections.singletonList(event("e3",conv)));
         assertFalse(reopened.receive("e3",conv,"peer-identity","changed-client","msg-replay","opaque-in","sig-in","verified incoming",false,3,200L));
+        reopened.stage("cursor4",Collections.singletonList(event("e4",conv)));
+        assertTrue(reopened.receive("e4",conv,"peer-identity","client-collision","msg-collision","opaque-collision","sig-collision","another incoming",false,4,300L));
+        assertEquals(Collections.singletonList("client-collision"),reopened.pendingAcks());
+        JSONObject collision=event("e5",conv);collision.getJSONObject("payload").put("clientId","client-collision").put("serverOrder",5);
+        reopened.stage("cursor5",Collections.singletonList(collision));assertTrue(reopened.pendingAcks().isEmpty());
+        reopened.quarantine("e5","unverified sender");assertTrue(reopened.pendingAcks().isEmpty());
         EncryptedChatStore after=new EncryptedChatStore(vault,session);
         assertTrue("Replay quarantine must block read through invalid content",after.hasUnverified(conv));
-        assertEquals(2,after.messages().size());assertTrue(after.pendingAcks().isEmpty());assertEquals("cursor3",after.cursor());
+        assertEquals(3,after.messages().size());assertTrue(after.pendingAcks().isEmpty());assertEquals("cursor5",after.cursor());
+        assertEquals(0,after.readCeiling(conv));
     }
 }

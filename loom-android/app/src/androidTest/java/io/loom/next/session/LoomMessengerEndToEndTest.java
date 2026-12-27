@@ -75,8 +75,26 @@ public class LoomMessengerEndToEndTest {
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Native view did not become enabled",last);
     }
+    private static ViewAction reveal(){
+        return new ViewAction(){
+            @Override public org.hamcrest.Matcher<View> getConstraints(){return withEffectiveVisibility(Visibility.VISIBLE);}
+            @Override public String getDescription(){return "Scroll the real native credential step to its visible control";}
+            @Override public void perform(UiController ui,View view){
+                ui.loopMainThreadUntilIdle();
+                if(isCompletelyDisplayed().matches(view))return;
+                android.view.ViewParent parent=view.getParent();
+                while(parent!=null&&!(parent instanceof android.widget.ScrollView))parent=parent.getParent();
+                if(parent instanceof android.widget.ScrollView){
+                    android.widget.ScrollView scroll=(android.widget.ScrollView)parent;
+                    android.graphics.Rect bounds=new android.graphics.Rect();view.getDrawingRect(bounds);
+                    scroll.offsetDescendantRectToMyCoords(view,bounds);
+                    scroll.scrollTo(0,Math.max(0,bounds.top-16));ui.loopMainThreadUntilIdle();
+                }
+            }
+        };
+    }
     private static void fill(int hint,String value)throws Exception{
-        awaitExists(withHint(hint)).perform(scrollTo(),replaceText(value),closeSoftKeyboard());
+        awaitExists(withHint(hint)).perform(reveal(),replaceText(value),closeSoftKeyboard());
     }
     private static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
     private static String recoveryWords()throws Exception{
@@ -127,11 +145,12 @@ public class LoomMessengerEndToEndTest {
             try(ChatApi peerApi=new ChatApi(node,node.nodeId,remote,peerSigning);
                 ActivityScenario<NodeActivity> app=ActivityScenario.launch(NodeActivity.class)){
                 fill(R.string.loom_node_address,ORIGIN);
-                awaitExists(withText(R.string.loom_continue)).perform(scrollTo(),click());
+                awaitExists(withText(R.string.loom_continue)).perform(reveal(),click());
+                awaitView(withText(org.hamcrest.Matchers.containsString(node.fingerprint)));
                 awaitView(withText(R.string.trust_node)).perform(click());
-                awaitExists(withText(R.string.loom_create_account)).perform(scrollTo(),click());
+                awaitExists(withText(R.string.loom_create_account)).perform(reveal(),click());
                 fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Android CI");fill(R.string.loom_password,PASSWORD);
-                awaitExists(withText(R.string.loom_create_account)).perform(scrollTo(),click());
+                awaitExists(withText(R.string.loom_create_account)).perform(reveal(),click());
                 String phrase=recoveryWords();
                 byte[] nativeEntropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
                 try{expected=AccountIdentity.fromEntropy(nativeEntropy);}finally{Arrays.fill(nativeEntropy,(byte)0);}
@@ -145,7 +164,7 @@ public class LoomMessengerEndToEndTest {
                 awaitView(withContentDescription(R.string.loom_msg_find_user)).perform(click());
                 awaitView(withText(org.hamcrest.Matchers.containsString(peerKey.fingerprint)));
                 awaitView(withText(R.string.loom_chat_pin_peer)).perform(click());
-                awaitEnabled(withHint(R.string.loom_msg_hint)).perform(replaceText(OUTGOING),closeSoftKeyboard());
+                awaitEnabled(withHint(R.string.loom_msg_hint)).perform(replaceText("  "+OUTGOING+"  "),closeSoftKeyboard());
                 awaitEnabled(withContentDescription(R.string.loom_msg_send)).perform(click());
                 ChatApi.Event receive=awaitIncoming(peerApi,nativeAddress);
                 ChatApi.Peer nativePeer=peerApi.resolvePeer(nativeAddress),own=peerApi.resolvePeer(remote.address);

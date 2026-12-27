@@ -97,7 +97,7 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
                 }
                 // Small pages and bounded iterations; persist event+cursor before processing.
                 processEvents(api,own,context);
-                int pageSize=3;
+                int pageSize=3;boolean caughtUp=false;
                 for(int pageNumber=0;pageNumber<4;pageNumber++){
                     ChatApi.SyncPage page=api.sync(store.cursor(),pageSize);
                     ArrayList<JSONObject> rows=new ArrayList<>();
@@ -105,12 +105,17 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
                     try{if(!rows.isEmpty()||!page.nextCursor.equals(store.cursor()))store.stage(page.nextCursor,rows);}
                     catch(EncryptedChatStore.StorageFull full){if(pageSize>1){pageSize=1;pageNumber--;continue;}throw full;}
                     processEvents(api,own,context);
-                    if(!page.hasMore)break;
+                    if(!page.hasMore){caughtUp=true;break;}
                 }
                 flush(api,own,context);
-                List<String> acks=store.pendingAcks();if(!acks.isEmpty()){api.ackReceived(acks);store.acknowledge(acks);}
-                String id=selected;
-                if(active&&id!=null)markRead(api,id);
+                // The v1 receipt endpoint keys by client ID only. Don't acknowledge
+                // until caught up with currently available events; known collisions
+                // in pending or quarantined messages are excluded by the store.
+                if(caughtUp){
+                    List<String> acks=store.pendingAcks();if(!acks.isEmpty()){api.ackReceived(acks);store.acknowledge(acks);}
+                    String id=selected;
+                    if(active&&id!=null)markRead(api,id);
+                }
                 render(null);
             }catch(EncryptedChatStore.StorageFull e){safeRender(label(R.string.loom_chat_storage_full));}
             catch(SecurityException e){safeRender(label(R.string.loom_chat_security_blocked));}
@@ -162,7 +167,10 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
             String id=m.getString("clientId"),conversation=m.getString("conversation");
             JSONObject c=store.conversation(conversation);
             if(c==null){store.failQueued(id);continue;}
-            ChatApi.Peer peer=trusted(api,c.getString("peer"));
+            ChatApi.Peer peer;
+            try{peer=trusted(api,c.getString("peer"));}
+            catch(SecurityException blocked){store.failQueued(id);continue;}
+            catch(ChatApi.HttpError lookup){if(lookup.status==404){blockedPeers.add(c.getString("peer"));store.failQueued(id);continue;}throw lookup;}
             ChatApi.Peer freshOwn=own(api,context);
             if(!ChatApi.deviceSet(freshOwn,peer).equals(m.getString("deviceSet"))){
                 // Do not deliver old ciphertext after active devices change; do not
@@ -256,8 +264,9 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
     private void markRead(ChatApi api,String conversation)throws Exception{
         if(store.conversation(conversation)==null)return;
         // Never skip over a staged, unverified message in the same conversation.
-        if(store.hasUnverified(conversation))return;
+        long ceiling=store.readCeiling(conversation);
         long max=0;for(JSONObject m:store.messages())if(conversation.equals(m.getString("conversation"))&&!m.getBoolean("outgoing"))max=Math.max(max,m.getLong("order"));
+        max=Math.min(max,ceiling);
         if(max>store.readOrder(conversation)){api.markRead(conversation,max);store.markRead(conversation,max);}
     }
     private void render(String error)throws Exception{
@@ -280,7 +289,7 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
             }
             if(!verified){for(JSONObject e:events)if(conversation.equals(e.getJSONObject("payload").optString("conversationId"))){preview=label(R.string.loom_chat_verify_peer);break;}}
             chats.add(new LoomMessengerView.Chat(conversation,name,preview,latest,unread));
-            if(conversation.equals(id)){title=name;canSend=verified&&!blockedPeers.contains(peer);if(!verified)reason=label(R.string.loom_chat_verify_peer);else if(!canSend)reason=label(R.string.loom_chat_security_blocked);}
+            if(conversation.equals(id)){title=name;canSend=verified&&!blockedPeers.contains(peer);if(!verified)reason=label(R.string.loom_chat_verify_peer);else if(!canSend)reason=label(R.string.loom_chat_security_blocked);else if(reason==null&&store.hasQuarantine(conversation))reason=label(R.string.loom_chat_quarantined);}
         }
         Collections.sort(chats,(a,b)->Long.compare(b.epochMillis,a.epochMillis));
         String currentTitle=title,currentReason=reason;boolean ready=canSend;
@@ -305,6 +314,14 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
                     }).setNegativeButton(android.R.string.cancel,null).show());
             }catch(Exception e){safeRender(label(R.string.loom_chat_security_blocked));}
         });
+    }
+    @Override public void recoverSession(){
+        new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session)
+             .setMessage(R.string.loom_chat_recovery_confirm)
+             .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->submit(()->{
+                 try{enrollment.prepareDeviceRecovery();ui(()->{view.clearSensitiveState();signedOut.run();});}
+                 catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
+             })).setNegativeButton(android.R.string.cancel,null).show();
     }
     @Override public void signOut(){
         // Second, explicit confirmation describes the consequences. No destructive

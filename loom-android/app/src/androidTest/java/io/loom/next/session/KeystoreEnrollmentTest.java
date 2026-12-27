@@ -120,4 +120,34 @@ public class KeystoreEnrollmentTest {
         try{enrollment.login("alice","correct-password".toCharArray(),"Android",phrase(wrong));fail("Confirmed identity overwritten");}
         catch(IllegalStateException expected){}
     }
+
+    @Test public void definitiveRegistrationRejectionPreservesIdentityAndExplicitDeviceRecovery()throws Exception{
+        KeystoreVault vault=new KeystoreVault(context(),namespace(),"definite-rejection-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        int[] registrations={0};String[] identity={null};
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            if(uri.getPath().endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(uri.getPath().endsWith("/register")){
+                registrations[0]++;
+                String incoming=new JSONObject(new String(body,StandardCharsets.UTF_8)).getJSONObject("identity").getString("identityId");
+                if(registrations[0]==1){identity[0]=incoming;return new AccountApi.Response(409,new JSONObject().put("error","username_taken"));}
+                assertEquals(identity[0],incoming);return new AccountApi.Response(201,response("access","refresh"));
+            }
+            if(uri.getPath().endsWith("/login"))return new AccountApi.Response(200,response("access2","refresh2").put("identityId",identity[0]));
+            if(uri.getPath().endsWith("/key-bundle"))return new AccountApi.Response(200,new JSONObject());
+            throw new IOException("Unexpected operation");
+        });
+        AccountEnrollment enrollment=new AccountEnrollment(vault,api);
+        List<String> first=enrollment.prepareRegistration("taken-user");
+        StringBuilder p=new StringBuilder();for(String w:first){if(p.length()>0)p.append(' ');p.append(w);}
+        try{enrollment.register("taken-user","Alice","correct-password".toCharArray(),"Android",p.toString());fail("Expected rejection");}
+        catch(AccountApi.HttpError expected){assertTrue(expected.definitePreRegistrationRejection());}
+        assertEquals(AccountEnrollment.State.PREPARED_RESELECT,enrollment.state());
+        assertEquals(first,enrollment.prepareRegistration("alice"));
+        assertEquals(AccountEnrollment.State.ENROLLED,enrollment.register("alice","Alice","correct-password".toCharArray(),"Android",p.toString()).state);
+        enrollment.prepareDeviceRecovery();assertEquals(AccountEnrollment.State.RECOVERY_REQUIRED,enrollment.state());
+        try{enrollment.session();fail("Old session retained");}catch(IllegalStateException expected){}
+        assertEquals(AccountEnrollment.State.ENROLLED,enrollment.login("alice","correct-password".toCharArray(),"Android",p.toString()).state);
+        assertEquals(identity[0],enrollment.session().identityId);
+    }
 }

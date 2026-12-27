@@ -24,7 +24,7 @@ public final class AccountEnrollment {
     private final AccountApi api;
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
-    public enum State { PREPARED, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED, SIGNED_OUT }
+    public enum State { PREPARED, PREPARED_RESELECT, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED, SIGNED_OUT, RECOVERY_REQUIRED }
     public static final class Result {
         public final State state; public final String requestId;
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
@@ -55,7 +55,13 @@ public final class AccountEnrollment {
     public List<String> prepareRegistration(String username) throws IOException,GeneralSecurityException,JSONException {
         if(username==null || !username.matches("[a-z0-9_][a-z0-9_.-]{2,31}"))throw new IllegalArgumentException("Invalid username");
         synchronized(LOCK){
-            if(read()!=null)throw new IllegalStateException("Existing local account preparation cannot be overwritten");
+            JSONObject existing=read();
+            if(existing!=null){
+                if(!State.PREPARED_RESELECT.name().equals(existing.getString("state")))throw new IllegalStateException("Existing local account preparation cannot be overwritten");
+                byte[] local=entropy(existing);
+                try{existing.put("username",username).put("state",State.PREPARED.name());save(existing);return RecoveryPhrase.encode(local);}
+                finally{Arrays.fill(local,(byte)0);}
+            }
             byte[] secret=DeviceBundle.generateSecret();
             try{
                 JSONObject record=new JSONObject().put("version",1).put("origin",origin).put("nodeId",nodeId).put("username",username)
@@ -76,11 +82,16 @@ public final class AccountEnrollment {
                     throw new IllegalArgumentException("Invalid registration data");
                 local=entropy(record);confirmed=RecoveryPhrase.decode(confirmedPhrase);
                 if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
-                // Challenge before the durable intent as well as inside the credential
-                // request; a definite preflight failure must not mark registration ambiguous.
-                api.verifyLiveNode();
-                record.put("state",State.REGISTRATION_REQUESTED.name()); save(record);
-                AccountApi.Registration response=api.register(username,displayName,new String(password),deviceName,AccountIdentity.fromEntropy(local));
+                AccountApi.Registration response;
+                try{response=api.register(username,displayName,new String(password),deviceName,AccountIdentity.fromEntropy(local),()->{
+                    record.put("state",State.REGISTRATION_REQUESTED.name());save(record);
+                });}
+                catch(AccountApi.HttpError rejection){
+                    if(rejection.definitePreRegistrationRejection()&&State.REGISTRATION_REQUESTED.name().equals(record.getString("state"))){
+                        record.put("state",State.PREPARED_RESELECT.name());save(record);
+                    }
+                    throw rejection;
+                }
                 if(response.session==null){
                     record.put("registrationRequestId",response.requestId).put("state",State.PENDING_APPROVAL.name());save(record);
                     return new Result(State.PENDING_APPROVAL,response.requestId);
@@ -118,7 +129,7 @@ public final class AccountEnrollment {
                 JSONObject record=read();
                 if(record!=null){
                     String state=record.getString("state");
-                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state) && !State.SIGNED_OUT.name().equals(state))
+                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state) && !State.SIGNED_OUT.name().equals(state) && !State.RECOVERY_REQUIRED.name().equals(state))
                         throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
                     prior=entropy(record);
                     if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret)){
@@ -236,9 +247,22 @@ public final class AccountEnrollment {
         synchronized(LOCK){
             JSONObject r=read();
             if(r==null||!State.ENROLLED.name().equals(r.getString("state"))||!deviceId.equals(r.getString("deviceId")))throw new SecurityException("Revocation does not match saved device");
-            for(String field:new String[]{"identityId","accountId","deviceId","address","accessToken","refreshToken","accessExpiresAt","deviceSigningSeed","deviceAgreementSeed","deviceBundle","bundleCreatedAtMillis","registrationRequestId"})r.remove(field);
-            r.put("state",State.SIGNED_OUT.name());save(r);
+            clearDeviceRecord(r,State.SIGNED_OUT);
         }
+    }
+    /** Explicit local recovery only, after the user understands that the old device
+     * may remain registered on the node. Never called automatically on a 401/timeout. */
+    public void prepareDeviceRecovery()throws Exception{
+        synchronized(LOCK){
+            JSONObject r=read();
+            if(r==null||(!State.ENROLLED.name().equals(r.getString("state"))&&!State.DEVICE_KEYS_SAVED.name().equals(r.getString("state"))))
+                throw new IllegalStateException("No device requiring recovery");
+            clearDeviceRecord(r,State.RECOVERY_REQUIRED);
+        }
+    }
+    private void clearDeviceRecord(JSONObject r,State next)throws Exception{
+        for(String field:new String[]{"identityId","accountId","deviceId","address","accessToken","refreshToken","accessExpiresAt","deviceSigningSeed","deviceAgreementSeed","deviceBundle","bundleCreatedAtMillis","registrationRequestId"})r.remove(field);
+        r.put("state",next.name());save(r);
     }
     private static void storeSession(JSONObject r,AccountApi.Session session)throws JSONException{
         r.put("identityId",session.identityId).put("accountId",session.accountId).put("deviceId",session.deviceId).put("address",session.address)

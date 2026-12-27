@@ -39,4 +39,7 @@
 <string name="loom_chat_storage_full">Encrypted local history is full. Synchronization is paused; existing messages and queued ciphertext are retained.</string>
 <string name="loom_chat_own_identity">My public identity</string>
 <string name="loom_chat_copy_fingerprint">Copy public fingerprint</string>
+<string name="loom_chat_recover_session">Recover local session</string>
+<string name="loom_chat_recovery_confirm">Use this only when device setup or sign-out cannot finish. Remove local session and device keys to enroll again. Your identity and encrypted history stay on this device. This does not confirm server revocation; the former device may still be registered. You need your recovery words and password.</string>
+<string name="loom_chat_quarantined">Some messages could not be authenticated. They remain hidden and are not marked read.</string>
 </resources>

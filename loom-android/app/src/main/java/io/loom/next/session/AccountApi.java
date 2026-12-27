@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.security.SecureRandom;
+import java.security.GeneralSecurityException;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -26,6 +27,17 @@ public final class AccountApi {
     private final DiscoveryVerifier.Verified node;
     private final Exchange exchange;
     private static final int MAX_BYTES=128*1024;
+    public static final class HttpError extends IOException{
+        public final int status;
+        private final String safeCode;
+        HttpError(int status,String code){
+            super("Account request failed: HTTP "+status);this.status=status;
+            safeCode=("username_taken".equals(code)||"registration_closed".equals(code))?code:"";
+        }
+        boolean definitePreRegistrationRejection(){
+            return status==409&&"username_taken".equals(safeCode)||status==403&&"registration_closed".equals(safeCode);
+        }
+    }
     static final class Response {
         final int status; final JSONObject body;
         Response(int status,JSONObject body) { this.status=status; this.body=body; }
@@ -83,13 +95,21 @@ public final class AccountApi {
         if(bits>0) out.append(chars[(accumulator<<(6-bits))&63]);
         return out.toString();
     }
-    public Registration register(String username,String displayName,String password,String deviceName,AccountIdentity identity) throws IOException, JSONException {
+    interface RegistrationIntent {void persist()throws IOException,JSONException,GeneralSecurityException;}
+    public Registration register(String username,String displayName,String password,String deviceName,AccountIdentity identity) throws IOException,JSONException {
+        try{return register(username,displayName,password,deviceName,identity,()->{});}
+        catch(GeneralSecurityException impossible){throw new IllegalStateException(impossible);}
+    }
+    Registration register(String username,String displayName,String password,String deviceName,AccountIdentity identity,RegistrationIntent intent) throws IOException,JSONException,GeneralSecurityException {
         validateUsername(username);
         if(displayName==null || displayName.trim().isEmpty() || displayName.trim().length()>80 || password==null || password.length()<12 || password.length()>256 || deviceName==null || deviceName.trim().isEmpty() || deviceName.length()>80 || identity==null)
             throw new IllegalArgumentException("Invalid registration data");
         JSONObject publicIdentity=new JSONObject().put("identityId",identity.identityId).put("publicKey",identity.publicKey).put("fingerprint",identity.fingerprint);
         JSONObject request=new JSONObject().put("username",username).put("displayName",displayName.trim()).put("password",password).put("deviceName",deviceName.trim()).put("identity",publicIdentity).put("protocolVersion","Loom-Identity-v1");
         verifyLiveNode();
+        // Durable registration intent is written only after the signed preflight
+        // and before credential bytes leave this process.
+        intent.persist();
         Response response=exchange.request("POST",path("/api/v1/auth/register"),encode(request),Collections.emptyMap(),true);
         if(response.status==202) {
             String id=text(response.body,"requestId",256);
@@ -97,7 +117,7 @@ public final class AccountApi {
             if(!validRegistrationId(id) || !"pending".equals(status) || !username.equals(text(response.body,"username",32))) throw new IOException("Invalid pending registration receipt");
             return new Registration(null,id,status);
         }
-        if(response.status!=200 && response.status!=201) throw new IOException("Registration failed");
+        if(response.status!=200 && response.status!=201) throw new HttpError(response.status,response.body.optString("error",""));
         return new Registration(new Session(response.body,address(username),identity.identityId,false,node.nodeId),null,null);
     }
     private static boolean validRegistrationId(String id) {return id!=null && id.matches("reg_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");}
@@ -195,7 +215,21 @@ public final class AccountApi {
         try {
             if(!"GET".equals(method)) {try(OutputStream out=c.getOutputStream()) { out.write(body); }}
             int status=c.getResponseCode();
-            if(status!=200 && !("PUT".equals(method) && status==204) && !(allowCreated && (status==201 || status==202))) throw new IOException("Account request failed: HTTP "+status);
+            if(status!=200 && !("PUT".equals(method) && status==204) && !(allowCreated && (status==201 || status==202))) {
+                // Only classify the two exact documented pre-create registration
+                // errors. Never expose or log a raw error body from the server.
+                String code="";
+                if(allowCreated&&(status==403||status==409)){
+                    try(InputStream error=c.getErrorStream()){
+                        if(error!=null){
+                            ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] b=new byte[512];int n;
+                            while((n=error.read(b))!=-1){if(n>4096-data.size()){data.reset();break;}data.write(b,0,n);}
+                            if(data.size()>0)code=new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8)).optString("error","");
+                        }
+                    }catch(Exception ignored){/* classification remains ambiguous */}
+                }
+                throw new HttpError(status,code);
+            }
             if("PUT".equals(method)) return new Response(status,new JSONObject());
             String type=c.getContentType();
             if(type==null || !"application/json".equalsIgnoreCase(type.split(";",2)[0].trim()) || c.getContentLength()>MAX_BYTES) throw new IOException("Invalid account response");

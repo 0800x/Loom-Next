@@ -117,9 +117,12 @@ public final class NodeActivity extends ComponentActivity {
         ui(()->{enrollment=candidate;verifiedNode=n;render(state,user);});
     }
     private void render(AccountEnrollment.State state,String username){
-        if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED || state==AccountEnrollment.State.SIGNED_OUT){
+        if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.PREPARED_RESELECT || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED || state==AccountEnrollment.State.SIGNED_OUT || state==AccountEnrollment.State.RECOVERY_REQUIRED){
             view.showAccountAfterVerifiedChallenge(true,true);
-            view.configureAccount(username,state==AccountEnrollment.State.PREPARED,state!=null,state!=AccountEnrollment.State.RESTORE_PREPARED);
+            view.configureAccount(username,state==AccountEnrollment.State.PREPARED||state==AccountEnrollment.State.PREPARED_RESELECT,state!=null,
+                    state!=AccountEnrollment.State.RESTORE_PREPARED&&state!=AccountEnrollment.State.PREPARED_RESELECT);
+            if(state==AccountEnrollment.State.PREPARED_RESELECT)view.showStatus(getString(R.string.loom_register_rejected_retry));
+            if(state==AccountEnrollment.State.RECOVERY_REQUIRED)view.showStatus(getString(R.string.loom_recovery_required));
             if(state==AccountEnrollment.State.APPROVED)view.showStatus(getString(R.string.loom_approved));
             if(state==AccountEnrollment.State.REGISTRATION_REQUESTED)view.showStatus(getString(R.string.loom_registration_unknown));
             return;
@@ -130,7 +133,8 @@ public final class NodeActivity extends ComponentActivity {
         }
         if(state==AccountEnrollment.State.DEVICE_KEYS_SAVED){
             view.showAction(R.string.loom_finish_enrollment,()->worker.submit(()->{try{enrollment.resumePublication();refreshState();}catch(Exception e){operationFailed();}}));
-            view.showStatus(getString(R.string.loom_resume));return;
+            view.showStatus(getString(R.string.loom_resume));
+            view.showSecondaryAction(R.string.loom_chat_recover_session,this::confirmLocalRecovery);return;
         }
         if(state==AccountEnrollment.State.REJECTED){view.showEnrolled();view.showStatus(getString(R.string.loom_rejected));return;}
         if(state==AccountEnrollment.State.ENROLLED&&verifiedNode!=null){
@@ -160,7 +164,7 @@ public final class NodeActivity extends ComponentActivity {
                 if(register){
                     AccountEnrollment.State existing=target.state();
                     List<String> words;
-                    if(existing==null)words=target.prepareRegistration(normalized);
+                    if(existing==null||existing==AccountEnrollment.State.PREPARED_RESELECT)words=target.prepareRegistration(normalized);
                     else{
                         if(existing!=AccountEnrollment.State.PREPARED||!normalized.equals(target.username()))throw new SecurityException("Existing preparation mismatch");
                         words=target.recoveryWords();
@@ -213,10 +217,17 @@ public final class NodeActivity extends ComponentActivity {
             });
         });
     }
+    private void confirmLocalRecovery(){
+        new AlertDialog.Builder(this).setTitle(R.string.loom_chat_recover_session).setMessage(R.string.loom_chat_recovery_confirm)
+            .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->{
+                view.setBusy(true);worker.submit(()->{try{enrollment.prepareDeviceRecovery();refreshState();}catch(Exception e){operationFailed();}});
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
     private void operationFailed(){
         try{
             AccountEnrollment.State state=enrollment.state();String user=enrollment.username();
-            ui(()->{render(state,user);view.showStatus(getString(R.string.loom_operation_failed));});
+            ui(()->{render(state,user);
+                if(state!=AccountEnrollment.State.PREPARED_RESELECT&&state!=AccountEnrollment.State.RECOVERY_REQUIRED)view.showStatus(getString(R.string.loom_operation_failed));});
         }catch(Exception e){ui(()->{view.closeAccountGate();view.setBusy(false);view.showStatus(getString(R.string.loom_operation_failed));});}
     }
     private void blocked(){view.closeAccountGate();view.setBusy(false);view.showStatus(getString(R.string.identity_changed));}

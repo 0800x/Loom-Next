@@ -14,4 +14,6 @@
 <string name="loom_recovery_hint">۲۴ کلمهٔ بازیابی با فاصله</string>
 <string name="loom_confirm_recovery">تأیید و ساخت حساب</string>
 <string name="loom_operation_failed">عملیات امن حساب کامل نشد. هویت ذخیره‌شده جایگزین نشده است. اطلاعات ورود، کلمات بازیابی یا اتصال را بررسی کنید.</string>
+<string name="loom_register_rejected_retry">سرور پیش از ساخت حساب ثبت‌نام را رد کرد. هویت بازیابی حفظ شده است. نام کاربری را انتخاب و دوباره تلاش کنید.</string>
+<string name="loom_recovery_required">نشست محلی برای بازیابی حذف شد. با همان کلمات بازیابی و گذرواژه وارد شوید. ممکن است دستگاه قبلی همچنان نیاز به لغو دسترسی در سرور داشته باشد.</string>
 </resources>

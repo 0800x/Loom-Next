@@ -174,7 +174,10 @@ final class EncryptedChatStore {
         List<String> ids=new ArrayList<>();java.util.HashMap<String,Integer> counts=new java.util.HashMap<>();
         List<JSONObject> all=messages();
         for(JSONObject m:all)if(!m.getBoolean("outgoing")){String id=m.getString("clientId");Integer n=counts.get(id);counts.put(id,n==null?1:n+1);}
-        for(JSONObject m:all)if(!m.getBoolean("outgoing")&&!m.getBoolean("acknowledged")&&ids.size()<50&&Integer.valueOf(1).equals(counts.get(m.getString("clientId"))))ids.add(m.getString("clientId"));
+        java.util.HashSet<String> uncertain=new java.util.HashSet<>();
+        for(String section:new String[]{"events","quarantine"})for(JSONObject e:values(root.getJSONObject(section)))
+            if("message.created".equals(e.optString("kind"))){String id=e.getJSONObject("payload").optString("clientId","");if(!id.isEmpty())uncertain.add(id);}
+        for(JSONObject m:all)if(!m.getBoolean("outgoing")&&!m.getBoolean("acknowledged")&&ids.size()<50&&Integer.valueOf(1).equals(counts.get(m.getString("clientId")))&&!uncertain.contains(m.getString("clientId")))ids.add(m.getString("clientId"));
         return ids;
     }
     void acknowledge(List<String> ids)throws Exception{
@@ -185,6 +188,21 @@ final class EncryptedChatStore {
     boolean hasUnverified(String conversation)throws JSONException{
         for(String section:new String[]{"events","quarantine"})for(JSONObject e:values(root.getJSONObject(section)))
             if("message.created".equals(e.optString("kind"))&&conversation.equals(e.getJSONObject("payload").optString("conversationId")))return true;
+        return false;
+    }
+    /** The server uses through-order read receipts, so never advance past an
+     * unverified message. Valid messages before the barrier can still be marked read. */
+    long readCeiling(String conversation)throws JSONException{
+        long ceiling=Long.MAX_VALUE;
+        for(String section:new String[]{"events","quarantine"})for(JSONObject e:values(root.getJSONObject(section))){
+            if(!"message.created".equals(e.optString("kind")))continue;
+            JSONObject payload=e.getJSONObject("payload");if(!conversation.equals(payload.optString("conversationId")))continue;
+            long order=payload.optLong("serverOrder",0);ceiling=Math.min(ceiling,order<=0?0:order-1);
+        }
+        return ceiling;
+    }
+    boolean hasQuarantine(String conversation)throws JSONException{
+        for(JSONObject e:values(root.getJSONObject("quarantine")))if("message.created".equals(e.optString("kind"))&&conversation.equals(e.getJSONObject("payload").optString("conversationId")))return true;
         return false;
     }
     long readOrder(String conversation)throws JSONException{return root.getJSONObject("reads").optLong(conversation,0);}

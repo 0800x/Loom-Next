@@ -14,4 +14,6 @@
 <string name="loom_recovery_hint">24 recovery words, separated by spaces</string>
 <string name="loom_confirm_recovery">Confirm and create account</string>
 <string name="loom_operation_failed">Could not complete the secure account operation. Your saved identity has not been replaced. Check your credentials, recovery words or connection.</string>
+<string name="loom_register_rejected_retry">The node rejected this registration before creating an account. Your recovery identity is intact. Choose a username or try again.</string>
+<string name="loom_recovery_required">Local device session removed for recovery. Sign in with the same recovery words and password. The former device may still need revocation on the server.</string>
 </resources>

@@ -29,7 +29,8 @@ public final class LoomOnboardingView extends ScrollView {
     }
     private final Delegate delegate;
     private final LinearLayout body;
-    private final TextView message;
+    private final TextView message, welcomeDescription, secondaryAction;
+    private final ImageView welcomeMark;
     private final RadialProgressView spinner;
     private final EditText node, username, password, displayName;
     private final LinearLayout accountForm;
@@ -54,15 +55,15 @@ public final class LoomOnboardingView extends ScrollView {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPaddingRelative(dp(24),dp(40),dp(24),dp(24));
         addView(body, new ScrollView.LayoutParams(-1,-2));
-        ImageView mark = new ImageView(context);
-        mark.setImageResource(R.mipmap.loom_next_launcher);
-        mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        body.addView(mark, LayoutHelper.createLinear(context,96,96,Gravity.CENTER_HORIZONTAL,0,0,0,20));
+        welcomeMark = new ImageView(context);
+        welcomeMark.setImageResource(R.mipmap.loom_next_launcher);
+        welcomeMark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        body.addView(welcomeMark, LayoutHelper.createLinear(context,96,96,Gravity.CENTER_HORIZONTAL,0,0,0,20));
         TextView title = label(R.string.loom_welcome,30,text);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         body.addView(title);
-        TextView description = label(R.string.loom_welcome_description,16,secondary);
-        body.addView(description, row(0,12,0,28));
+        welcomeDescription = label(R.string.loom_welcome_description,16,secondary);
+        body.addView(welcomeDescription, row(0,12,0,28));
         node = field(R.string.loom_node_address,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         node.setTextDirection(View.TEXT_DIRECTION_LTR);
         body.addView(node,row(0,0,0,12));
@@ -102,6 +103,9 @@ public final class LoomOnboardingView extends ScrollView {
         action=button(R.string.loom_continue);
         action.setVisibility(GONE);
         body.addView(action,row(0,4,0,8));
+        secondaryAction=label(R.string.loom_continue,15,accent);
+        secondaryAction.setMinHeight(dp(48));secondaryAction.setVisibility(GONE);
+        body.addView(secondaryAction,row(0,4,0,8));
         primary.setOnClickListener(v -> {
             if(busy || node.getText().toString().trim().isEmpty()) return;
             closeAccountGate();
@@ -143,7 +147,7 @@ public final class LoomOnboardingView extends ScrollView {
         primary.setEnabled(!value);
         node.setEnabled(!value&&!accountEnabled);
         for(int i=0;i<accountForm.getChildCount();i++) accountForm.getChildAt(i).setEnabled(!value);
-        action.setEnabled(!value);
+        action.setEnabled(!value);secondaryAction.setEnabled(!value);
         if(usernameLocked)username.setEnabled(false);
         if(!value) spinner.invalidate();
     }
@@ -153,6 +157,7 @@ public final class LoomOnboardingView extends ScrollView {
         closeAccountGate();
         if(!freshChallengeVerified || !custodyReady) return;
         accountEnabled=true;
+        compact(true);
         node.setEnabled(false);
         primary.setVisibility(GONE);
         accountForm.setVisibility(VISIBLE);
@@ -173,17 +178,27 @@ public final class LoomOnboardingView extends ScrollView {
         switchMode.setText(registering?R.string.loom_existing_account:R.string.loom_create_account);
     }
     public void showAction(int label,Runnable operation){
-        closeAccountGate();primary.setVisibility(GONE);node.setEnabled(false);
+        closeAccountGate();compact(true);primary.setVisibility(GONE);node.setEnabled(false);
         action.setText(label);action.setVisibility(VISIBLE);
         action.setOnClickListener(v->{if(!busy){setBusy(true);operation.run();}});
         setBusy(false);node.setEnabled(false);
     }
+    public void showSecondaryAction(int label,Runnable operation){
+        secondaryAction.setText(label);secondaryAction.setVisibility(VISIBLE);
+        secondaryAction.setOnClickListener(v->{if(!busy)operation.run();});
+    }
+    private void compact(boolean value){
+        welcomeMark.setVisibility(value?GONE:VISIBLE);welcomeDescription.setVisibility(value?GONE:VISIBLE);
+        node.setVisibility(value?GONE:VISIBLE);
+        body.setPaddingRelative(dp(24),dp(value?16:40),dp(24),dp(24));
+        if(value)scrollTo(0,0);
+    }
     public void showEnrolled(){
-        closeAccountGate();primary.setVisibility(GONE);action.setVisibility(GONE);setBusy(false);node.setEnabled(false);
+        closeAccountGate();compact(true);primary.setVisibility(GONE);action.setVisibility(GONE);setBusy(false);node.setEnabled(false);
     }
     public void closeAccountGate(){
         accountEnabled=false;
-        action.setVisibility(GONE);
+        compact(false);action.setVisibility(GONE);secondaryAction.setVisibility(GONE);
         password.getText().clear();
         accountForm.setVisibility(GONE);
         primary.setVisibility(VISIBLE);
