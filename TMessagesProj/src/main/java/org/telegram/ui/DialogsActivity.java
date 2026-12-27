@@ -2679,6 +2679,155 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         default boolean didSelectStories(DialogsActivity fragment) { return false; }
     }
 
+    // Loom's transport-neutral entry. This is the original DialogsActivity and owns its
+    // real ActionBar, RecyclerListView, DialogCell and fragment lifecycle. No fake peers.
+    public interface LoomDialogsSource {
+        CharSequence title();
+        CharSequence status();
+        void refresh(DialogsActivity screen);
+        void requestSearch(DialogsActivity screen);
+        default void requestSettings(DialogsActivity screen) {}
+        void openConversation(DialogsActivity screen, String loomConversationId);
+        void closed(DialogsActivity screen);
+    }
+
+    public static final class LoomDialogRow {
+        public final String id, title, preview;
+        public final int displayId, date, unreadCount, sentState;
+        public LoomDialogRow(String id, int displayId, String title, String preview, long epochSeconds,
+                             int unreadCount, int sentState) {
+            if (id == null || id.isEmpty() || displayId <= 0 || title == null || preview == null) {
+                throw new IllegalArgumentException("Invalid real Loom conversation");
+            }
+            this.id = id;
+            this.displayId = displayId;
+            this.title = title;
+            this.preview = preview;
+            this.date = epochSeconds < 0 || epochSeconds > Integer.MAX_VALUE ? 0 : (int) epochSeconds;
+            this.unreadCount = Math.max(0, unreadCount);
+            this.sentState = sentState;
+        }
+        /** Stable avatar seed only; never used as a peer ID, message ID, or API argument. */
+        public static int avatarSeed(String id) {
+            try {
+                byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                int seed = java.nio.ByteBuffer.wrap(hash).getInt() & 0x7fffffff;
+                return seed == 0 ? 1 : seed;
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private LoomDialogsSource loomSource;
+    private final ArrayList<LoomDialogRow> loomRows = new ArrayList<>();
+    private RecyclerListView loomList;
+    private RecyclerListView.SelectionAdapter loomAdapter;
+    private TextView loomStatusView;
+    private CharSequence loomStatus;
+
+    public static DialogsActivity forLoom(LoomDialogsSource source) {
+        if (source == null) throw new IllegalArgumentException("Authenticated Loom source required");
+        Bundle args = new Bundle();
+        // Must be set before subclass field initializers (FeedReports) execute.
+        args.putBoolean("loom_transport", true);
+        DialogsActivity activity = new DialogsActivity(args);
+        activity.loomSource = source;
+        activity.loomStatus = source.status();
+        return activity;
+    }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    @Override
+    protected boolean usesTelegramAccountRequests() {
+        return !isLoomTransport();
+    }
+
+    /** Main-thread UI snapshot; the original opaque Loom ID is retained for click routing. */
+    public void showLoomDialogs(java.util.List<LoomDialogRow> rows, CharSequence status) {
+        if (!isLoomTransport() || loomSource == null) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Loom snapshots must be applied on the main thread");
+        }
+        if (rows != null) {
+            java.util.HashSet<String> ids = new java.util.HashSet<>();
+            for (LoomDialogRow row : rows) {
+                if (row == null || !ids.add(row.id)) throw new IllegalArgumentException("Duplicate Loom conversation");
+            }
+            loomRows.clear();
+            loomRows.addAll(rows);
+            if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+        }
+        loomStatus = status;
+        updateLoomStatus();
+    }
+
+    private void updateLoomStatus() {
+        if (loomStatusView != null) {
+            loomStatusView.setText(loomStatus == null ? "" : loomStatus);
+            loomStatusView.setVisibility(loomRows.isEmpty() && !TextUtils.isEmpty(loomStatus) ? View.VISIBLE : View.GONE);
+        }
+        if (actionBar != null) {
+            actionBar.setSubtitle(loomRows.isEmpty() || TextUtils.isEmpty(loomStatus) ? null : loomStatus);
+        }
+    }
+
+    private View createLoomDialogsView(Context context) {
+        // Original upstream list and row widgets. Supported direct conversation subset only.
+        FrameLayout root = new FrameLayout(context);
+        root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        fragmentView = root;
+        loomList = new RecyclerListView(context, getResourceProvider());
+        loomList.setLayoutManager(new LinearLayoutManager(context));
+        loomList.setVerticalScrollBarEnabled(false);
+        loomAdapter = new RecyclerListView.SelectionAdapter() {
+            @Override
+            public int getItemCount() { return loomRows.size(); }
+            @Override
+            public boolean isEnabled(RecyclerView.ViewHolder holder) { return true; }
+            @Override
+            public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                DialogCell cell = new DialogCell(null, parent.getContext(), false, false, currentAccount, getResourceProvider());
+                cell.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                return new RecyclerListView.Holder(cell);
+            }
+            @Override
+            public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                LoomDialogRow row = loomRows.get(position);
+                DialogCell.CustomDialog presentation = new DialogCell.CustomDialog();
+                presentation.id = row.displayId; // avatar seed only
+                presentation.name = row.title;
+                presentation.message = row.preview;
+                presentation.date = row.date;
+                presentation.unread_count = row.unreadCount;
+                presentation.sent = row.sentState;
+                DialogCell cell = (DialogCell) holder.itemView;
+                cell.setLoomDialog(presentation);
+            }
+        };
+        loomList.setAdapter(loomAdapter);
+        loomList.setOnItemClickListener((view, position) -> {
+            if (loomSource != null && position >= 0 && position < loomRows.size()) {
+                // Never route via getDialogId()/numeric avatar seed.
+                loomSource.openConversation(DialogsActivity.this, loomRows.get(position).id);
+            }
+        });
+        root.addView(loomList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        loomStatusView = new TextView(context);
+        loomStatusView.setGravity(Gravity.CENTER);
+        loomStatusView.setPadding(dp(24), dp(12), dp(24), dp(12));
+        loomStatusView.setTextSize(15);
+        loomStatusView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        loomStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(loomStatusView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        updateLoomStatus();
+        return root;
+    }
+
     public DialogsActivity(Bundle args) {
         super(args);
 
@@ -2736,6 +2885,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
+        if (isLoomTransport()) return loomSource != null;
 
         if (arguments != null) {
             onlySelect = arguments.getBoolean("onlySelect", false);
@@ -2977,6 +3127,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomDialogsSource source = loomSource;
+            loomSource = null;
+            loomRows.clear();
+            if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+            super.onFragmentDestroy();
+            if (source != null) source.closed(this);
+            return;
+        }
         AndroidUtilities.cancelRunOnUIThread(resortAfterTopicsLoaded);
         endListViews();
         super.onFragmentDestroy();
@@ -3010,6 +3169,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public ActionBar createActionBar(Context context) {
+        if (isLoomTransport()) {
+            ActionBar bar = super.createActionBar(context);
+            if (loomSource != null) bar.setTitle(loomSource.title());
+            ActionBarMenuItem loomSearch = bar.createMenu().addItem(0, R.drawable.outline_header_search);
+            loomSearch.setContentDescription(LocaleController.getString(R.string.Search));
+            loomSearch.setOnClickListener(v -> { if (loomSource != null) loomSource.requestSearch(this); });
+            ActionBarMenuItem loomSettings = bar.createMenu().addItem(1, R.drawable.msg_settings);
+            loomSettings.setContentDescription(LocaleController.getString(R.string.Settings));
+            loomSettings.setOnClickListener(v -> { if (loomSource != null) loomSource.requestSettings(this); });
+            return bar;
+        }
         ActionBar actionBar = new ActionBar(context, resourceProvider) {
 
             @Override
@@ -3121,6 +3291,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public View createView(final Context context) {
+        if (isLoomTransport()) return createLoomDialogsView(context);
         searching = false;
         searchWas = false;
         wasDrawn = false;
@@ -6968,7 +7139,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     // The chat list's list_view (reads.md §6): a standstill's rows, checked every 500 ms while resumed.
-    private final FeedTelemetry.ListViews listViews = FeedReports.listViews(currentAccount);
+    private final FeedTelemetry.ListViews listViews = isLoomTransport() ? null : FeedReports.listViews(currentAccount);
     private final Runnable listViewTick = this::listViewTick;
 
     /**
@@ -6976,6 +7147,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
      * rows that have an unread post whole between the header and the tab bar; anything else ends the standstill.
      */
     private void listViewTick() {
+        if (listViews == null) return;
         if (initialDialogsType != DIALOGS_TYPE_DEFAULT) return; // a picker is not the chat list
         AndroidUtilities.cancelRunOnUIThread(listViewTick);
         AndroidUtilities.runOnUIThread(listViewTick, 500);
@@ -7003,6 +7175,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void endListViews() {
+        if (listViews == null) return;
         AndroidUtilities.cancelRunOnUIThread(listViewTick);
         listViews.moved();
     }
@@ -7010,6 +7183,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) {
+            if (loomSource != null) loomSource.refresh(this);
+            return;
+        }
         listViewTick();
         if (dialogStoriesCell != null) {
             dialogStoriesCell.onResume();
@@ -7220,6 +7397,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean presentFragment(BaseFragment fragment) {
+        if (isLoomTransport()) return super.presentFragment(fragment);
         boolean b = super.presentFragment(fragment);
         if (b) {
             if (viewPages != null) {
@@ -7241,6 +7419,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onPause() {
         super.onPause();
+        if (isLoomTransport()) return;
         endListViews();
         if (storiesBulletin != null) {
             storiesBulletin.hide();
@@ -7269,6 +7448,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return super.onBackPressed(invoked);
         if (hasShownSheet()) {
             if (invoked) closeSheet();
             return false;
@@ -7321,6 +7501,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onBecomeFullyHidden() {
+        if (isLoomTransport()) {
+            super.onBecomeFullyHidden();
+            return;
+        }
         if (closeSearchFieldOnHide) {
             if (actionBar != null) {
                 actionBar.closeSearchField();
@@ -7359,6 +7543,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        if (isLoomTransport()) return;
         if (isArchive()) {
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             boolean showArchiveHint = preferences.getBoolean("archivehint", true);
@@ -8978,6 +9163,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onTransitionAnimationProgress(boolean isOpen, float progress) {
+        if (isLoomTransport()) return;
         if (rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment()) {
             rightSlidingDialogContainer.getFragment().onTransitionAnimationProgress(isOpen, progress);
         } else if (blurredView != null && blurredView.getVisibility() == View.VISIBLE) {
@@ -8992,6 +9178,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        if (isLoomTransport()) {
+            super.onTransitionAnimationEnd(isOpen, backward);
+            return;
+        }
         if (rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment()) {
             rightSlidingDialogContainer.getFragment().onTransitionAnimationEnd(isOpen, backward);
         } else {
@@ -10678,6 +10868,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.dialogsNeedReload) {
             if (viewPages == null || dialogsListFrozen) {
                 return;
@@ -12215,6 +12406,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return super.getThemeDescriptions();
         ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
         ArrayList<ThemeDescription> arrayList = new ArrayList<>();
@@ -12459,6 +12651,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public Animator getCustomSlideTransition(boolean topFragment, boolean backAnimation, float distanceToMove) {
+        if (isLoomTransport()) return null;
         if (backAnimation) {
             slideBackTransitionAnimator = ValueAnimator.ofFloat(slideFragmentProgress, 1f);
             return slideBackTransitionAnimator;
@@ -12477,6 +12670,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void prepareFragmentToSlide(boolean topFragment, boolean beginSlide) {
+        if (isLoomTransport()) return;
         if (!topFragment && beginSlide) {
             isSlideBackTransition = true;
             setFragmentIsSliding(true);
@@ -12537,6 +12731,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onSlideProgress(boolean isOpen, float progress) {
+        if (isLoomTransport()) return;
         if (SharedConfig.getDevicePerformanceClass() <= SharedConfig.PERFORMANCE_CLASS_LOW && !BuildVars.DEBUG_PRIVATE_VERSION) {
             return;
         }
@@ -12631,6 +12826,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public List<FloatingDebugController.DebugItem> onGetDebugItems() {
+        if (isLoomTransport()) return java.util.Collections.emptyList();
         return Arrays.asList(
                 new FloatingDebugController.DebugItem(LocaleController.getString(R.string.DebugDialogsActivity)),
                 new FloatingDebugController.DebugItem(LocaleController.getString(R.string.ClearLocalDatabase), () -> {
@@ -12643,6 +12839,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean closeLastFragment() {
+        if (isLoomTransport()) return super.closeLastFragment();
         if (rightSlidingDialogContainer.hasFragment()) {
             rightSlidingDialogContainer.finishPreview();
             if (searchViewPager != null) {
@@ -12659,6 +12856,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean canBeginSlide() {
+        if (isLoomTransport()) return true;
         if (rightSlidingDialogContainer.hasFragment()) {
             return false;
         }
@@ -13516,6 +13714,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean canParentTabsSlide(MotionEvent ev, boolean forward) {
+        if (isLoomTransport()) return false;
         if (searchIsShowed || rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment()) {
             return false;
         }
@@ -13717,6 +13916,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean isSupportEdgeToEdge() {
+        if (isLoomTransport()) return false;
         return true;
     }
     @Override
@@ -13771,6 +13971,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+        if (isLoomTransport()) return;
         if (id == ANIMATOR_ID_SEARCH_VISIBLE) {
             checkUi_menuItems();
             checkUi_searchFieldVisibility();
@@ -13805,6 +14006,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFactorChangeFinished(int id, float finalFactor, FactorAnimator callee) {
+        if (isLoomTransport()) return;
         if (id == ANIMATOR_ID_SPEED_BUTTON_VISIBLE && speedItem != null) {
             final AnimatedVectorDrawable drawable = (AnimatedVectorDrawable) speedItem.getIconView().getDrawable();
             if (animatorSpeedButtonVisible.getValue()) {
@@ -14161,6 +14363,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onParentScrollToTop() {
+        if (isLoomTransport()) {
+            if (loomList != null && !loomRows.isEmpty()) loomList.scrollToPosition(0);
+            return;
+        }
         scrollToTop(true, true);
     }
 
@@ -14363,6 +14569,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) {
+            super.onThemeColorsChanged();
+            if (fragmentView != null) fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            if (loomStatusView != null) loomStatusView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+            return;
+        }
         try {
             super.onThemeColorsChanged();
             actionBarDefaultPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));

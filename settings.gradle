@@ -47,3 +47,12 @@ if (rootLocalProperties.exists()) {
 }
 
 includeMedia3.execute(media3Dir)
+
+// Deliberate Loom build of the actual upstream Telegram Android application.
+if (gradle.startParameter.projectProperties.get('loomNative') == 'true') {
+    include ':node-transport', ':node-identity', ':device-auth', ':session-core'
+    project(':node-transport').projectDir = file('loom-android/node-transport')
+    project(':node-identity').projectDir = file('loom-android/node-identity')
+    project(':device-auth').projectDir = file('loom-android/device-auth')
+    project(':session-core').projectDir = file('loom-android/session-core')
+}

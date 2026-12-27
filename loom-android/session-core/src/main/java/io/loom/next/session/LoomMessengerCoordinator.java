@@ -259,7 +259,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 store(context.session);JSONObject c=store.conversation(conversationId);
                 if(c==null)throw new SecurityException("Unknown conversation");
                 ChatApi.Peer own=own(api,context), peer=trusted(api,c.getString("peer"));
-                ChatApi.PendingMessage pending=api.prepareText(conversationId,own,peer,plaintext,UUID.randomUUID().toString(),null);
+                ChatApi.PendingMessage pending=api.prepareText(conversationId,own,peer,LoomContentProjection.encodeLiteral(plaintext),UUID.randomUUID().toString(),null);
                 if(pending.deviceSet==null)throw new SecurityException("Missing recipient snapshot");
                 DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
                 String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
@@ -297,9 +297,11 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             for(JSONObject m:messages){
                 if(!conversation.equals(m.getString("conversation")))continue;
                 long time=m.getLong("time");boolean outgoing=m.getBoolean("outgoing");
-                if(time>=latest){latest=time;preview=m.getString("text");}
+                String projected=LoomContentProjection.display(m.getString("text"),label(R.string.loom_content_attachment),label(R.string.loom_content_location),label(R.string.loom_content_unsupported));
+                if(projected==null)continue; // original Flutter controls are not chat bubbles
+                if(time>=latest){latest=time;preview=projected;}
                 if(!outgoing&&m.getLong("order")>read)unread++;
-                if(conversation.equals(id))visible.add(new MessageRow(m.getString("id"),m.getString("text"),time,outgoing,Status.valueOf(m.getString("status"))));
+                if(conversation.equals(id))visible.add(new MessageRow(m.getString("id"),projected,time,outgoing,Status.valueOf(m.getString("status"))));
             }
             if(!verified){for(JSONObject e:events)if(conversation.equals(e.getJSONObject("payload").optString("conversationId"))){preview=label(R.string.loom_chat_verify_peer);break;}}
             chats.add(new ChatRow(conversation,name,preview,latest,unread));

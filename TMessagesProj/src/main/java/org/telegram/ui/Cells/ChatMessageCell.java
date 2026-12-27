@@ -1848,12 +1848,91 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private final Path sPath = new Path();
     public BotForumHelper.BotDraftAnimationsPool draftAnimationsPool;
 
+    // Real upstream cell, restricted to authenticated Loom plaintext presentation.
+    // No synthetic Telegram users, messages or peer IDs.
+    private final boolean loomPresentation;
+    private String loomText = "", loomTimestamp = "";
+    private CharSequence loomDeliveryStatus = "";
+    private boolean loomOutgoing;
+    private StaticLayout loomTextLayout;
+    private final TextPaint loomTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint loomMetaPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private MessageDrawable loomBubble;
+    private int loomBubbleWidth;
+
+    public static ChatMessageCell forLoom(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new ChatMessageCell(context, 0, false, null, resourcesProvider, true);
+    }
+
+    public void setLoomText(String text, long epochMillis, boolean outgoing, CharSequence status) {
+        if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
+        loomText = text;
+        loomTimestamp = epochMillis > 0
+                ? android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date(epochMillis))
+                : "";
+        loomDeliveryStatus = outgoing && status != null ? status : "";
+        if (loomBubble == null || loomOutgoing != outgoing) {
+            loomBubble = new MessageDrawable(MessageDrawable.TYPE_TEXT, outgoing, false, resourcesProvider);
+        }
+        loomOutgoing = outgoing;
+        loomTextLayout = null;
+        setContentDescription(loomText + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
+                + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
+        requestLayout();
+        invalidate();
+    }
+
+    private String loomMetaText() {
+        return loomTimestamp + (loomDeliveryStatus.length() == 0 ? "" : "  " + loomDeliveryStatus);
+    }
+
+    private void measureLoomText(int widthMeasureSpec) {
+        final int width = MeasureSpec.getSize(widthMeasureSpec);
+        if (Theme.chat_msgTextPaint == null || Theme.chat_timePaint == null) Theme.createChatResources(getContext(), false);
+        loomTextPaint.set(Theme.chat_msgTextPaint);
+        loomTextPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
+        loomMetaPaint.set(Theme.chat_timePaint);
+        loomMetaPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText));
+        int available = Math.max(1, Math.min(width - dp(16), Math.round(width * .78f)) - dp(36));
+        CharSequence plain = Emoji.replaceEmoji(loomText, loomTextPaint.getFontMetricsInt(), false);
+        float desired = Layout.getDesiredWidth(plain, loomTextPaint);
+        int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()))));
+        int textWidth = Math.max(1, Math.min(available, target));
+        loomTextLayout = StaticLayout.Builder.obtain(plain, 0, plain.length(), loomTextPaint, textWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                .setIncludePad(false).setLineSpacing(0, 1).build();
+        loomBubbleWidth = textWidth + dp(36);
+        setMeasuredDimension(width, loomTextLayout.getHeight() + dp(34));
+    }
+
+    private void drawLoomText(Canvas canvas) {
+        if (loomTextLayout == null || loomBubble == null) return;
+        // Actual upstream MessageDrawable: original theme colors, radii, geometry and tails.
+        int left = loomOutgoing ? getWidth() - loomBubbleWidth - dp(5) : dp(5);
+        int top = dp(2), right = left + loomBubbleWidth, bottom = getHeight() - dp(2);
+        loomBubble.setTop(0, getWidth(), getHeight(), false, false);
+        loomBubble.setBounds(left, top, right, bottom);
+        loomBubble.draw(canvas);
+        canvas.save();
+        canvas.translate(left + dp(loomOutgoing ? 13 : 20), top + dp(9));
+        loomTextLayout.draw(canvas);
+        canvas.restore();
+        String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, loomBubbleWidth - dp(36), TextUtils.TruncateAt.END).toString();
+        canvas.drawText(meta, right - dp(loomOutgoing ? 18 : 10) - loomMetaPaint.measureText(meta), bottom - dp(8), loomMetaPaint);
+    }
+
     public ChatMessageCell(Context context, int currentAccount) {
         this(context, currentAccount, false, null, null);
     }
 
     public ChatMessageCell(Context context, int currentAccount, boolean canDrawBackgroundInParent, ChatMessageSharedResources sharedResources, Theme.ResourcesProvider resourcesProvider) {
+        this(context, currentAccount, canDrawBackgroundInParent, sharedResources, resourcesProvider, false);
+    }
+
+    private ChatMessageCell(Context context, int currentAccount, boolean canDrawBackgroundInParent, ChatMessageSharedResources sharedResources, Theme.ResourcesProvider resourcesProvider, boolean loomPresentation) {
         super(context);
+        this.loomPresentation = loomPresentation;
         this.currentAccount = currentAccount;
         this.resourcesProvider = resourcesProvider;
         this.canDrawBackgroundInParent = canDrawBackgroundInParent;
@@ -1875,7 +1954,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         locationImageReceiver = new ImageReceiver(this);
         locationImageReceiver.setAllowLoadingOnAttachedOnly(true);
         locationImageReceiver.setRoundRadius(dp(26.1f));
-        TAG = DownloadController.getInstance(currentAccount).generateObserverTag();
+        TAG = loomPresentation ? -1 : DownloadController.getInstance(currentAccount).generateObserverTag();
 
         contactAvatarDrawable = new AvatarDrawable();
         photoImage = new ImageReceiver(this) {
@@ -4367,6 +4446,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (loomPresentation) return super.onTouchEvent(event);
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) lastTouchDownTime = event.getDownTime();
         if (currentMessageObject == null || delegate != null && !delegate.canPerformActions() || animationRunning) {
             if (currentMessageObject != null && currentMessageObject.richLayout != null
@@ -5837,6 +5917,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (loomPresentation) return;
 
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
@@ -5951,6 +6032,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomPresentation) return;
 
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
@@ -10684,6 +10766,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     protected boolean onLongPress() {
+        if (loomPresentation) return false;
         if (currentMessageObject != null && currentMessageObject.richLayout != null && currentMessageObject.richLayout.isHorizontallyDragging()) {
             // The widget claimed holds (touch-action: none) or has a drag of this press: no message menu (sdk-v1 §5.5).
             return false;
@@ -11034,6 +11117,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public void invalidate() {
+        if (loomPresentation) { super.invalidate(); return; }
         if (currentMessageObject == null) {
             return;
         }
@@ -11073,6 +11157,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public void invalidate(int l, int t, int r, int b) {
+        if (loomPresentation) { super.invalidate(l, t, r, b); return; }
         if (currentMessageObject == null) {
             return;
         }
@@ -11142,6 +11227,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     public void setPressed(boolean pressed) {
         super.setPressed(pressed);
+        if (loomPresentation) return;
         updateRadialProgressBackground();
         if (useSeekBarWaveform) {
             seekBarWaveform.setSelected(isDrawSelectionBackground());
@@ -11950,6 +12036,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                  boolean topNear,
                                  boolean firstInChat,
                                  boolean lastInChatList) {
+        if (loomPresentation) throw new IllegalStateException("Loom presentation cell");
         if (attachedToWindow && !frozen) {
             setMessageContent(messageObject, groupedMessages, bottomNear, topNear, firstInChat, lastInChatList);
         } else {
@@ -12226,6 +12313,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (loomPresentation) { measureLoomText(widthMeasureSpec); return; }
         if (currentMessageObject != null && (currentMessageObject.checkLayout() || lastHeight != AndroidUtilities.displaySize.y)) {
             inLayout = true;
             MessageObject messageObject = currentMessageObject;
@@ -12317,6 +12405,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @SuppressLint("DrawAllocation")
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (loomPresentation) return;
         if (currentMessageObject == null) {
             return;
         }
@@ -17533,6 +17622,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         drawInternal(canvas);
     }
     public void drawInternal(Canvas canvas) {
+        if (loomPresentation) { drawLoomText(canvas); return; }
         if (currentMessageObject == null) {
             return;
         }
@@ -23598,6 +23688,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public boolean onHoverEvent(MotionEvent event) {
+        if (loomPresentation) return super.onHoverEvent(event);
         RichWidgetBlock widget = widgetBlock();
         if (widget != null && event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             // A mouse over the widget: its :hover and cursor (the touch path's coordinates, checkRichLayoutMotionEvent).
@@ -23633,6 +23724,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        if (loomPresentation) return super.getAccessibilityNodeProvider();
         return new ChatMessageAccessibilityNodeProvider(this);
     }
 
@@ -24036,6 +24128,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public void setAlpha(float alpha) {
+        if (loomPresentation) { super.setAlpha(alpha); return; }
         if ((alpha == 1f) != (getAlpha() == 1)) {
             invalidate();
         }

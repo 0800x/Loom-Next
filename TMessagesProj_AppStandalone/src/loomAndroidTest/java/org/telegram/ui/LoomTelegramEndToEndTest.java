@@ -1,0 +1,175 @@
+package org.telegram.ui;
+
+import android.os.Bundle;
+import android.util.Base64;
+import android.view.View;
+import android.widget.TextView;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.espresso.UiController;
+import androidx.test.espresso.ViewAction;
+import androidx.test.espresso.ViewInteraction;
+import io.loom.next.auth.AccountIdentity;
+import io.loom.next.auth.DeviceBundle;
+import io.loom.next.auth.RecoveryPhrase;
+import io.loom.next.identity.DiscoveryVerifier;
+import io.loom.next.session.AccountApi;
+import io.loom.next.session.ChatApi;
+import io.loom.next.transport.NodeTransport;
+import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.web.R;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Cells.ChatMessageCell;
+import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Components.ChatActivityEnterView;
+import java.io.ByteArrayInputStream;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManagerFactory;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.hamcrest.Matchers.startsWith;
+import static org.hamcrest.Matchers.containsString;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.*;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.ViewMatchers.*;
+import static org.junit.Assert.*;
+
+/** Genuine upstream Telegram launcher, navigation, dialogs, chat cells and
+ * composer, against the disposable original Loom Node only. */
+@RunWith(AndroidJUnit4.class)
+public class LoomTelegramEndToEndTest {
+    private static final String ORIGIN="https://127.0.0.1:17483";
+    private static final String PASSWORD="disposable-telegram-ci-password-42";
+    private static final String PEER_NAME="CI Loom Peer";
+    private static final String OUTGOING="سلام از صفحه گفتگوی واقعی 🌱";
+    private static final String INCOMING="پیام برگشتی از نود واقعی ✅";
+    private static ViewInteraction waitFor(org.hamcrest.Matcher<View> match,boolean enabled)throws Exception{
+        long deadline=System.currentTimeMillis()+90000;Throwable last=null;
+        do{try{
+            ViewInteraction v=onView(org.hamcrest.Matchers.allOf(match,isDisplayed()));
+            v.check(matches(enabled?isEnabled():isDisplayed()));return v;
+        }catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}}while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Expected actual Telegram UI control did not appear",last);
+    }
+    private static ViewInteraction visible(org.hamcrest.Matcher<View> match)throws Exception{return waitFor(match,false);}
+    private static void fill(int hint,String value)throws Exception{
+        visible(withHint(hint)).perform(replaceText(value),closeSoftKeyboard());
+    }
+    private static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
+    private static String recoveryWords()throws Exception{
+        AtomicReference<String> content=new AtomicReference<>();
+        visible(withText(startsWith("1. "))).perform(new ViewAction(){
+            @Override public org.hamcrest.Matcher<View> getConstraints(){return isAssignableFrom(TextView.class);}
+            @Override public String getDescription(){return "Read displayed disposable recovery words";}
+            @Override public void perform(UiController ui,View view){content.set(((TextView)view).getText().toString());}
+        });
+        Matcher words=Pattern.compile("[0-9]+\\.\\s+([a-z]+)").matcher(content.get());
+        StringBuilder p=new StringBuilder();int count=0;
+        while(words.find()){if(count++>0)p.append(' ');p.append(words.group(1));}
+        assertEquals(24,count);return p.toString();
+    }
+    private static ChatApi.Event awaitIncoming(ChatApi api,String sender)throws Exception{
+        long deadline=System.currentTimeMillis()+90000;
+        do{for(ChatApi.Event e:api.sync(null,200).events)
+            if("message.created".equals(e.kind)&&sender.equals(e.payload.optString("senderAddress")))return e;
+            Thread.sleep(250);
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("No real incoming message");
+    }
+    private static void fragment(ActivityScenario<LaunchActivity> app,Class<?> expected)throws Exception{
+        long deadline=System.currentTimeMillis()+90000;
+        do{
+            AtomicReference<Class<?>> actual=new AtomicReference<>();
+            app.onActivity(a->{if(a.actionBarLayout!=null&&!a.actionBarLayout.getFragmentStack().isEmpty()){
+                BaseFragment last=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);actual.set(last.getClass());
+            }});
+            if(expected.equals(actual.get()))return;Thread.sleep(300);
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Actual upstream fragment not reached: "+expected.getSimpleName());
+    }
+    @Test public void genuineTelegramLauncherAndBidirectionalDirectText()throws Exception{
+        Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode"),certificate=args.getString("loomTestCa");
+        assertEquals("No production URL is allowed",ORIGIN,endpoint);assertNotNull(certificate);
+        assertTrue(BuildConfig.LOOM_NATIVE);assertEquals(0,BuildVars.APP_ID);assertEquals("",BuildVars.APP_HASH);assertEquals("",BuildVars.GOOGLE_AUTH_CLIENT_ID);
+        try{ConnectionsManager.getInstance(0);fail("Telegram transport must not instantiate");}catch(IllegalStateException expected){}
+        Certificate cert=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Base64.decode(certificate,Base64.DEFAULT)));
+        KeyStore trust=KeyStore.getInstance(KeyStore.getDefaultType());trust.load(null);trust.setCertificateEntry("disposable-node",cert);
+        TrustManagerFactory managers=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());managers.init(trust);
+        SSLContext ssl=SSLContext.getInstance("TLS");ssl.init(null,managers.getTrustManagers(),null);
+        SSLSocketFactory prior=HttpsURLConnection.getDefaultSSLSocketFactory();HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
+        byte[] remoteIdentity=DeviceBundle.generateSecret(),remoteSign=DeviceBundle.generateSecret(),remoteAgree=DeviceBundle.generateSecret();
+        try{
+            JSONObject raw=new JSONObject(NodeTransport.fetchDiscovery(ORIGIN));
+            DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,raw.getString("endpoint"),raw.getString("protocol"),
+                raw.getString("nodeId"),raw.getString("publicKey"),raw.getString("signature"));
+            AccountApi account=new AccountApi(n,n.nodeId);
+            String remoteName=unique("peer"),nativeName=unique("native");
+            AccountIdentity remoteKey=AccountIdentity.fromEntropy(remoteIdentity);
+            AccountApi.Session remote=account.register(remoteName,PEER_NAME,PASSWORD,"CI peer",remoteKey).session;
+            assertNotNull(remote);
+            account.publishInitialBundle(remote,DeviceBundle.create(remoteIdentity,remoteSign,remoteAgree,remote.deviceId,"CI peer",System.currentTimeMillis()),remoteSign);
+            String nativeAddress="@"+nativeName+":"+n.authority;
+            try(ChatApi peerApi=new ChatApi(n,n.nodeId,remote,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
+                app.onActivity(a->{assertEquals(LaunchActivity.class,a.getClass());assertNotNull(a.actionBarLayout);});
+                fill(R.string.loom_node_address,ORIGIN);visible(withText(R.string.loom_continue)).perform(click());
+                visible(withText(containsString(n.fingerprint)));visible(withText(R.string.trust_node)).perform(click());
+                visible(withText(R.string.loom_create_account)).perform(click());
+                fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Loom Android CI");fill(R.string.loom_password,PASSWORD);
+                visible(withText(R.string.loom_create_account)).perform(click());
+                visible(withText(R.string.loom_native_backup_later)).perform(click());
+                fragment(app,DialogsActivity.class);
+                // Deferred backup really was optional. Reopen through actual upstream ActionBar settings.
+                visible(withContentDescription(org.telegram.messenger.R.string.Settings)).perform(click());
+                visible(withText(R.string.loom_native_backup_title)).perform(click());
+                visible(withText(R.string.loom_native_backup_now)).perform(click());
+                String phrase=recoveryWords();byte[] entropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
+                try{expected=AccountIdentity.fromEntropy(entropy);}finally{Arrays.fill(entropy,(byte)0);}
+                fill(R.string.loom_recovery_hint,phrase);visible(withText(android.R.string.ok)).perform(click());
+                visible(withText(R.string.loom_native_backup_confirmed));visible(withText(android.R.string.ok)).perform(click());
+                visible(withContentDescription(org.telegram.messenger.R.string.Search)).perform(click());
+                visible(withHint(R.string.loom_username)).perform(replaceText(remote.address),closeSoftKeyboard());
+                visible(withText(R.string.loom_msg_find_user)).perform(click());
+                visible(withText(containsString(remoteKey.fingerprint)));visible(withText(R.string.loom_chat_pin_peer)).perform(click());
+                fragment(app,ChatActivity.class);
+                app.onActivity(a->{BaseFragment f=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
+                    assertEquals(ChatActivity.class,f.getClass());ChatActivity chat=(ChatActivity)f;
+                    assertNotNull(chat.getLoomMessageList());assertEquals(ChatActivityEnterView.class,chat.getLoomComposer().getClass());});
+                waitFor(withHint(org.telegram.messenger.R.string.TypeMessage),true).perform(replaceText("  "+OUTGOING+"  "),closeSoftKeyboard());
+                waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
+                ChatApi.Event incoming=awaitIncoming(peerApi,nativeAddress);
+                ChatApi.Peer nativePeer=peerApi.resolvePeer(nativeAddress),own=peerApi.resolvePeer(remote.address);nativePeer.requirePin(expected.identityId,expected.publicKey);
+                assertEquals(OUTGOING,peerApi.decryptText(incoming,own,nativePeer,remoteAgree));
+                String cid=incoming.payload.getString("clientId"),conversation=incoming.payload.getString("conversationId");
+                peerApi.ackReceived(Collections.singletonList(cid));peerApi.markRead(conversation,incoming.payload.getLong("serverOrder"));
+                peerApi.send(peerApi.prepareText(conversation,own,nativePeer,INCOMING,UUID.randomUUID().toString(),null));
+                visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(INCOMING))));
+                visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(OUTGOING))));
+                app.recreate();fragment(app,DialogsActivity.class);
+                visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
+                visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(INCOMING))));
+                visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(OUTGOING))));
+                assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
+                    peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
+                Bundle markers=new Bundle();
+                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart"})markers.putString(marker,"pass");
+                InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
+            }
+        }finally{HttpsURLConnection.setDefaultSSLSocketFactory(prior);Arrays.fill(remoteIdentity,(byte)0);Arrays.fill(remoteSign,(byte)0);Arrays.fill(remoteAgree,(byte)0);}
+    }
+}

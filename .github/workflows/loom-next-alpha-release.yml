@@ -1,7 +1,6 @@
 name: Loom Next signed alpha release
 on:
-  push:
-    tags: ['v0.0.1-alpha']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -9,7 +8,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  legacy-disabled:
+    name: Refuse rejected standalone release
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'The standalone Preview was rejected. Only the genuine Telegram-derived application may be released after its exact-SHA device gate and signing setup.'
+          exit 1
   gate:
+    if: ${{ false }}
     name: Verify tag and exact-SHA interoperability evidence
     runs-on: ubuntu-latest
     timeout-minutes: 60

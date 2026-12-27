@@ -640,10 +640,17 @@ public abstract class BaseFragment {
         return true;
     }
 
+    /** Transport-neutral fragments own their own request lifetime. */
+    protected boolean usesTelegramAccountRequests() {
+        return true;
+    }
+
     @CallSuper
     public void onFragmentDestroy() {
-        getConnectionsManager().cancelRequestsForGuid(classGuid);
-        getMessagesStorage().cancelTasksForGuid(classGuid);
+        if (usesTelegramAccountRequests()) {
+            getConnectionsManager().cancelRequestsForGuid(classGuid);
+            getMessagesStorage().cancelTasksForGuid(classGuid);
+        }
         isFinished = true;
         if (actionBar != null) {
             actionBar.setEnabled(false);

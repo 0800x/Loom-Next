@@ -10,6 +10,7 @@ public class AccountInstance {
     private int currentAccount;
     private static volatile AccountInstance[] Instance = new AccountInstance[UserConfig.MAX_ACCOUNT_COUNT];
     public static AccountInstance getInstance(int num) {
+        if (BuildConfig.LOOM_NATIVE) throw new IllegalStateException("Telegram account controllers are disabled in Loom");
         AccountInstance localInstance = Instance[num];
         if (localInstance == null) {
             synchronized (AccountInstance.class) {
@@ -23,6 +24,7 @@ public class AccountInstance {
     }
 
     public AccountInstance(int instance) {
+        if (BuildConfig.LOOM_NATIVE) throw new IllegalStateException("Telegram account controllers are disabled in Loom");
         currentAccount = instance;
     }
 

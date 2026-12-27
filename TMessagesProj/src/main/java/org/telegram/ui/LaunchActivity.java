@@ -390,6 +390,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     private WindowAnimatedInsetsProvider rootAnimatedInsetsListener;
 
     public static LaunchActivity instance;
+    private org.telegram.loom.LoomNativeBridge.Host loomHost;
 
     public boolean voipLaunchedInBackground;
 
@@ -402,6 +403,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (BuildConfig.LOOM_NATIVE) {
+            super.onCreate(savedInstanceState);
+            instance = this;
+            isActive = true;
+            activeInstanceCount++;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            loomHost = org.telegram.loom.LoomNativeBridge.create(this, savedInstanceState);
+            return;
+        }
         isActive = true;
         activeInstanceCount++;
         if (BuildVars.DEBUG_VERSION) {
@@ -1146,6 +1156,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public void checkSystemBarColors(boolean useCurrentFragment, boolean checkStatusBar, boolean checkNavigationBar) {
+        if (BuildConfig.LOOM_NATIVE) return;
         BaseFragment currentFragment = !mainFragmentsStack.isEmpty() ? mainFragmentsStack.get(mainFragmentsStack.size() - 1) : null;
         if (currentFragment != null && (currentFragment.isRemovingFromStack() || currentFragment.isInPreviewMode())) {
             currentFragment = mainFragmentsStack.size() > 1 ? mainFragmentsStack.get(mainFragmentsStack.size() - 2) : null;
@@ -6301,6 +6312,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (BuildConfig.LOOM_NATIVE) return;
         // a fold / unfold in the background may already have switched isTablet() (the application gets the new
         // configuration first) while this activity's layouts are still the old ones: switch them before opening anything
         invalidateTabletMode();
@@ -6310,6 +6322,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     public void onNewIntent(Intent intent, Browser.Progress progress) {
         super.onNewIntent(intent);
+        if (BuildConfig.LOOM_NATIVE) return;
         invalidateTabletMode();
         checkLayout();
         handleIntent(intent, true, false, false, progress, true, false);
@@ -6802,6 +6815,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (BuildConfig.LOOM_NATIVE) {
+            super.onActivityResult(requestCode,resultCode,data);
+            if (loomHost != null) loomHost.activityResult(requestCode,resultCode,data);
+            return;
+        }
         if (SharedConfig.passcodeHash.length() != 0 && SharedConfig.lastPauseTime != 0) {
             SharedConfig.lastPauseTime = 0;
             if (BuildVars.LOGS_ENABLED) {
@@ -6877,6 +6895,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (BuildConfig.LOOM_NATIVE) return;
         if (!checkPermissionsResult(requestCode, permissions, grantResults)) return;
         if (ApplicationLoader.applicationLoaderInstance != null && ApplicationLoader.applicationLoaderInstance.checkRequestPermissionResult(requestCode, permissions, grantResults)) return;
 
@@ -6917,6 +6936,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onPause() {
         super.onPause();
+        if (BuildConfig.LOOM_NATIVE) {
+            isResumed = false;
+            if (loomHost != null) loomHost.pause();
+            return;
+        }
         isResumed = false;
         WidgetMedia.onAppPaused(true);
         PipCoordinator.getInstance().onActivityPause(this);
@@ -6974,6 +6998,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStart() {
         super.onStart();
+        if (BuildConfig.LOOM_NATIVE) return;
         isStarted = true;
         PipCoordinator.getInstance().onActivityStart(this);
         Browser.bindCustomTabsService(this);
@@ -6990,6 +7015,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStop() {
         super.onStop();
+        if (BuildConfig.LOOM_NATIVE) return;
         GramWalletStorageAuth.onActivityStopped(this);
         isStarted = false;
         PipCoordinator.getInstance().onActivityStop(this);
@@ -7119,6 +7145,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        if (BuildConfig.LOOM_NATIVE) {
+            if (loomHost != null) { loomHost.destroy(); loomHost = null; }
+            isActive = false;
+            activeInstanceCount--;
+            if (instance == this) instance = null;
+            super.onDestroy();
+            return;
+        }
         GramWalletStorageAuth.onActivityDestroyed(this);
         PipCoordinator.getInstance().onActivityDestroy(this);
         isActive = false;
@@ -7220,6 +7254,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onUserLeaveHint() {
+        if (BuildConfig.LOOM_NATIVE) { super.onUserLeaveHint(); return; }
         PipCoordinator.getInstance().onUserLeaveHint();
         for (Runnable callback : onUserLeaveHintListeners) {
             callback.run();
@@ -7234,6 +7269,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        if (BuildConfig.LOOM_NATIVE) {
+            isResumed = true;
+            if (loomHost != null) loomHost.resume();
+            return;
+        }
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
@@ -7391,6 +7431,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
+        if (BuildConfig.LOOM_NATIVE) {
+            super.onConfigurationChanged(newConfig);
+            if (loomHost != null) loomHost.configurationChanged(newConfig);
+            return;
+        }
         AndroidUtilities.checkDisplaySize(this, newConfig);
         orientationController.update();
         AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
@@ -7423,12 +7468,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void setRequestedOrientation(int requestedOrientation) {
+        if (BuildConfig.LOOM_NATIVE) { super.setRequestedOrientation(requestedOrientation); return; }
         AndroidUtilities.clearPendingOrientationUnlock();
         super.setRequestedOrientation(requestedOrientation);
     }
 
     @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        if (BuildConfig.LOOM_NATIVE) { super.onMultiWindowModeChanged(isInMultiWindowMode); return; }
         AndroidUtilities.isInMultiwindow = isInMultiWindowMode;
         orientationController.update();
         checkLayout();
@@ -7438,6 +7485,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     @SuppressWarnings("unchecked")
     public void didReceivedNotification(int id, final int account, Object... args) {
+        if (BuildConfig.LOOM_NATIVE) return;
         if (id == NotificationCenter.appDidLogout) {
             switchToAvailableAccountOrLogout();
         } else if (id == NotificationCenter.openBoostForUsersDialog) {
@@ -8539,6 +8587,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        if (BuildConfig.LOOM_NATIVE) { super.onSaveInstanceState(outState); return; }
         try {
             super.onSaveInstanceState(outState);
             BaseFragment lastFragment = null;
@@ -8593,6 +8642,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onBackPressed() {
+        if (BuildConfig.LOOM_NATIVE) {
+            if (loomHost == null || !loomHost.back()) finish();
+            return;
+        }
         if (!onBackPressed(true)) {
             return;
         }
@@ -8615,6 +8668,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public boolean onBackPressed(boolean invoked) {
+        if (BuildConfig.LOOM_NATIVE) return true;
         if (FloatingDebugController.onBackPressed(invoked)) {
             return false;
         }
@@ -8647,6 +8701,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onLowMemory() {
         super.onLowMemory();
+        if (BuildConfig.LOOM_NATIVE) return;
         if (actionBarLayout != null) {
             actionBarLayout.onLowMemory();
             if (AndroidUtilities.isTablet()) {
@@ -8663,6 +8718,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onActionModeStarted(ActionMode mode) {
         super.onActionModeStarted(mode);
+        if (BuildConfig.LOOM_NATIVE) return;
         visibleActionMode = mode;
         try {
             Menu menu = mode.getMenu();
@@ -8691,6 +8747,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onActionModeFinished(ActionMode mode) {
         super.onActionModeFinished(mode);
+        if (BuildConfig.LOOM_NATIVE) return;
         if (visibleActionMode == mode) {
             visibleActionMode = null;
         }
@@ -8706,6 +8763,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean onPreIme() {
+        if (BuildConfig.LOOM_NATIVE) return false;
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(true, false);
             return true;
@@ -8721,6 +8779,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (BuildConfig.LOOM_NATIVE) return super.dispatchKeyEvent(event);
         int keyCode = event.getKeyCode();
         if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
             BaseFragment baseFragment = getLastFragment();
@@ -8768,6 +8827,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (BuildConfig.LOOM_NATIVE) return super.onKeyUp(keyCode,event);
         if (keyCode == KeyEvent.KEYCODE_MENU && !SharedConfig.isWaitingForPasscodeEnter) {
             if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
                 return super.onKeyUp(keyCode, event);

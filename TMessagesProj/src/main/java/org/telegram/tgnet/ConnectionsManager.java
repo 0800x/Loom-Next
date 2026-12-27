@@ -31,6 +31,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BaseController;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.CaptchaController;
 import org.telegram.messenger.EmuDetector;
 import org.telegram.messenger.FeedReports;
@@ -198,7 +199,13 @@ public class ConnectionsManager extends BaseController {
     private static int lastClassGuid = 1;
     
     private static final ConnectionsManager[] Instance = new ConnectionsManager[UserConfig.MAX_ACCOUNT_COUNT];
+    /** A Loom build never creates the Telegram MTProto client. */
+    private static int requireTelegramTransport(int num) {
+        if (BuildConfig.LOOM_NATIVE) throw new IllegalStateException("MTProto is disabled in Loom");
+        return num;
+    }
     public static ConnectionsManager getInstance(int num) {
+        requireTelegramTransport(num);
         ConnectionsManager localInstance = Instance[num];
         if (localInstance == null) {
             synchronized (ConnectionsManager.class) {
@@ -212,7 +219,7 @@ public class ConnectionsManager extends BaseController {
     }
 
     public ConnectionsManager(int instance) {
-        super(instance);
+        super(requireTelegramTransport(instance));
         connectionState = native_getConnectionState(currentAccount);
         String deviceModel;
         String systemLangCode;

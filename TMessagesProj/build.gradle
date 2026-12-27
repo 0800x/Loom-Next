@@ -3,6 +3,7 @@ import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 apply plugin: 'com.android.library'
 apply plugin: 'org.telegram.build-plugin'
 apply plugin: 'idea'
+def loomNative = providers.gradleProperty('loomNative').map { it == 'true' }.orElse(false).get()
 
 idea {
     module {
@@ -157,6 +158,7 @@ android {
 
     defaultConfig {
         minSdk 23
+        buildConfigField 'boolean', 'LOOM_NATIVE', loomNative.toString()
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 
@@ -177,10 +179,10 @@ android {
             shrinkResources false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PRIVATE_URL") + "\""
-            buildConfigField "boolean", "DEBUG_VERSION", "true"
-            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
+            buildConfigField "String", "BETA_URL", (loomNative ? '""' : "\"" + getProps("BETA_PRIVATE_URL") + "\"")
+            buildConfigField "boolean", "DEBUG_VERSION", (loomNative ? "false" : "true")
+            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", (loomNative ? "false" : "true")
             buildConfigField "boolean", "BUNDLE", "false"
             buildConfigField "int", "VERSION_NUM", "0"
         }
@@ -190,10 +192,10 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PRIVATE_URL") + "\""
-            buildConfigField "boolean", "DEBUG_VERSION", "true"
-            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
+            buildConfigField "String", "BETA_URL", (loomNative ? '""' : "\"" + getProps("BETA_PRIVATE_URL") + "\"")
+            buildConfigField "boolean", "DEBUG_VERSION", (loomNative ? "false" : "true")
+            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", (loomNative ? "false" : "true")
             buildConfigField "boolean", "BUNDLE", "false"
             buildConfigField "int", "VERSION_NUM", "1"
         }
@@ -203,9 +205,9 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_PUBLIC_URL") + "\""
-            buildConfigField "boolean", "DEBUG_VERSION", "true"
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
+            buildConfigField "String", "BETA_URL", (loomNative ? '""' : "\"" + getProps("BETA_PUBLIC_URL") + "\"")
+            buildConfigField "boolean", "DEBUG_VERSION", (loomNative ? "false" : "true")
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
             buildConfigField "boolean", "BUNDLE", "false"
             buildConfigField "int", "VERSION_NUM", "4"
@@ -216,10 +218,10 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
-            buildConfigField "String", "BETA_URL", "\"" + getProps("BETA_HARDCORE_URL") + "\""
-            buildConfigField "boolean", "DEBUG_VERSION", "true"
-            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "true"
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
+            buildConfigField "String", "BETA_URL", (loomNative ? '""' : "\"" + getProps("BETA_HARDCORE_URL") + "\"")
+            buildConfigField "boolean", "DEBUG_VERSION", (loomNative ? "false" : "true")
+            buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", (loomNative ? "false" : "true")
             buildConfigField "boolean", "BUNDLE", "false"
             buildConfigField "int", "VERSION_NUM", "5"
         }
@@ -229,7 +231,7 @@ android {
             jniDebuggable false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
             buildConfigField "String", "BETA_URL", "\"\""
             buildConfigField "boolean", "DEBUG_VERSION", "false"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
@@ -242,7 +244,7 @@ android {
             shrinkResources false
             multiDexEnabled true
             ndk.debugSymbolLevel = 'FULL'
-            buildConfigField "String", "BUILD_VERSION_STRING", "\"" + APP_VERSION_NAME + "\""
+            buildConfigField "String", "BUILD_VERSION_STRING", (loomNative ? '"0.0.1-alpha"' : "\"" + APP_VERSION_NAME + "\"")
             buildConfigField "String", "BETA_URL", "\"\""
             buildConfigField "boolean", "DEBUG_VERSION", "false"
             buildConfigField "boolean", "DEBUG_PRIVATE_VERSION", "false"
@@ -251,6 +253,9 @@ android {
         }
     }
 
+    if (loomNative) {
+        sourceSets.main.manifest.srcFile 'src/loom/AndroidManifest.xml'
+    }
     namespace 'org.telegram.messenger'
 }
 
@@ -265,7 +270,7 @@ def getProps(String propName) {
         return "";
     }
 }
-apply plugin: 'com.google.gms.google-services'
+if (!loomNative) apply plugin: 'com.google.gms.google-services'
 
 task checkVisibility {
     doFirst {

@@ -42,4 +42,7 @@
 <string name="loom_chat_recover_session">بازیابی نشست محلی</string>
 <string name="loom_chat_recovery_confirm">فقط زمانی استفاده کنید که راه‌اندازی یا خروج کامل نمی‌شود. نشست و کلیدهای دستگاه محلی حذف می‌شوند تا دستگاه دوباره ثبت شود. هویت و تاریخچهٔ رمزگذاری‌شده حفظ می‌شوند. این کار تأیید لغو دسترسی در سرور نیست؛ شاید دستگاه قبلی هنوز ثبت شده باشد. به کلمات بازیابی و گذرواژه نیاز دارید.</string>
 <string name="loom_chat_quarantined">برخی پیام‌ها تأیید نشدند. پنهان می‌مانند و خوانده‌شده علامت نمی‌خورند.</string>
+<string name="loom_content_attachment">پیوست رمزگذاری‌شده (هنوز پشتیبانی نمی‌شود)</string>
+<string name="loom_content_location">موقعیت مکانی (هنوز پشتیبانی نمی‌شود)</string>
+<string name="loom_content_unsupported">پیام رمزگذاری‌شدهٔ پشتیبانی‌نشده</string>
 </resources>

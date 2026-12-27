@@ -237,7 +237,8 @@ public final class DirectMessageCodec {
         }
         if(depth!=0||quoted)throw fail("Invalid framing");
     }
-    private static String trimDart(String s){
+    /** Exact original Dart whitespace normalization, reused by content escaping. */
+    public static String trimDart(String s){
         int start=0,end=s.length();
         while(start<end&&isWhitespace(s.charAt(start)))start++;
         while(end>start&&isWhitespace(s.charAt(end-1)))end--;

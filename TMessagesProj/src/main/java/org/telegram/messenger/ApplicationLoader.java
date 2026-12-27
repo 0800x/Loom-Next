@@ -190,6 +190,7 @@ public class ApplicationLoader extends Application {
     }
 
     public static void postInitApplication() {
+        if (BuildConfig.LOOM_NATIVE) throw new IllegalStateException("Telegram runtime initialization is disabled in Loom");
         if (applicationInited || applicationContext == null) {
             return;
         }
@@ -299,6 +300,12 @@ public class ApplicationLoader extends Application {
         }
 
         super.onCreate();
+        if (BuildConfig.LOOM_NATIVE) {
+            // Only the context/handler required by the actual upstream UI. No
+            // NativeLoader/MTProto, account, push, billing, contacts or services.
+            applicationHandler = new Handler(applicationContext.getMainLooper());
+            return;
+        }
 
         // The widget engine's isolated process has no files, network or accounts: none of the client starts there.
         if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
@@ -390,6 +397,7 @@ public class ApplicationLoader extends Application {
     });
 
     public static void startPushService() {
+        if (BuildConfig.LOOM_NATIVE) return;
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
         boolean enabled;
         if (preferences.contains("pushService")) {
@@ -411,6 +419,7 @@ public class ApplicationLoader extends Application {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (BuildConfig.LOOM_NATIVE) return;
         // The widget engine's isolated process skips the client's start in onCreate, and so does every callback after it.
         if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
             return;
@@ -426,6 +435,7 @@ public class ApplicationLoader extends Application {
     }
 
     private void initPushServices() {
+        if (BuildConfig.LOOM_NATIVE) return;
         AndroidUtilities.runOnUIThread(() -> {
             if (getPushProvider().hasServices()) {
                 getPushProvider().onRequestPushToken();

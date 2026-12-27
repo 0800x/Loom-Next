@@ -42,4 +42,7 @@
 <string name="loom_chat_recover_session">Recover local session</string>
 <string name="loom_chat_recovery_confirm">Use this only when device setup or sign-out cannot finish. Remove local session and device keys to enroll again. Your identity and encrypted history stay on this device. This does not confirm server revocation; the former device may still be registered. You need your recovery words and password.</string>
 <string name="loom_chat_quarantined">Some messages could not be authenticated. They remain hidden and are not marked read.</string>
+<string name="loom_content_attachment">Encrypted attachment (not supported yet)</string>
+<string name="loom_content_location">Location (not supported yet)</string>
+<string name="loom_content_unsupported">Unsupported encrypted message</string>
 </resources>

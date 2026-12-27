@@ -688,7 +688,7 @@ public class LocaleController {
         languagesDict.put(localeInfo.shortName, localeInfo);
 
         loadOtherLanguages();
-        if (remoteLanguages.isEmpty()) {
+        if (!BuildConfig.LOOM_NATIVE && remoteLanguages.isEmpty()) {
             AndroidUtilities.runOnUIThread(() -> loadRemoteLanguages(UserConfig.selectedAccount));
         }
 
@@ -733,7 +733,9 @@ public class LocaleController {
         boolean override = false;
 
         try {
-            SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+            SharedPreferences preferences = BuildConfig.LOOM_NATIVE
+                    ? ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_locale", Context.MODE_PRIVATE)
+                    : MessagesController.getGlobalMainSettings();
             String lang = preferences.getString("language", null);
             if (lang != null) {
                 currentInfo = getLanguageFromDict(lang);
@@ -1322,7 +1324,7 @@ public class LocaleController {
         File pathToFile = localeInfo.getPathToFile();
         File pathToBaseFile = localeInfo.getPathToBaseFile();
         String shortName = localeInfo.shortName;
-        if (!init) {
+        if (!init && !BuildConfig.LOOM_NATIVE) {
             ConnectionsManager.setLangCode(localeInfo.getLangCode());
         }
         LocaleInfo existingInfo = getLanguageFromDict(localeInfo.getKey());
@@ -1369,7 +1371,9 @@ public class LocaleController {
             if (override) {
                 languageOverride = localeInfo.shortName;
 
-                SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+                SharedPreferences preferences = BuildConfig.LOOM_NATIVE
+                    ? ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_locale", Context.MODE_PRIVATE)
+                    : MessagesController.getGlobalMainSettings();
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putString("language", localeInfo.getKey());
                 editor.commit();
@@ -2103,7 +2107,7 @@ public class LocaleController {
         String newSystemLocale = getSystemLocaleStringIso639();
         if (currentSystemLocale != null && !newSystemLocale.equals(currentSystemLocale)) {
             currentSystemLocale = newSystemLocale;
-            ConnectionsManager.setSystemLangCode(currentSystemLocale);
+            if (!BuildConfig.LOOM_NATIVE) ConnectionsManager.setSystemLangCode(currentSystemLocale);
         }
         checkLocalizationInternal();
     }
@@ -3181,7 +3185,9 @@ public class LocaleController {
                         }
                         languageOverride = localeInfo.shortName;
 
-                        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+                        SharedPreferences preferences = BuildConfig.LOOM_NATIVE
+                    ? ApplicationLoader.applicationContext.getSharedPreferences("loom_ui_locale", Context.MODE_PRIVATE)
+                    : MessagesController.getGlobalMainSettings();
                         SharedPreferences.Editor editor = preferences.edit();
                         editor.putString("language", localeInfo.getKey());
                         editor.commit();
@@ -3374,6 +3380,7 @@ public class LocaleController {
     }
 
     public void loadRemoteLanguages(final int currentAccount, boolean applyCurrent) {
+        if (BuildConfig.LOOM_NATIVE) return;
         if (loadingRemoteLanguages) {
             return;
         }

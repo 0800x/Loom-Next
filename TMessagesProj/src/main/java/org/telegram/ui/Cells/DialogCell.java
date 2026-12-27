@@ -445,6 +445,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     private int currentAccount;
     private CustomDialog customDialog;
+    // Loom: this view instance receives a real Loom snapshot, never a Telegram peer.
+    // Dedicated view pool; it must not be rebound through a Telegram setDialog overload.
+    private boolean loomPresentation;
     private long currentDialogId;
     private String customMessage;
     private int currentDialogFolderId;
@@ -800,6 +803,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public void setDialog(TLRPC.Dialog dialog, int type, int folder) {
+        if (loomPresentation) throw new IllegalStateException("Loom presentation cell");
         if (currentDialogId != dialog.id) {
             if (statusDrawableAnimator != null) {
                 statusDrawableAnimator.removeAllListeners();
@@ -845,7 +849,36 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return false;
     }
 
+    /**
+     * Bind plain text and metadata from the authenticated Loom store.
+     * ID is local display identity only; it is not a Telegram peer ID.
+     */
+    public void setLoomDialog(CustomDialog dialog) {
+        if (dialog == null || dialog.id <= 0 || dialog.name == null || dialog.message == null || dialog.isMedia) {
+            throw new IllegalArgumentException("Invalid Loom dialog");
+        }
+        if (!loomPresentation && (customDialog != null || currentDialogId != 0 || message != null || user != null || chat != null)) {
+            throw new IllegalStateException("Use a dedicated Loom cell");
+        }
+        loomPresentation = true;
+        CustomDialog copy = new CustomDialog();
+        copy.id = dialog.id;
+        copy.name = dialog.name;
+        copy.message = dialog.message;
+        copy.date = Math.max(0, dialog.date);
+        copy.unread_count = Math.max(0, dialog.unread_count);
+        copy.type = dialog.type == 1 ? 1 : 0;
+        copy.sent = dialog.sent == SENT_STATE_PROGRESS || dialog.sent == SENT_STATE_SENT || dialog.sent == SENT_STATE_READ
+                ? dialog.sent : SENT_STATE_NOTHING;
+        // Do not infer Telegram verified, pin, mute, secret-chat or media flags from Loom.
+        customDialog = copy;
+        messageId = 0;
+        isDialogCell = false;
+        update(0, false);
+    }
+
     public void setDialog(CustomDialog dialog) {
+        if (loomPresentation) throw new IllegalStateException("Loom presentation cell");
         customDialog = dialog;
         messageId = 0;
         update(0);
@@ -905,6 +938,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public void setDialog(long dialog_id, MessageObject messageObject, int date, boolean useMe, boolean animated) {
+        if (loomPresentation) throw new IllegalStateException("Loom presentation cell");
         if (currentDialogId != dialog_id) {
             lastStatusDrawableParams = -1;
         }
@@ -929,6 +963,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public void setDialog(long dialog_id, MessageObject messageObject, ArrayList<MessageObject> groupMessageObject, int date, boolean useMe, boolean animated) {
+        if (loomPresentation) throw new IllegalStateException("Loom presentation cell");
         if (currentDialogId != dialog_id) {
             lastStatusDrawableParams = -1;
         }
@@ -968,6 +1003,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (loomPresentation) {
+            attachedToWindow = false;
+            return;
+        }
         isSliding = false;
         drawRevealBackground = false;
         currentRevealProgress = 0.0f;
@@ -1004,6 +1043,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomPresentation) {
+            attachedToWindow = true;
+            updateLayout = true;
+            requestLayout();
+            return;
+        }
         avatarImage.onAttachedToWindow();
         for (int i = 0; i < thumbImage.length; ++i) {
             thumbImage[i].onAttachedToWindow();
@@ -1466,7 +1511,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
             }
 
-            timeString = LocaleController.stringForMessageListDate(customDialog.date);
+            timeString = loomPresentation && customDialog.date == 0 ? "" : LocaleController.stringForMessageListDate(customDialog.date);
 
             if (customDialog.unread_count != 0) {
                 drawCount = true;
@@ -3315,6 +3360,17 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             hasUnmutedTopics = false;
             hasUnmutedCommunityDialogs = false;
             avatarDrawable.setInfo(customDialog.id, customDialog.name, null);
+            if (loomPresentation) {
+                // Initials avatar only: no ImageLoader, StoryController, remote profile or premium state.
+                if (attachedToWindow && getMeasuredWidth() > 0) {
+                    buildLayout();
+                } else {
+                    updateLayout = true;
+                }
+                requestLayout();
+                invalidate();
+                return true;
+            }
             if (isShareToStoryCell) {
                 avatarImage.setImage(null, "50_50", repostStoryDrawable, null, 0);
             } else {
@@ -4811,7 +4867,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
 
         if (drawAvatar && (!(isTopic && forumTopic != null && forumTopic.id == 1) || archivedChatsDrawable == null || !archivedChatsDrawable.isDraw())) {
-            if (drawMonoforumAvatar) {
+            if (loomPresentation) {
+                // Use the upstream avatar renderer and original cell geometry without loading any remote image.
+                avatarImage.setImageCoords(storyParams.originalAvatarRect);
+                avatarDrawable.setBounds((int) storyParams.originalAvatarRect.left, (int) storyParams.originalAvatarRect.top,
+                        (int) storyParams.originalAvatarRect.right, (int) storyParams.originalAvatarRect.bottom);
+                avatarDrawable.draw(canvas);
+            } else if (drawMonoforumAvatar) {
                 if (bubbleClip == null) {
                     bubbleClip = new PhotoBubbleClip();
                 }
@@ -5583,6 +5645,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean performAccessibilityAction(int action, Bundle arguments) {
+        if (loomPresentation) return super.performAccessibilityAction(action, arguments);
         if (action == R.id.acc_action_chat_preview && parentFragment != null) {
             parentFragment.showChatPreview(this);
             return true;
@@ -5593,6 +5656,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (loomPresentation) {
+            info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+            info.setContentDescription(loomContentDescription());
+            return;
+        }
         if (isFolderCell() && archivedChatsDrawable != null && SharedConfig.archiveHidden && archivedChatsDrawable.getPullProgress() == 0.0f) {
             info.setVisibleToUser(false);
         } else {
@@ -5609,9 +5677,20 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
     }
 
+    private CharSequence loomContentDescription() {
+        if (customDialog == null) return "";
+        String unread = customDialog.unread_count > 0
+                ? ". " + LocaleController.formatPluralString("NewMessages", customDialog.unread_count) : "";
+        return customDialog.name + ". " + customDialog.message + unread;
+    }
+
     @Override
     public void onPopulateAccessibilityEvent(AccessibilityEvent event) {
         super.onPopulateAccessibilityEvent(event);
+        if (loomPresentation) {
+            event.setContentDescription(loomContentDescription());
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         if (titleOverride != null) {
             sb.append(titleOverride);
@@ -6187,6 +6266,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (loomPresentation) return super.onInterceptTouchEvent(ev);
         if (rightFragmentOpenedProgress == 0 && !isTopic && !isShareToStoryCell && storyParams.checkOnTouchEvent(ev, this)) {
             return true;
         }
@@ -6195,6 +6275,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (loomPresentation) return super.dispatchTouchEvent(ev);
         if (!isTopic && !isShareToStoryCell && ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
             storyParams.checkOnTouchEvent(ev, this);
         }
@@ -6203,6 +6284,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (loomPresentation) return super.onTouchEvent(event);
         if (rightFragmentOpenedProgress == 0 && !isTopic && !isShareToStoryCell && storyParams.checkOnTouchEvent(event, this)) {
             return true;
         }
@@ -6595,6 +6677,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     private Runnable unsubscribePremiumBlocked;
     public void showPremiumBlocked(boolean show) {
+        if (loomPresentation) return;
         if (show != (unsubscribePremiumBlocked != null)) {
             if (!show && unsubscribePremiumBlocked != null) {
                 unsubscribePremiumBlocked.run();

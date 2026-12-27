@@ -1,0 +1,10 @@
+<resources>
+    <string name="loom_native_backup_title">Recovery backup</string>
+    <string name="loom_native_backup_warning">Your identity is already encrypted on this device. You can finish registration now and back up your recovery words later. If you lose this device before backing them up, you may lose access to your identity.</string>
+    <string name="loom_native_backup_now">Back up now</string>
+    <string name="loom_native_backup_later">Later</string>
+    <string name="loom_native_backup_reveal">Recovery words grant access to your identity. Reveal them only in private. Write them down offline; never send them to anyone.</string>
+    <string name="loom_native_backup_confirmed">Recovery backup confirmed.</string>
+    <string name="loom_native_settings">Loom settings</string>
+    <string name="loom_native_chat_pending">The upstream ChatActivity port is still under integration. No Telegram connection will be opened.</string>
+</resources>

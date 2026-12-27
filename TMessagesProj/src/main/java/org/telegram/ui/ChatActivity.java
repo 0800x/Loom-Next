@@ -1495,6 +1495,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public List<FloatingDebugController.DebugItem> onGetDebugItems() {
+        if (isLoomTransport()) return java.util.Collections.emptyList();
         List<FloatingDebugController.DebugItem> items = new ArrayList<>();
         if (ChatObject.isChannel(currentChat)) {
             items.add(new FloatingDebugController.DebugItem(LocaleController.getString(R.string.DebugShareAlert)));
@@ -2598,6 +2599,170 @@ public class ChatActivity extends BaseFragment implements
     public boolean reversed;
     private long wallpaperRandomSeed;
 
+    // Real upstream chat fragment using the Loom backend and the original cell/composer classes.
+    public interface LoomChatSource {
+        void refresh(ChatActivity screen, String loomConversationId);
+        void sendText(ChatActivity screen, String loomConversationId, String text);
+        void closed(ChatActivity screen, String loomConversationId);
+    }
+
+    public static final class LoomMessageRow {
+        public final String id, text;
+        public final long epochMillis;
+        public final boolean outgoing;
+        public final CharSequence deliveryStatus;
+        public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus) {
+            if (id == null || id.isEmpty() || text == null) throw new IllegalArgumentException("Invalid real Loom message");
+            this.id = id; this.text = text; this.epochMillis = epochMillis; this.outgoing = outgoing;
+            this.deliveryStatus = deliveryStatus == null ? "" : deliveryStatus.toString();
+        }
+    }
+
+    private LoomChatSource loomChatSource;
+    private CharSequence loomChatTitle, loomChatStatus;
+    private final ArrayList<LoomMessageRow> loomChatRows = new ArrayList<>();
+    private boolean loomChatCanSend;
+    private SizeNotifierFrameLayout loomChatRoot;
+    private RecyclerListView loomChatList;
+    private LinearLayoutManager loomChatManager;
+    private RecyclerView.Adapter loomChatAdapter;
+    private TextView loomChatStatusView;
+
+    public static ChatActivity forLoom(String conversationId, CharSequence title, LoomChatSource source) {
+        if (conversationId == null || conversationId.isEmpty() || title == null || source == null) {
+            throw new IllegalArgumentException("Authenticated Loom conversation required");
+        }
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        args.putString("loom_conversation_id", conversationId);
+        ChatActivity activity = new ChatActivity(args);
+        activity.loomChatTitle = title;
+        activity.loomChatSource = source;
+        return activity;
+    }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    public RecyclerListView getLoomMessageList() { return loomChatList; }
+    public ChatActivityEnterView getLoomComposer() { return isLoomTransport() ? chatActivityEnterView : null; }
+
+    public String loomConversationId() {
+        return isLoomTransport() ? arguments.getString("loom_conversation_id") : null;
+    }
+
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+
+    public void showLoomMessages(String id, CharSequence title, java.util.List<LoomMessageRow> rows,
+                                 CharSequence status, boolean canSend) {
+        if (!isLoomTransport() || loomChatSource == null || !java.util.Objects.equals(id, loomConversationId())) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Loom snapshots must be applied on the main thread");
+        }
+        if (title != null) {
+            loomChatTitle = title;
+            if (actionBar != null) actionBar.setTitle(title);
+        }
+        if (rows != null) {
+            java.util.HashSet<String> ids = new java.util.HashSet<>();
+            for (LoomMessageRow row : rows) {
+                if (row == null || !ids.add(row.id)) throw new IllegalArgumentException("Duplicate Loom message");
+            }
+            int previous = loomChatManager == null ? -1 : loomChatManager.findFirstVisibleItemPosition();
+            boolean bottom = loomChatManager == null || loomChatRows.isEmpty()
+                    || loomChatManager.findLastVisibleItemPosition() >= loomChatRows.size() - 2;
+            String anchor = previous >= 0 && previous < loomChatRows.size() ? loomChatRows.get(previous).id : null;
+            View first = loomChatManager == null || previous < 0 ? null : loomChatManager.findViewByPosition(previous);
+            int top = first == null ? 0 : first.getTop();
+            loomChatRows.clear();
+            loomChatRows.addAll(rows);
+            if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();
+            if (loomChatManager != null && !loomChatRows.isEmpty()) {
+                if (bottom) {
+                    loomChatManager.scrollToPosition(loomChatRows.size() - 1);
+                } else if (anchor != null) {
+                    for (int i = 0; i < loomChatRows.size(); i++) {
+                        if (anchor.equals(loomChatRows.get(i).id)) {
+                            loomChatManager.scrollToPositionWithOffset(i, top);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        loomChatStatus = status;
+        loomChatCanSend = canSend;
+        updateLoomChatState();
+    }
+
+    public void finishLoomSend(String id, boolean accepted, CharSequence error) {
+        if (!isLoomTransport() || !java.util.Objects.equals(id, loomConversationId())) return;
+        if (chatActivityEnterView != null) chatActivityEnterView.finishLoomSend(accepted);
+        if (!accepted && error != null) loomChatStatus = error;
+        updateLoomChatState();
+    }
+
+    private void updateLoomChatState() {
+        if (loomChatStatusView != null) {
+            loomChatStatusView.setText(loomChatStatus == null ? "" : loomChatStatus);
+            loomChatStatusView.setVisibility(TextUtils.isEmpty(loomChatStatus) ? View.GONE : View.VISIBLE);
+        }
+        if (chatActivityEnterView != null) chatActivityEnterView.setLoomSendAllowed(loomChatCanSend);
+    }
+
+    private View createLoomChatView(Context context) {
+        // Original upstream wallpaper container, list, bubble cell and composer.
+        Theme.createChatResources(context, false);
+        loomChatRoot = new SizeNotifierFrameLayout(context);
+        loomChatRoot.setBackgroundColor(getThemedColor(Theme.key_chat_wallpaper));
+        fragmentView = loomChatRoot;
+        if (actionBar != null) {
+            actionBar.setTitle(loomChatTitle);
+            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
+            });
+        }
+        LinearLayout body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        loomChatRoot.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        loomChatStatusView = new TextView(context);
+        loomChatStatusView.setGravity(Gravity.CENTER);
+        loomChatStatusView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        loomChatStatusView.setTextSize(13);
+        loomChatStatusView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        loomChatStatusView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        loomChatStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(loomChatStatusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        loomChatList = new RecyclerListView(context, getResourceProvider());
+        loomChatManager = new LinearLayoutManager(context);
+        loomChatManager.setStackFromEnd(true);
+        loomChatList.setLayoutManager(loomChatManager);
+        loomChatList.setItemAnimator(null);
+        loomChatAdapter = new RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            @Override public int getItemCount() { return loomChatRows.size(); }
+            @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                ChatMessageCell cell = ChatMessageCell.forLoom(parent.getContext(), getResourceProvider());
+                cell.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                return new RecyclerListView.Holder(cell);
+            }
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                LoomMessageRow row = loomChatRows.get(position);
+                ((ChatMessageCell) holder.itemView).setLoomText(row.text, row.epochMillis, row.outgoing, row.deliveryStatus);
+            }
+        };
+        loomChatList.setAdapter(loomChatAdapter);
+        body.addView(loomChatList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        chatActivityEnterView = ChatActivityEnterView.forLoom(getParentActivity(), loomChatRoot, this, getResourceProvider(), text -> {
+            if (loomChatSource != null && loomChatCanSend) loomChatSource.sendText(this, loomConversationId(), text);
+            else chatActivityEnterView.finishLoomSend(false);
+        });
+        body.addView(chatActivityEnterView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updateLoomChatState();
+        return loomChatRoot;
+    }
+
     public ChatActivity(Bundle args) {
         super(args);
 
@@ -2702,6 +2867,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomChatSource != null && loomConversationId() != null;
         if (arguments.getBoolean("from_news", false)) {
             getMessagesController().setSkipPeerDialogOnLoad(classGuid, true);
         }
@@ -3409,6 +3575,16 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomChatSource source = loomChatSource;
+            loomChatSource = null;
+            loomChatRows.clear();
+            if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();
+            if (chatActivityEnterView != null) chatActivityEnterView.onDestroy();
+            super.onFragmentDestroy();
+            if (source != null) source.closed(this, loomConversationId());
+            return;
+        }
         AndroidUtilities.cancelRunOnUIThread(addToChatsOfferEnd); // [NEWS-ADD-CHATS]
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
@@ -3639,6 +3815,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomChatView(context);
         Timer t = Timer.create("ChatActivity.createView");
 
         final GlassEngine glassEngine = getGlassEngine();
@@ -14509,6 +14686,7 @@ public class ChatActivity extends BaseFragment implements
     private boolean removingFromParent;
     @Override
     public void onRemoveFromParent() {
+        if (isLoomTransport()) { super.onRemoveFromParent(); return; }
         removingFromParent = true;
         MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
         if (messageObject != null && messageObject.isVideo()) {
@@ -21813,6 +21991,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.messagesDidLoad) {
             didReceivedNotification_messagesDidLoad(id, account, args);
         } else {
@@ -28535,6 +28714,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean needDelayOpenAnimation() {
+        if (isLoomTransport()) return false;
         if (chatMode != MODE_SCHEDULED && getParentLayout() != null && getParentLayout().getFragmentStack().size() > 1) {
             BaseFragment previousFragment = getParentLayout().getFragmentStack().get(getParentLayout().getFragmentStack().size() - 2);
             if (previousFragment instanceof ChatActivity && ((ChatActivity) previousFragment).isKeyboardVisible()) {
@@ -28548,6 +28728,7 @@ public class ChatActivity extends BaseFragment implements
     public void onBecomeFullyVisible() {
         isFullyVisible = true;
         super.onBecomeFullyVisible();
+        if (isLoomTransport()) return;
         if (showCloseChatDialogLater) {
             showDialog(closeChatDialog);
         }
@@ -28692,6 +28873,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onBecomeFullyHidden() {
+        if (isLoomTransport()) { isFullyVisible = false; super.onBecomeFullyHidden(); return; }
         hideTagSelector();
         if (!getMessagesController().premiumFeaturesBlocked() && getMessagesController().transcribeAudioTrialWeeklyNumber <= 0 && !getMessagesController().didPressTranscribeButtonEnough() && !getUserConfig().isPremium() && messages != null) {
             for (int i = 0; i < messages.size(); ++i) {
@@ -28742,6 +28924,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onTransitionAnimationStart(boolean isOpen, boolean backward) {
         super.onTransitionAnimationStart(isOpen, backward);
+        if (isLoomTransport()) return;
         startMs = System.currentTimeMillis();
         int[] alowedNotifications = null;
         if (isOpen) {
@@ -28783,6 +28966,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
         super.onTransitionAnimationEnd(isOpen, backward);
+        if (isLoomTransport()) return;
         if (isOpen) {
             if (backward) {
                 if (showPinBulletin && pinBulletin != null) {
@@ -29109,6 +29293,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean extendActionMode(Menu menu) {
+        if (isLoomTransport()) return super.extendActionMode(menu);
         if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             if (PhotoViewer.getInstance().getSelectionLength() == 0 || menu.findItem(android.R.id.copy) == null) {
                 return true;
@@ -31256,6 +31441,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void setInPreviewMode(boolean value) {
         super.setInPreviewMode(value);
+        if (isLoomTransport()) return;
         if (currentUser != null && audioCallIconItem != null) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(currentUser.id);
             if (userFull != null && userFull.phone_calls_available) {
@@ -31342,6 +31528,10 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) {
+            if (loomChatSource != null) loomChatSource.refresh(this, loomConversationId());
+            return;
+        }
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
         if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
@@ -31530,6 +31720,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void saveDraft() {
+        if (isLoomTransport()) return;
         if (chatActivityEnterView != null && chatActivityEnterView.isRichDraftActive()) {
             return;
         }
@@ -31570,6 +31761,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onPause() {
+        if (isLoomTransport()) { super.onPause(); return; }
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
@@ -32180,6 +32372,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        if (isLoomTransport()) { super.onConfigurationChanged(newConfig); return; }
         fixLayout();
         if (visibleDialog instanceof DatePickerDialog) {
             visibleDialog.dismiss();
@@ -36333,6 +36526,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return super.onBackPressed(invoked);
         if (chatActivityEnterView != null && (invoked ? chatActivityEnterView.closeVoiceLangMenu() : chatActivityEnterView.hasVoiceLangMenu())) return false; // [LANG-MENU-BACK]
         // the chat's menu is opened over the topics panel: it closes first
         if (actionBar != null && actionBar.getOpenMenuOverlay() != null) {
@@ -38530,6 +38724,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean canBeginSlide() {
+        if (isLoomTransport()) return true;
         if (chatMode == MODE_QUICK_REPLIES && (messages.isEmpty() || threadMessageId == 0)) {
             return false;
         }
@@ -38546,6 +38741,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (isLoomTransport()) return true;
         if (chatMode == MODE_QUICK_REPLIES && (messages.isEmpty() || threadMessageId == 0)) {
             return false;
         }
@@ -44293,6 +44489,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return super.getThemeDescriptions();
         if (forceDisallowRedrawThemeDescriptions) {
             return null;
         }
@@ -44508,6 +44705,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public AnimatorSet onCustomTransitionAnimation(boolean isOpen, Runnable callback) {
+        if (isLoomTransport()) return null;
         if (isOpen && fromPullingDownTransition && getParentLayout() != null && getParentLayout().getFragmentStack().size() > 1) {
             BaseFragment previousFragment = getParentLayout().getFragmentStack().get(getParentLayout().getFragmentStack().size() - 2);
             if (previousFragment instanceof ChatActivity) {
@@ -44763,12 +44961,14 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public Drawable getThemedDrawable(String drawableKey) {
+        if (isLoomTransport()) return super.getThemedDrawable(drawableKey);
         Drawable drawable = themeDelegate.getDrawable(drawableKey);
         return drawable != null ? drawable : super.getThemedDrawable(drawableKey);
     }
 
     @Override
     public Paint getThemedPaint(String paintKey) {
+        if (isLoomTransport()) return super.getThemedPaint(paintKey);
         Paint paint = themeDelegate.getPaint(paintKey);
         return paint != null ? paint : Theme.getThemePaint(paintKey);
     }
@@ -44782,6 +44982,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public Theme.ResourcesProvider getResourceProvider() {
+        if (isLoomTransport()) return super.getResourceProvider();
         return themeDelegate;
     }
 
@@ -45705,6 +45906,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean isLightStatusBar() {
+        if (isLoomTransport()) return !Theme.isCurrentThemeDark();
         if (isReport()) {
             Theme.ResourcesProvider resourcesProvider = getResourceProvider();
             int color;
@@ -45738,6 +45940,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public SizeNotifierFrameLayout getContentView() {
+        if (isLoomTransport()) return loomChatRoot;
         return contentView;
     }
 
@@ -47914,11 +48117,13 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean isSupportEdgeToEdge() {
+        if (isLoomTransport()) return false;
         return true;
     }
 
     @Override
     public EdgeToEdgeSupportMode getEdgeToEdgeSupportMode() {
+        if (isLoomTransport()) return EdgeToEdgeSupportMode.NONE;
         return EdgeToEdgeSupportMode.FULL;
     }
 
@@ -48156,6 +48361,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+        if (isLoomTransport()) return;
         if (id == ANIMATOR_ID_PULLING_DOWN_CONTAINER_VISIBILITY) {
             onBottomItemsVisibilityChanged();
         } else if (id == ANIMATOR_ID_ROUND_MESSAGE_CAMERA_VISIBILITY) {
@@ -48194,6 +48400,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onFactorChangeFinished(int id, float finalFactor, FactorAnimator callee) {
+        if (isLoomTransport()) return;
         if (id == ANIMATOR_ID_POLL_ADD_ANSWER_VISIBILITY) {
             if (finalFactor == 0) {
                 pollAddOptionModeDestroy();
@@ -48827,6 +49034,13 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) {
+            super.onThemeColorsChanged();
+            if (loomChatRoot != null) loomChatRoot.setBackgroundColor(getThemedColor(Theme.key_chat_wallpaper));
+            if (chatActivityEnterView != null) chatActivityEnterView.updateColors();
+            if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();
+            return;
+        }
         try {
             super.onThemeColorsChanged();
             invalidateGlassSources();

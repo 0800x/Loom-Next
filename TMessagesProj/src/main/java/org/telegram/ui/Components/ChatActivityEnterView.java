@@ -439,7 +439,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private final static int POPUP_CONTENT_BOT_KEYBOARD = 1;
 
     private int currentAccount = UserConfig.selectedAccount;
-    private AccountInstance accountInstance = AccountInstance.getInstance(UserConfig.selectedAccount);
+    private AccountInstance accountInstance;
 
     private boolean isInitLineCount;
     private int lineCount = 1;
@@ -3933,15 +3933,115 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
     }
 
+    // Genuine upstream composer, with only the text controls enabled for Loom direct-v1.
+    public interface LoomTextSender { void send(String text); }
+    private final boolean loomTextOnly;
+    private LoomTextSender loomSender;
+    private boolean loomCanSend;
+    private String loomPendingDraft;
+
+    public static ChatActivityEnterView forLoom(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment,
+                                                Theme.ResourcesProvider resourcesProvider, LoomTextSender sender) {
+        if (sender == null) throw new IllegalArgumentException("Loom sender required");
+        return new ChatActivityEnterView(context, parent, fragment, true, resourcesProvider, sender);
+    }
+
+    private void initLoomTextControls(Activity context, LoomTextSender sender) {
+        loomSender = sender;
+        setClipChildren(false);
+        setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+        LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.BOTTOM);
+        row.setPaddingRelative(dp(8), dp(4), dp(8), dp(4));
+        messageEditText = new EditTextCaption(context, resourcesProvider);
+        messageEditText.setTextSize(17);
+        messageEditText.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
+        messageEditText.setHintText(getString(R.string.TypeMessage));
+        messageEditText.setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
+        messageEditText.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        messageEditText.setMaxLines(5);
+        messageEditText.setMinHeight(dp(48));
+        messageEditText.setPaddingRelative(dp(12), dp(8), dp(12), dp(8));
+        messageEditText.setBackground(null);
+        messageEditText.setSaveEnabled(false);
+        row.addView(messageEditText, new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1));
+        // Original upstream SendButton class and original send_plane_24 drawable.
+        sendButton = new SendButton(context, R.drawable.send_plane_24, resourcesProvider, true);
+        sendButton.setContentDescription(getString(R.string.Send));
+        sendButton.setFocusable(true);
+        sendButton.setOnClickListener(v -> {
+            if (!loomCanSend || loomPendingDraft != null) return;
+            String value = messageEditText.getText().toString();
+            if (value.trim().isEmpty()) return;
+            loomPendingDraft = value;
+            updateLoomSendButton();
+            try {
+                loomSender.send(value);
+            } catch (RuntimeException error) {
+                finishLoomSend(false);
+            }
+        });
+        row.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        addView(row, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        messageEditText.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { updateLoomSendButton(); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        updateLoomSendButton();
+    }
+
+    private void updateLoomSendButton() {
+        if (!loomTextOnly || messageEditText == null || sendButton == null) return;
+        boolean enabled = loomCanSend && loomPendingDraft == null && !messageEditText.getText().toString().trim().isEmpty();
+        sendButton.setEnabled(enabled);
+        sendButton.setIconDimmed(!enabled);
+        messageEditText.setEnabled(loomCanSend);
+    }
+
+    public void setLoomSendAllowed(boolean allowed) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomCanSend = allowed;
+        updateLoomSendButton();
+    }
+
+    public String getLoomDraft() {
+        return loomTextOnly && messageEditText != null ? messageEditText.getText().toString() : "";
+    }
+
+    /** Accepted by the real controller, not an assertion of delivery. Preserve failed or newer drafts. */
+    public void finishLoomSend(boolean accepted) {
+        if (!loomTextOnly) return;
+        String oldDraft = loomPendingDraft;
+        loomPendingDraft = null;
+        if (accepted && oldDraft != null && oldDraft.equals(getLoomDraft())) messageEditText.setText("");
+        updateLoomSendButton();
+    }
+
     public ChatActivityEnterView(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment, final boolean isChat) {
         this(context, parent, fragment, isChat, null);
     }
 
     @SuppressLint("ClickableViewAccessibility")
     public ChatActivityEnterView(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment, final boolean isChat, Theme.ResourcesProvider resourcesProvider) {
+        this(context, parent, fragment, isChat, resourcesProvider, null);
+    }
+
+    private ChatActivityEnterView(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment, final boolean isChat,
+                                  Theme.ResourcesProvider resourcesProvider, LoomTextSender loomSender) {
         super(context);
         this.resourcesProvider = resourcesProvider;
         this.isChat = isChat;
+        this.loomTextOnly = loomSender != null;
+        if (loomTextOnly) {
+            parentActivity = context;
+            parentFragment = fragment;
+            sizeNotifierLayout = parent;
+            initLoomTextControls(context, loomSender);
+            return;
+        }
+        accountInstance = AccountInstance.getInstance(UserConfig.selectedAccount);
 
         smoothKeyboard = isChat && !AndroidUtilities.isInMultiwindow && (fragment == null || !fragment.isInBubbleMode());
         dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -7268,6 +7368,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private float composeShadowAlpha = 1f;
     @Override
     protected void onDraw(Canvas canvas) {
+        if (loomTextOnly) return;
         drawBackground(canvas, true);
     }
 
@@ -10862,6 +10963,13 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void onDestroy() {
+        if (loomTextOnly) {
+            loomCanSend = false;
+            loomSender = null;
+            loomPendingDraft = null;
+            if (messageEditText != null) messageEditText.setText("");
+            return;
+        }
         aiAlwaysCancel(false); // [AI-ALWAYS]
         if (voiceLive != null) { // [VOICE-LIVE]
             voiceLive.onDestroy();
@@ -11025,6 +11133,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private Runnable hideKeyboardRunnable;
 
     public void onPause() {
+        if (loomTextOnly) { isPaused = true; return; }
         isPaused = true;
         if (voiceLive != null) voiceLive.dispose("chat paused"); // [VOICE-LIVE]
         if (dictHold() && recordingAudioVideo) dictRecordingStop(); // [DICT-VOICE] nothing records: the text stays
@@ -11044,6 +11153,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void onResume() {
+        if (loomTextOnly) { isPaused = false; return; }
         isPaused = false;
         // [VOICE-FIELD-KEEP] a paused voice restored in this chat brings its field text back (the draft may land a bit later)
         if (org.telegram.ui.VoiceLive.VoiceLive.isFieldMode()) {
@@ -14364,6 +14474,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (loomTextOnly) return super.onInterceptTouchEvent(ev);
         if (recordingAudioVideo) {
             getParent().requestDisallowInterceptTouchEvent(true);
         }
@@ -15000,6 +15111,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomTextOnly) return;
         checkIosIconVibrant(); // [INPUT-ICON-VIBRANT] the first frame already (updateColors comes only on a theme change)
     }
 
@@ -15019,6 +15131,15 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     @Override
     public void updateColors() {
+        if (loomTextOnly) {
+            setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+            if (messageEditText != null) {
+                messageEditText.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
+                messageEditText.setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
+            }
+            if (sendButton != null) sendButton.invalidate();
+            return;
+        }
         updateColorsExtra();
         checkIosIconVibrant(); // [INPUT-ICON-VIBRANT]
         if (dictation != null) { // [DICTATION]
@@ -19360,6 +19481,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (loomTextOnly) { super.onMeasure(widthMeasureSpec, heightMeasureSpec); return; }
         int wasHeight = textFieldContainer.getMeasuredHeight();
         if (botCommandsMenuButton != null && botCommandsMenuButton.getTag() != null) {
             botCommandsMenuButton.measure(widthMeasureSpec, heightMeasureSpec);
@@ -19439,6 +19561,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        if (loomTextOnly) return;
         if (botCommandLastPosition != -1 && botCommandsMenuContainer != null) {
             LinearLayoutManager layoutManager = (LinearLayoutManager) botCommandsMenuContainer.listView.getLayoutManager();
             if (layoutManager != null) {
@@ -19532,6 +19655,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
+        if (loomTextOnly) { super.dispatchDraw(canvas); return; }
         if (emojiView == null || emojiView.getVisibility() != View.VISIBLE || emojiView.getStickersExpandOffset() == 0) {
             super.dispatchDraw(canvas);
             if (newVoiceActive && audioTimelineView != null && audioTimelineView.getTrimProgress() > 0) {
