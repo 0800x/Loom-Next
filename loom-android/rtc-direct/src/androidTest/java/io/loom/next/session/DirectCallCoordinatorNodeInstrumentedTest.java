@@ -150,12 +150,22 @@ public final class DirectCallCoordinatorNodeInstrumentedTest {
                         coordinator.accept(ringing.generation);coordinator.setMicrophone(ringing.generation,true);Thread.sleep(200);assertEquals(DirectCallCoordinator.Phase.IDLE,coordinator.snapshot().phase);
                     }
                     // Reopen foreground, then explicitly reject a separate real incoming offer.
-                    assertTrue(coordinator.foreground());String rejectedId=DirectCallSignalApi.newCallId();
-                    try(NativeRemote caller=new NativeRemote(bApi,socket,bBind,rejectedId)){
-                        caller.open(app);caller.offer();caller.pumpIce();DirectCallCoordinator.Snapshot ringing=awaitPhase(coordinator,DirectCallCoordinator.Phase.INCOMING);
-                        coordinator.reject(ringing.generation);awaitPhase(coordinator,DirectCallCoordinator.Phase.ENDED);
-                        bApi.verify(bBind,awaitSignal(socket,DirectCallSignalApi.Kind.REJECT,rejectedId),rejectedId);
-                        coordinator.accept(ringing.generation);Thread.sleep(200);assertNotEquals(DirectCallCoordinator.Phase.CONNECTED,coordinator.snapshot().phase);
+                    assertTrue(coordinator.foreground());
+                    for(int attempt=0;attempt<3;attempt++){
+                        String rejectedId=DirectCallSignalApi.newCallId();
+                        try(NativeRemote caller=new NativeRemote(bApi,socket,bBind,rejectedId)){
+                            caller.open(app);caller.offer();caller.pumpIce();DirectCallCoordinator.Snapshot ringing=awaitPhase(coordinator,DirectCallCoordinator.Phase.INCOMING);
+                            // More genuine ICE may reach the caller socket and queue
+                            // behind the ringing signal during immediate rejection.
+                            caller.pumpIce();coordinator.reject(ringing.generation);
+                            awaitPhase(coordinator,DirectCallCoordinator.Phase.ENDED);
+                            bApi.verify(bBind,awaitSignal(socket,DirectCallSignalApi.Kind.REJECT,rejectedId),rejectedId);
+                            try(AccountEnrollment.DeviceContext local=enrollment.openDeviceContext();
+                                DirectCallSignalApi localApi=new DirectCallSignalApi(n,n.nodeId,local.session,local.local,local.signingSeed)){
+                                assertFalse(localApi.pendingCalls().stream().anyMatch(p->rejectedId.equals(p.callId)));
+                            }
+                            coordinator.accept(ringing.generation);Thread.sleep(200);assertNotEquals(DirectCallCoordinator.Phase.CONNECTED,coordinator.snapshot().phase);
+                        }
                     }
                     get(coordinator.stopAndDrain());enrollment.prepareDeviceRecovery(); // lease proven relinquished
                     Bundle markers=new Bundle();for(String marker:new String[]{"LoomRtcCoordinatorOutgoing","LoomRtcCoordinatorIncoming","LoomRtcCoordinatorReject","LoomRtcCoordinatorVerifiedDtls","LoomRtcCoordinatorNoCapture","LoomRtcCoordinatorEnrollmentDrain"})markers.putString(marker,"pass");

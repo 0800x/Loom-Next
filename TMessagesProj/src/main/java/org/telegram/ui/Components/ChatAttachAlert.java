@@ -1588,13 +1588,25 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
                                                         boolean photosAvailable, boolean musicAvailable, Runnable pickFile, Runnable pickPhoto, Runnable pickMusic) {
-        if (pickFile == null || (photosAvailable && pickPhoto == null) || (musicAvailable && pickMusic == null)) throw new IllegalArgumentException("Explicit attachment actions required");
+        return createLoomAttachmentMenu(context, resourcesProvider, photosAvailable, musicAvailable, false, pickFile, pickPhoto, pickMusic, null);
+    }
+    public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
+                                                        boolean photosAvailable, boolean musicAvailable, boolean videosAvailable,
+                                                        Runnable pickFile, Runnable pickPhoto, Runnable pickMusic, Runnable pickVideo) {
+        if (pickFile == null || (photosAvailable && pickPhoto == null) || (musicAvailable && pickMusic == null) || (videosAvailable && pickVideo == null)) throw new IllegalArgumentException("Explicit attachment actions required");
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         BottomSheet.Builder builder = new BottomSheet.Builder(context, false, resourcesProvider);
-        builder.setCustomView(row);
+        if (videosAvailable) {
+            // Preserve original fixed-width attach tabs while allowing all four on narrow displays.
+            android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(context);
+            strip.setHorizontalScrollBarEnabled(false);
+            strip.setFillViewport(true);
+            strip.addView(row, new android.widget.FrameLayout.LayoutParams(LayoutHelper.WRAP_CONTENT,LayoutHelper.WRAP_CONTENT));
+            builder.setCustomView(strip);
+        } else builder.setCustomView(row);
         BottomSheet sheet = builder.create();
         final java.util.concurrent.atomic.AtomicReference<Runnable> chosen = new java.util.concurrent.atomic.AtomicReference<>();
         // Runnable overload is the actual BottomSheet onHide callback, separate from platform OnDismiss.
@@ -1606,6 +1618,12 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatGallery),
                     GlassTabView.TabAnimation.LOOM_GALLERY_STATIC, () -> {
                         if (chosen.compareAndSet(null, pickPhoto)) sheet.dismiss();
+                    }), new LinearLayout.LayoutParams(dp(84), dp(48)));
+        }
+        if (videosAvailable) {
+            row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.AttachVideo),
+                    GlassTabView.TabAnimation.LOOM_VIDEO_STATIC, () -> {
+                        if (chosen.compareAndSet(null, pickVideo)) sheet.dismiss();
                     }), new LinearLayout.LayoutParams(dp(84), dp(48)));
         }
         if (musicAvailable) {

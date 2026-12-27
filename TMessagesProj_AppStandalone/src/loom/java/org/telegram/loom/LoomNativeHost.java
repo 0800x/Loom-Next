@@ -122,6 +122,12 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private CancellationSignal musicPickerSignal;
     private org.telegram.ui.ActionBar.BottomSheet musicPickerSheet;
     private ChatActivity.LoomMusicInfo selectedMusicInfo;
+    private String selectedVideoRequest,selectedVideoCaption="",deferredVideoConversation;private Uri deferredVideoUri;
+    private ChatActivity.LoomVideoInfo selectedVideoInfo;
+    private boolean videoPreparing;
+    private long videoViewerGeneration;
+    private org.telegram.ui.PhotoViewer.LoomVideoViewer videoViewer;
+    private io.loom.next.session.VideoPlaybackSession videoPlayer,undrainedVideoPlayer;
     private String audioPlayingConversation,audioPlayingId;private ChatActivity.LoomAudioState audioPlayingState=ChatActivity.LoomAudioState.STOPPED;private float audioPlayingProgress;
     private final java.util.WeakHashMap<io.loom.next.session.MusicPreparation.Artwork,Bitmap> musicArtwork=new java.util.WeakHashMap<>();
     private ChatActivity.LoomAttachmentKind pendingPickKind=ChatActivity.LoomAttachmentKind.FILE,selectedKind=ChatActivity.LoomAttachmentKind.FILE;
@@ -487,7 +493,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else showRecoveryWords();
     }
     @Override public void activityResult(int requestCode,int resultCode,Intent data){
-        if(requestCode==FILE_PICK_REQUEST){String conversation=pendingPickConversation;ChatActivity.LoomAttachmentKind kind=pendingPickKind;pendingPickConversation=null;pendingPickKind=ChatActivity.LoomAttachmentKind.FILE;if(conversation!=null&&resultCode==Activity.RESULT_OK&&data!=null){if(kind==ChatActivity.LoomAttachmentKind.PHOTO)selectedPhotoDocument(conversation,data.getData());else selectedDocument(conversation,data.getData());}return;}
+        if(requestCode==FILE_PICK_REQUEST){String conversation=pendingPickConversation;ChatActivity.LoomAttachmentKind kind=pendingPickKind;pendingPickConversation=null;pendingPickKind=ChatActivity.LoomAttachmentKind.FILE;if(conversation!=null&&resultCode==Activity.RESULT_OK&&data!=null){if(kind==ChatActivity.LoomAttachmentKind.PHOTO)selectedPhotoDocument(conversation,data.getData());else if(kind==ChatActivity.LoomAttachmentKind.VIDEO){if(foreground)selectedVideoDocument(conversation,data.getData());else{deferredVideoConversation=conversation;deferredVideoUri=data.getData();}}else selectedDocument(conversation,data.getData());}return;}
         if(requestCode==FILE_EXPORT_REQUEST){String conversation=pendingExportConversation,message=pendingExportMessage;pendingExportConversation=null;pendingExportMessage=null;if(conversation!=null&&message!=null&&resultCode==Activity.RESULT_OK&&data!=null&&data.getData()!=null&&coordinator!=null)coordinator.exportAttachment(conversation,message,data.getData());return;}
         if(requestCode==RECOVERY_AUTH_REQUEST&&awaitingRecoveryAuthentication){awaitingRecoveryAuthentication=false;
             if(resultCode==Activity.RESULT_OK){if(foreground)showRecoveryWords();else revealWhenResumed=true;}}
@@ -524,7 +530,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(isGroup(id)){openGroupChat(id,title);return;}
         if(groups!=null)groups.closeConversation();
         if(chat!=null&&id.equals(chat.loomConversationId())){coordinator.openChat(id);return;}
-        if(!fileBusy||photoPreparing)clearFileSelection();latestAttachments.clear();fileAllowed=false;directCallAllowed=false;
+        if(!fileBusy||photoPreparing||videoPreparing)clearFileSelection();latestAttachments.clear();fileAllowed=false;directCallAllowed=false;
         ChatActivity next=ChatActivity.forLoom(id,title,this);
         chat=next;
         if(!layout.presentFragment(next,contacts!=null,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
@@ -554,7 +560,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(!isGroup(conversationId)&&screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
     }
-    @Override public void closed(ChatActivity screen,String id){if(screen==chat){closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;directCallAllowed=false;if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){closeVideoViewer();closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;directCallAllowed=false;if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing||videoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
     @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
         return !isGroup(conversation)&&coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
     }
@@ -563,7 +569,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         new AlertDialog.Builder(activity).setMessage(res).setPositiveButton(android.R.string.ok,null).show();
     }
     private void clearFileSelection(){
-        closeMusicPicker();selectedMusicInfo=null;
+        closeVideoViewer();closeMusicPicker();selectedMusicInfo=null;deferredVideoConversation=null;deferredVideoUri=null;
+        if(selectedVideoRequest!=null&&coordinator!=null)coordinator.cancelPreparedVideo(selectedVideoRequest);selectedVideoRequest=null;selectedVideoInfo=null;selectedVideoCaption="";videoPreparing=false;
         fileSelectionGeneration++;
         CancellationSignal signal=fileInfoSignal;fileInfoSignal=null;if(signal!=null)FILE_INFO_DEADLINES.execute(()->{try{signal.cancel();}catch(RuntimeException ignored){}});
         if(selectedPhotoRequest!=null&&coordinator!=null)coordinator.cancelPreparedPhoto(selectedPhotoRequest);
@@ -572,6 +579,49 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public boolean supportsPhotos(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation);}
     @Override public boolean supportsMusic(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation)&&foreground;}
+    @Override public boolean supportsVideos(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation)&&foreground;}
+    private void closeVideoViewer(){
+        videoViewerGeneration++;if(coordinator!=null)coordinator.cancelVideoLoad();
+        io.loom.next.session.VideoPlaybackSession oldPlayer=videoPlayer;videoPlayer=null;if(oldPlayer!=null&&!oldPlayer.closeAndDrain())undrainedVideoPlayer=oldPlayer;if(undrainedVideoPlayer!=null&&undrainedVideoPlayer.closeAndDrain())undrainedVideoPlayer=null;
+        org.telegram.ui.PhotoViewer.LoomVideoViewer oldViewer=videoViewer;videoViewer=null;if(oldViewer!=null)oldViewer.close();
+    }
+    private void selectedVideoDocument(String conversation,Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())||chat==null||!supportsAttachments(chat,conversation)||!fileAllowed){fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
+        clearFileSelection();selectedKind=ChatActivity.LoomAttachmentKind.VIDEO;selectedFileConversation=conversation;selectedVideoRequest=java.util.UUID.randomUUID().toString();selectedVideoInfo=new ChatActivity.LoomVideoInfo(0,0,0,null);selectedFileName="video.mp4";videoPreparing=true;fileBusy=true;
+        chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,-1,true,activity.getString(io.loom.next.session.core.R.string.loom_file_transferring),selectedKind,null,null,selectedVideoInfo));
+        coordinator.prepareVideo(conversation,uri,selectedVideoRequest);
+    }
+    @Override public void videoSelected(String conversation,String requestId,LoomMessengerCoordinator.AttachmentRow video){
+        if(!requestId.equals(selectedVideoRequest)||!conversation.equals(selectedFileConversation))return;
+        if(video==null||chat==null||!supportsVideos(chat,conversation)||!fileAllowed){clearFileSelection();if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
+        videoPreparing=false;fileBusy=false;selectedFileName=video.displayName;selectedFileSize=video.sizeBytes;selectedVideoInfo=new ChatActivity.LoomVideoInfo(video.width,video.height,video.durationMillis,video.preview);
+        chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,"",selectedKind,null,null,selectedVideoInfo));
+        requestVideoDraftPreview(chat,conversation);
+    }
+    @Override public void requestVideoDraftPreview(ChatActivity screen,String conversation){if(supportsVideos(screen,conversation)&&fileAllowed&&!fileBusy&&selectedKind==ChatActivity.LoomAttachmentKind.VIDEO&&selectedVideoRequest!=null&&conversation.equals(selectedFileConversation))openVideo(screen,conversation,selectedVideoRequest,true);}
+    @Override public void requestVideoPreview(ChatActivity screen,String conversation,String messageId){if(!supportsVideos(screen,conversation)||messageId==null)return;if(messageId.startsWith("draft:")){downloadAttachment(screen,conversation,messageId);return;}LoomMessengerCoordinator.AttachmentRow row=latestAttachments.get(messageId);if(row==null||row.kind!=LoomMessengerCoordinator.AttachmentKind.VIDEO)return;openVideo(screen,conversation,messageId,false);}
+    private void openVideo(ChatActivity screen,String conversation,String rowId,boolean draft){
+        if(!supportsVideos(screen,conversation)||coordinator==null||voiceDraft.active(conversation))return;closeVideoViewer();if(undrainedVideoPlayer!=null){fileMessage(io.loom.next.session.core.R.string.loom_file_failed);return;}long token=videoViewerGeneration;coordinator.requestVideo(conversation,rowId,token,draft);
+    }
+    @Override public void videoLoaded(String conversation,String rowId,long token,LoomMessengerCoordinator.AttachmentRow video,io.loom.next.session.VideoPreparation.Loaded loaded){
+        if(token!=videoViewerGeneration||chat==null||!supportsVideos(chat,conversation)||!fileAllowed){if(loaded!=null)loaded.close();return;}
+        if(video==null||loaded==null){if(loaded!=null)loaded.close();fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
+        boolean draft=rowId.equals(selectedVideoRequest)&&conversation.equals(selectedFileConversation);ChatActivity screen=chat;
+        ChatActivity.LoomVideoInfo info=new ChatActivity.LoomVideoInfo(video.width,video.height,video.durationMillis,video.preview);
+        try{
+            videoPlayer=new io.loom.next.session.VideoPlaybackSession(loaded,(state,position,duration,seek)->{if(token==videoViewerGeneration&&videoViewer!=null)videoViewer.showState(new org.telegram.ui.PhotoViewer.LoomVideoPlayback(org.telegram.ui.PhotoViewer.LoomVideoState.valueOf(state.name()),position,duration,seek,""));});
+            videoViewer=org.telegram.ui.PhotoViewer.createLoomVideoViewer(activity,null,info,video.displayName,draft?selectedVideoCaption:null,
+                draft?caption->{if(token==videoViewerGeneration&&rowId.equals(selectedVideoRequest))selectedVideoCaption=caption;}:null,
+                draft?()->{if(rowId.equals(selectedVideoRequest)&&screen==chat&&conversation.equals(selectedFileConversation))sendAttachment(screen,conversation,selectedVideoCaption);}:null,
+                draft?null:()->downloadAttachment(screen,conversation,rowId),new org.telegram.ui.PhotoViewer.LoomVideoPort(){
+                    @Override public void surfaceChanged(android.view.Surface surface){if(token==videoViewerGeneration&&videoPlayer!=null)videoPlayer.surfaceChanged(surface);}
+                    @Override public void togglePlayback(){if(token!=videoViewerGeneration||videoPlayer==null||!foreground)return;if(videoPlayer.state()==io.loom.next.session.VideoPlaybackSession.State.FAILED){closeVideoViewer();openVideo(screen,conversation,rowId,draft);}else videoPlayer.toggle();}
+                    @Override public void seekTo(float progress){if(token==videoViewerGeneration&&videoPlayer!=null&&foreground)videoPlayer.seek(progress);}
+                    @Override public void closed(){if(token==videoViewerGeneration){io.loom.next.session.VideoPlaybackSession old=videoPlayer;videoPlayer=null;videoViewer=null;if(old!=null&&!old.closeAndDrain())undrainedVideoPlayer=old;}}
+                });
+            videoViewer.getDialog().show();videoPlayer.startPreparation();
+        }catch(Exception|OutOfMemoryError failure){loaded.close();closeVideoViewer();fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
+    }
     private void closeMusicPicker(){
         musicPickerGeneration++;CancellationSignal signal=musicPickerSignal;musicPickerSignal=null;
         if(signal!=null)FILE_INFO_DEADLINES.execute(()->{try{signal.cancel();}catch(RuntimeException ignored){}});
@@ -671,7 +721,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(kind==ChatActivity.LoomAttachmentKind.MUSIC){requestMusicPicker(screen,conversation);return;}
         closeMusicPicker();pendingPickConversation=conversation;pendingPickKind=kind;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(kind==ChatActivity.LoomAttachmentKind.PHOTO?"image/*":"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            .setType(kind==ChatActivity.LoomAttachmentKind.PHOTO?"image/*":kind==ChatActivity.LoomAttachmentKind.VIDEO?"video/mp4":"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try{activity.startActivityForResult(intent,FILE_PICK_REQUEST);}
         catch(Exception e){pendingPickConversation=null;pendingPickKind=ChatActivity.LoomAttachmentKind.FILE;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
     }
@@ -744,18 +794,19 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         clearFileSelection();screen.setLoomAttachmentDraft(conversation,null);
     }
     @Override public void sendAttachment(ChatActivity screen,String conversation,String caption){
-        boolean photo=selectedKind==ChatActivity.LoomAttachmentKind.PHOTO;
+        boolean photo=selectedKind==ChatActivity.LoomAttachmentKind.PHOTO,video=selectedKind==ChatActivity.LoomAttachmentKind.VIDEO;
         if(!supportsAttachments(screen,conversation)||!foreground||!fileAllowed||fileBusy||!conversation.equals(selectedFileConversation)||
                 (selectedKind==ChatActivity.LoomAttachmentKind.MUSIC&&selectedMusicInfo==null)||
-                (photo?(selectedPhotoRequest==null||selectedPhotoPreview==null):selectedFile==null)){
+                (photo?(selectedPhotoRequest==null||selectedPhotoPreview==null):video?(selectedVideoRequest==null||selectedVideoInfo==null||!selectedVideoInfo.hasMetadata()):selectedFile==null)){
             if(screen==chat)screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_unavailable));return;
         }
+        if(video&&(caption==null||caption.isEmpty()))caption=selectedVideoCaption;
         if(caption!=null&&caption.length()>4096){
             screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_caption_limit));return;
         }
         fileBusy=true;
-        screen.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,true,activity.getString(io.loom.next.session.core.R.string.loom_file_transferring),selectedKind,selectedPhotoPreview,selectedMusicInfo));
-        if(photo)coordinator.sendPreparedPhoto(conversation,selectedPhotoRequest,caption);else if(selectedKind==ChatActivity.LoomAttachmentKind.MUSIC)coordinator.sendMusicAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption,(int)selectedMusicInfo.durationMillis);else coordinator.sendAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption);
+        screen.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,true,activity.getString(io.loom.next.session.core.R.string.loom_file_transferring),selectedKind,selectedPhotoPreview,selectedMusicInfo,selectedVideoInfo));
+        if(photo)coordinator.sendPreparedPhoto(conversation,selectedPhotoRequest,caption);else if(video){closeVideoViewer();coordinator.sendPreparedVideo(conversation,selectedVideoRequest,caption);}else if(selectedKind==ChatActivity.LoomAttachmentKind.MUSIC)coordinator.sendMusicAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption,(int)selectedMusicInfo.durationMillis);else coordinator.sendAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption);
     }
     @Override public void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error){
         if(!conversation.equals(selectedFileConversation))return;
@@ -764,7 +815,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(chat!=null&&conversation.equals(chat.loomConversationId())){
             chat.finishLoomAttachmentSend(conversation,accepted,error);
             if(clearSelection&&!accepted)chat.setLoomAttachmentDraft(conversation,null);
-            if(!accepted&&selectedFile!=null)chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,error,selectedKind,selectedPhotoPreview,selectedMusicInfo));
+            if(!accepted&&selectedFile!=null)chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,error,selectedKind,selectedPhotoPreview,selectedMusicInfo,selectedVideoInfo));
         }else if(!accepted)clearFileSelection();
     }
 
@@ -875,6 +926,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         pauseCallCapability();if(calls!=null){calls.close();calls=null;}callNeedsReview=false;awaitingCallMicGeneration=0;
     }
     @Override public void beforeEnrollmentChange(Runnable ready){
+        closeVideoViewer();if(undrainedVideoPlayer!=null){fileMessage(io.loom.next.session.core.R.string.loom_file_failed);return;}if(selectedVideoRequest!=null)clearFileSelection();
         voiceDraft.cancelAndThen(()->{
             LoomCallFacade facade=calls;
             if(facade==null){ready.run();return;}
@@ -1120,7 +1172,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(attachment.state==LoomMessengerCoordinator.AttachmentState.TRANSFERRING||attachment.state==LoomMessengerCoordinator.AttachmentState.UNAVAILABLE)return;
         pendingExportConversation=conversation;pendingExportMessage=messageId;
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE?"audio/mp4":attachment.kind==LoomMessengerCoordinator.AttachmentKind.PHOTO&&attachment.mime!=null?attachment.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            .setType(attachment.kind==LoomMessengerCoordinator.AttachmentKind.VIDEO?"video/mp4":attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE?"audio/mp4":attachment.kind==LoomMessengerCoordinator.AttachmentKind.PHOTO&&attachment.mime!=null?attachment.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try{activity.startActivityForResult(intent,FILE_EXPORT_REQUEST);}
         catch(Exception e){pendingExportConversation=null;pendingExportMessage=null;fileMessage(io.loom.next.session.core.R.string.loom_file_export_failed);}
     }
@@ -1153,7 +1205,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                     attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,ChatActivity.LoomAttachmentKind.FILE,null);
                 }else attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
                     ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,
-                    ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name()),m.attachment.preview);
+                    ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name()),m.attachment.preview,m.attachment.kind==LoomMessengerCoordinator.AttachmentKind.VIDEO?new ChatActivity.LoomVideoInfo(m.attachment.width,m.attachment.height,m.attachment.durationMillis,m.attachment.preview):null);
             }
             ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
             ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;
@@ -1164,6 +1216,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
     @Override public void clearSensitiveState(){
+        closeVideoViewer();
         closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;
         if(groups!=null)groups.pause();groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupProfileNeedsReopen=false;
         voiceDraft.cancelCurrent();awaitingVoicePermission=null;
@@ -1171,9 +1224,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
-    @Override public void resume(){foreground=true;if(calls!=null)calls.foreground();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
-    @Override public void pause(){foreground=false;closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;pauseCallCapability();voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){destroyed=true;foreground=false;closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;closeCallCapability();if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
+    @Override public void resume(){foreground=true;if(calls!=null)calls.foreground();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null)coordinator.start();if(deferredVideoConversation!=null){String conversation=deferredVideoConversation;Uri uri=deferredVideoUri;deferredVideoConversation=null;deferredVideoUri=null;selectedVideoDocument(conversation,uri);}if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void pause(){foreground=false;closeVideoViewer();if(selectedVideoRequest!=null&&(!fileBusy||videoPreparing)){String conversation=selectedFileConversation;clearFileSelection();if(chat!=null&&conversation!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);}closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;pauseCallCapability();voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
+    @Override public void destroy(){destroyed=true;foreground=false;closeVideoViewer();closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;closeCallCapability();if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){VoIPFragment active=calls==null?null:VoIPFragment.getLoomInstance();if(active!=null&&calls!=null){VoIPFragment.LoomCallSnapshot snap=active.getLoomCallSnapshot();if(snap!=null){if(snap.phase==VoIPFragment.LoomCallPhase.INCOMING)calls.reject(snap.generation);else calls.end(snap.generation);return true;}}if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 

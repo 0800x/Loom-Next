@@ -3,8 +3,6 @@ package io.loom.next.session;
 
 import io.loom.next.auth.*;
 import io.loom.next.dtn.DtnWire;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.*;
 
 /** No direct store, networking gateway, UI, or radio linkage. Integration must hold the real
@@ -71,9 +69,11 @@ public final class LegacyDtnBridge {
      * unknown/changed pin or absent conversation must remain unaccepted. No synthetic node event. */
     public static final class VerifiedIncoming {
         public final String senderAddress,conversationId,untrustedClientId,envelopeDigest,replyToMessageId;
-        private final String ciphertext,plaintext;
-        private VerifiedIncoming(LegacyCapsuleCodec.Capsule c,String localConversation,String digest,String text){senderAddress=c.senderAddress;conversationId=localConversation;untrustedClientId=c.clientId;envelopeDigest=digest;replyToMessageId=c.replyToMessageId;ciphertext=c.ciphertext;plaintext=text;}
-        public String exactCiphertext(){return ciphertext;}public String verifiedPlaintext(){return plaintext;}
+        private final DirectMessageCodec.VerifiedEnvelope proof;
+        private VerifiedIncoming(LegacyCapsuleCodec.Capsule c,String localConversation,DirectMessageCodec.VerifiedEnvelope proof){senderAddress=c.senderAddress;conversationId=localConversation;untrustedClientId=c.clientId;envelopeDigest=proof.digest;replyToMessageId=c.replyToMessageId;this.proof=proof;}
+        public String exactCiphertext(){return proof.exactCiphertext();}public String verifiedPlaintext(){return proof.verifiedPlaintext();}
+        /** Unforgeable-in-process native crypto proof, independent of untrusted capsule identifiers. */
+        public DirectMessageCodec.VerifiedEnvelope verification(){return proof;}
         @Override public String toString(){return "VerifiedLegacyIncoming[opaque]";}
     }
     /** Recipient intake independently verifies actual Direct-v1 signature and local decrypt. No
@@ -89,6 +89,6 @@ public final class LegacyDtnBridge {
         // Original same-node server creates distinct conversation IDs per participant. Source capsule
         // conversation ID is unsigned; deliberately never use it to pick a receiver conversation.
         if(!senderPin.address.equals(capsule.senderAddress))throw new SecurityException("Legacy capsule routing mismatch");DirectMessageCodec.Header h=DirectMessageCodec.inspect(capsule.ciphertext);if(!senderPin.identityId.equals(h.senderIdentityId))throw new SecurityException("Legacy sender identity mismatch");VerifiedDevice sender=senderVerified.requireDevice(h.senderDeviceId);
-        String plaintext=DirectMessageCodec.decrypt(capsule.ciphertext,senderPin.address,sender,local,agreementSeed,senderPin.identityId,capsule.replyToMessageId);byte[] digest=MessageDigest.getInstance("SHA-256").digest(capsule.ciphertext.getBytes(StandardCharsets.UTF_8));return new VerifiedIncoming(capsule,knownConversation,org.bouncycastle.util.encoders.Hex.toHexString(digest),plaintext);
+        DirectMessageCodec.VerifiedEnvelope proof=DirectMessageCodec.decryptVerified(capsule.ciphertext,senderPin.address,sender,local,agreementSeed,senderPin.identityId,capsule.replyToMessageId);return new VerifiedIncoming(capsule,knownConversation,proof);
     }
 }

@@ -47,11 +47,18 @@ jobs:
         run: |
           set -o pipefail
           bash scripts/with-staging-node.sh .staging-upstream ./gradlew -p loom-android :app:testDebugUnitTest --tests 'io.loom.next.session.RealNodeIntegrationTest' --no-daemon --rerun-tasks --stacktrace | tee real-node-test.log
+      - name: Test actual regular video on a fresh isolated Node
+        run: |
+          set -o pipefail
+          cp -a loom-android/app/build/test-results/testDebugUnitTest real-node-core-junit
+          bash scripts/with-staging-node.sh .staging-upstream ./gradlew -p loom-android :app:testDebugUnitTest --tests 'io.loom.next.session.RealNodeVideoIntegrationTest' --no-daemon --rerun-tasks --stacktrace | tee real-node-video-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: real-node-test-reports-${{ matrix.node-version }}
           path: |
             real-node-test.log
+            real-node-core-junit/
+            real-node-video-test.log
             loom-android/app/build/test-results/testDebugUnitTest/
             loom-android/app/build/reports/tests/testDebugUnitTest/

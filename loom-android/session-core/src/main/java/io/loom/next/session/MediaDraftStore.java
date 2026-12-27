@@ -35,7 +35,7 @@ final class MediaDraftStore {
 
     static final class Draft {
         final String id,conversation,name,caption,sha256,content,mime;
-        final boolean photo,voice,music;
+        final boolean photo,voice,music,video;
         final int durationMillis;
         final double[] waveform;
         final int width,height;
@@ -46,13 +46,13 @@ final class MediaDraftStore {
         Draft(JSONObject record)throws Exception{
             id=record.getString("id");conversation=record.getString("conversation");
             name=record.getString("name");caption=record.getString("caption");
-            String kind=record.optString("kind","file");photo="image".equals(kind);voice="audio".equals(kind);music="music".equals(kind);
-            if(!photo&&!voice&&!music&&!"file".equals(kind))throw new SecurityException("Unknown stored media kind");
-            mime=photo?record.getString("mime"):null;width=photo?record.getInt("width"):0;height=photo?record.getInt("height"):0;
+            String kind=record.optString("kind","file");photo="image".equals(kind);voice="audio".equals(kind);music="music".equals(kind);video="video".equals(kind);
+            if(!photo&&!voice&&!music&&!video&&!"file".equals(kind))throw new SecurityException("Unknown stored media kind");
+            mime=photo?record.getString("mime"):null;width=photo||video?record.getInt("width"):0;height=photo||video?record.getInt("height"):0;
             if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION))throw new SecurityException("Invalid normalized photo draft");
             clearBytes=record.getInt("clearBytes");sha256=record.getString("sha256");
-            durationMillis=voice||music?record.getInt("durationMs"):0;waveform=voice||music?readWaveform(record.getJSONArray("waveform")):new double[0];
-            if(voice)VerifiedFileAttachment.requireVoiceInfo(clearBytes,durationMillis,waveform);else if(music)VerifiedFileAttachment.requireMusicInfo(clearBytes,durationMillis,waveform);
+            durationMillis=voice||music||video?record.getInt("durationMs"):0;waveform=voice||music?readWaveform(record.getJSONArray("waveform")):new double[0];
+            if(voice)VerifiedFileAttachment.requireVoiceInfo(clearBytes,durationMillis,waveform);else if(music)VerifiedFileAttachment.requireMusicInfo(clearBytes,durationMillis,waveform);else if(video)VerifiedFileAttachment.requireVideoInfo(clearBytes,width,height,durationMillis);
             createdAt=record.getLong("createdAt");failed=record.optBoolean("failed",false);
             content=record.isNull("content")?null:record.getString("content");
             sealMetadata=new JSONObject(record.getJSONObject("sealed").toString());
@@ -88,11 +88,11 @@ final class MediaDraftStore {
     }
     private JSONObject read()throws Exception{
         byte[] raw=vault.load();
-        if(raw==null)return new JSONObject().put("v",3).put("node",node).put("account",account)
+        if(raw==null)return new JSONObject().put("v",4).put("node",node).put("account",account)
             .put("device",device).put("identity",identity).put("drafts",new JSONObject());
         try{
             JSONObject root=new JSONObject(new String(raw,StandardCharsets.UTF_8));
-            if((root.getInt("v")!=1&&root.getInt("v")!=2&&root.getInt("v")!=3)||!node.equals(root.getString("node"))||!account.equals(root.getString("account"))
+            if((root.getInt("v")!=1&&root.getInt("v")!=2&&root.getInt("v")!=3&&root.getInt("v")!=4)||!node.equals(root.getString("node"))||!account.equals(root.getString("account"))
                ||!device.equals(root.getString("device"))||!identity.equals(root.getString("identity")))
                 throw new SecurityException("Media draft belongs to another account/device");
             JSONObject drafts=root.getJSONObject("drafts");
@@ -101,7 +101,7 @@ final class MediaDraftStore {
         }finally{Arrays.fill(raw,(byte)0);}
     }
     private void save(JSONObject root)throws Exception{
-        root.put("v",3);byte[] raw=root.toString().getBytes(StandardCharsets.UTF_8);
+        root.put("v",4);byte[] raw=root.toString().getBytes(StandardCharsets.UTF_8);
         try{
             if(raw.length>MAX_VAULT)throw new IOException("Media draft vault is full");
             vault.save(raw);
@@ -125,24 +125,28 @@ final class MediaDraftStore {
     }
     void stageVoice(String id,String conversation,String name,int clearBytes,byte[] encrypted,JSONObject metadata,int durationMillis,double[] waveform)throws Exception{
         if(waveform==null)throw new IllegalArgumentException("Voice metadata required");
-        stage(id,conversation,name,"",clearBytes,encrypted,metadata,null,0,0,durationMillis,waveform.clone(),false);
+        stage(id,conversation,name,"",clearBytes,encrypted,metadata,null,0,0,durationMillis,waveform.clone(),false,false);
     }
     void stageMusic(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,int durationMillis)throws Exception{
-        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,0,0,durationMillis,new double[0],true);
+        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,0,0,durationMillis,new double[0],true,false);
+    }
+    void stageVideo(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,int width,int height,int durationMillis)throws Exception{
+        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,width,height,durationMillis,new double[0],false,true);
     }
     void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata)throws Exception{
         stage(id,conversation,name,caption,clearBytes,encrypted,metadata,null,0,0);
     }
     void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height)throws Exception{
-        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,mime,width,height,0,new double[0],false);
+        stage(id,conversation,name,caption,clearBytes,encrypted,metadata,mime,width,height,0,new double[0],false,false);
     }
-    private void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height,int durationMillis,double[] waveform,boolean music)throws Exception{
-        boolean photo=mime!=null,voice=durationMillis!=0&&!music;
-        if(music){if(photo||waveform.length!=0)throw new IllegalArgumentException("Invalid music draft");VerifiedFileAttachment.requireMusicInfo(clearBytes,durationMillis,waveform);}
+    private void stage(String id,String conversation,String name,String caption,int clearBytes,byte[] encrypted,JSONObject metadata,String mime,int width,int height,int durationMillis,double[] waveform,boolean music,boolean video)throws Exception{
+        boolean photo=mime!=null,voice=durationMillis!=0&&!music&&!video;
+        if(video){if(photo||music||waveform.length!=0)throw new IllegalArgumentException("Invalid video draft");VerifiedFileAttachment.requireVideoInfo(clearBytes,width,height,durationMillis);}
+        else if(music){if(photo||waveform.length!=0)throw new IllegalArgumentException("Invalid music draft");VerifiedFileAttachment.requireMusicInfo(clearBytes,durationMillis,waveform);}
         else if(voice){if(photo||!caption.isEmpty())throw new IllegalArgumentException("Invalid voice draft");VerifiedFileAttachment.requireVoiceInfo(clearBytes,durationMillis,waveform);}
         else if(waveform.length!=0)throw new IllegalArgumentException("Unexpected voice metadata");
-        String kind=photo?"image":voice?"audio":music?"music":"file";
-        if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION)||!photo&&(width!=0||height!=0))
+        String kind=photo?"image":voice?"audio":music?"music":video?"video":"file";
+        if(photo&&(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)||width<1||height<1||width>PhotoPreparation.MAX_SEND_DIMENSION||height>PhotoPreparation.MAX_SEND_DIMENSION)||!photo&&!video&&(width!=0||height!=0))
             throw new IllegalArgumentException("Invalid photo draft metadata");
         checkDraft(conversation,name,caption,clearBytes,encrypted,metadata);id(id);
         synchronized(LOCK){
@@ -178,7 +182,7 @@ final class MediaDraftStore {
                     try{actual=read().getJSONObject("drafts").optJSONObject(id);}
                     catch(Exception unreadable){throw new UncertainStage();}
                     if(actual==null)throw failure;
-                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes")||!kind.equals(actual.optString("kind","file"))||photo&&(!mime.equals(actual.optString("mime"))||width!=actual.optInt("width")||height!=actual.optInt("height"))||(voice||music)&&(durationMillis!=actual.optInt("durationMs")||!Arrays.equals(waveform,readWaveform(actual.getJSONArray("waveform")))))
+                    if(!conversation.equals(actual.getString("conversation"))||!digest.equals(actual.getString("sha256"))||clearBytes!=actual.getInt("clearBytes")||!kind.equals(actual.optString("kind","file"))||photo&&(!mime.equals(actual.optString("mime"))||width!=actual.optInt("width")||height!=actual.optInt("height"))||(voice||music)&&(durationMillis!=actual.optInt("durationMs")||!Arrays.equals(waveform,readWaveform(actual.getJSONArray("waveform"))))||video&&(width!=actual.optInt("width")||height!=actual.optInt("height")||durationMillis!=actual.optInt("durationMs")))
                         throw new SecurityException("Uncertain draft record differs");
                     committed=true;
                 }

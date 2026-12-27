@@ -1,0 +1,5 @@
+pluginManagement { repositories { google(); gradlePluginPortal(); mavenCentral() }; plugins { id 'com.android.library' version '9.5.2' } }
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+rootProject.name='LoomDtnCompositionEngineering'
+def modules=['node-transport','node-identity','device-auth','session-core','dtn-core','dtn-custody','dtn-aware','dtn-direct','dtn-ble','dtn-coordinator']
+modules.each { name -> include(":$name"); project(":$name").projectDir=file("../$name") }

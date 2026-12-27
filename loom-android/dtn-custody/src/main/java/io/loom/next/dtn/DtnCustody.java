@@ -178,6 +178,44 @@ public final class DtnCustody implements AutoCloseable {
     public List<Prepared> preparedTransfers(int limit)throws Exception{check();if(limit<1||limit>MAX_PAGE)throw bad();if(number("SELECT COUNT(*) FROM packets p LEFT JOIN transfers t ON t.tk=p.pending AND t.pk=p.pk AND t.state=0 WHERE p.pending IS NOT NULL AND t.tk IS NULL",null)!=0)throw new Conflict();List<Prepared> result=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT "+TRANSFER_COLS+" FROM transfers WHERE state=0 ORDER BY prepared,tk LIMIT ?",new String[]{Integer.toString(limit)})){while(c.moveToNext()){Prepared t=transferRow(c);validatePrepared(requirePacket(t.packetKey),t);result.add(t);}}return Collections.unmodifiableList(result);}
     /** Return only eligible packet snapshots. No new planning while an exact prepared transfer exists. */
     public List<Packet> eligible(long now,int limit)throws Exception{check();time(now);if(limit<1||limit>MAX_PAGE)throw bad();List<Packet> result=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT "+PACKET_COLS+" FROM packets WHERE state=0 AND pending IS NULL AND expires>? AND next_attempt<=? AND copies>1 AND hops<hop_limit ORDER BY priority DESC,next_attempt,stored,pk LIMIT ?",new String[]{Long.toString(now),Long.toString(now),Integer.toString(limit)})){while(c.moveToNext()){Packet p=packetRow(c);if(p.eligible(now)&&pendingFor(p)==null)result.add(p);}}return Collections.unmodifiableList(result);}
+    /** Exact authenticated peer-specific pending reservations, avoiding starvation by unrelated peers. */
+    public List<Prepared> preparedForPeer(DtnNearbySession link,long now,int limit)throws Exception{
+        check();time(now);if(limit<1||limit>MAX_PAGE)throw bad();String op=opportunity(link,true),peer=index("peer",op);
+        if(number("SELECT COUNT(*) FROM packets p LEFT JOIN transfers t ON t.tk=p.pending AND t.pk=p.pk AND t.state=0 WHERE p.pending IS NOT NULL AND t.tk IS NULL",null)!=0)throw new Conflict();
+        List<Prepared> result=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT "+TRANSFER_COLS+" FROM transfers WHERE state=0 AND peer=? ORDER BY prepared,tk LIMIT ?",new String[]{peer,Integer.toString(MAX_TRANSFERS)})){
+            while(c.moveToNext()&&result.size()<limit){Prepared t=transferRow(c);Packet p=requirePacket(t.packetKey);validatePrepared(p,t);
+                if(!t.opportunityId.equals(op))throw new Conflict();if(p.expiresAtMillis>now&&p.nextAttemptAtMillis<=now)result.add(t);
+            }
+        }return Collections.unmodifiableList(result);
+    }
+    /** Bounded full eligible scan validates authenticated ledger and skips
+     * accepted same-peer rows and actual frames too large for protected link. */
+    public List<Packet> eligibleForPeer(DtnNearbySession link,long now,int limit)throws Exception{
+        check();time(now);if(limit<1||limit>MAX_PAGE)throw bad();String peer=index("peer",opportunity(link,true));List<Packet> result=new ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT "+PACKET_COLS+" FROM packets WHERE state=0 AND pending IS NULL AND expires>? AND next_attempt<=? AND copies>1 AND hops<hop_limit ORDER BY priority DESC,next_attempt,stored,pk LIMIT ?",new String[]{Long.toString(now),Long.toString(now),Integer.toString(MAX_PACKETS)})){
+            while(c.moveToNext()&&result.size()<limit){Packet p=packetRow(c);if(!p.eligible(now)||pendingFor(p)!=null||acceptedPeer(p,peer))continue;
+                int grant=p.copiesRemaining/2;byte[] outer=DtnWire.encodeOuter(p.outer.nextHop(grant)),frame=null;try{
+                    // Size projection only, same UUID length as actual prepare; never persisted or sent.
+                    frame=DtnWire.encodeFrame(new DtnWire.Transfer("dtn_tx_00000000000000000000000000000000",outer,null));if(fitsLink(frame))result.add(p);
+                }finally{Arrays.fill(outer,(byte)0);if(frame!=null)Arrays.fill(frame,(byte)0);}
+            }
+        }return Collections.unmodifiableList(result);
+    }
+    /** Non-sensitive authenticated status projection. Copy/packet counts are
+     * custody only; no addresses, packet IDs or delivery claim. */
+    public static final class Summary {
+        public final int queued,prepared,expired,cancelled,localOutbound,carriedReplica,queuedCopies;
+        private Summary(int q,int p,int e,int c,int l,int r,int copies){queued=q;prepared=p;expired=e;cancelled=c;localOutbound=l;carriedReplica=r;queuedCopies=copies;}
+    }
+    public Summary summary()throws Exception{
+        check();int queued=0,prepared=0,expired=0,cancelled=0,local=0,carried=0,copies=0,rows=0;
+        try(Cursor c=db.rawQuery("SELECT "+PACKET_COLS+" FROM packets ORDER BY pk LIMIT ?",new String[]{Integer.toString(MAX_PACKETS+1)})){
+            while(c.moveToNext()){if(++rows>MAX_PACKETS)throw unavailable();Packet p=packetRow(c);Prepared t=pendingFor(p);if(t!=null)prepared++;
+                if(p.state==State.QUEUED){queued++;copies+=p.copiesRemaining;if(p.origin==Origin.LOCAL_OUTBOUND)local++;else carried++;}
+                else if(p.state==State.EXPIRED)expired++;else if(p.state==State.CANCELLED_LOCAL)cancelled++;
+            }
+        }return new Summary(queued,prepared,expired,cancelled,local,carried,copies);
+    }
     /** Only this method authorizes same-process actual protected send. ACK is rejected unless this
      * exact prepared frame was emitted through the actual authenticated link instance. */
     public byte[] protectPrepared(Prepared supplied,DtnNearbySession link,long now)throws Exception{

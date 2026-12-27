@@ -1863,6 +1863,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private int loomBubbleType = MessageDrawable.TYPE_TEXT;
     private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
     private Bitmap loomPhotoBitmap;
+    private Runnable loomVideoAction;
+    private org.telegram.ui.ChatActivity.LoomVideoInfo loomVideoInfo;
+    private MediaActionDrawable loomVideoPlayIcon;
+    private final Paint loomVideoOverlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint loomVideoTimePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private org.telegram.ui.ChatActivity.LoomAudioRow loomAudio;
     private MediaActionDrawable loomAudioIcon;
     private SeekBarWaveform loomAudioWaveform;
@@ -1927,6 +1932,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomAudioSeeking = false;
         loomAudioSeekRect.setEmpty();
         loomAudioPlayRect.setEmpty();
+        loomVideoAction = null;
+        loomVideoInfo = null;
         loomPhotoBitmap = null;
         loomPhotoAction = null;
         loomPhotoWidth = loomPhotoHeight = 0;
@@ -1979,7 +1986,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     /** Verified local bitmap is exposed only when the host enables its authenticated photo path. */
     /** Read-only presentation evidence; never returns photo bytes or a capability. */
     public boolean hasLoomPhotoPreview() {
-        return loomPresentation && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap);
+        return loomPresentation && loomAttachment != null && loomAttachment.kind == org.telegram.ui.ChatActivity.LoomAttachmentKind.PHOTO
+                && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap);
     }
 
     public void setLoomPhotoAction(Runnable onPhoto, boolean photoSupported) {
@@ -1999,6 +2007,29 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             requestLayout();
             invalidate();
         }
+    }
+
+    public boolean hasLoomVideoPreview() {
+        return loomPresentation && loomVideoInfo != null && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomPhotoBitmap);
+    }
+    public void setLoomVideoAction(Runnable onVideo, boolean videoSupported) {
+        if (!loomPresentation) throw new IllegalStateException("Loom presentation only");
+        if (loomAttachment == null || loomAttachment.kind != org.telegram.ui.ChatActivity.LoomAttachmentKind.VIDEO) return;
+        loomVideoInfo = loomAttachment.video;
+        loomVideoAction = videoSupported ? onVideo : null;
+        loomPhotoBitmap = videoSupported && loomVideoInfo != null && org.telegram.ui.ChatActivity.validLoomPhotoPreview(loomVideoInfo.cover)
+                ? loomVideoInfo.cover : null;
+        loomAttachmentIcon = loomPhotoBitmap == null ? getContext().getDrawable(R.drawable.msg_video).mutate() : null;
+        if (loomVideoPlayIcon == null) {
+            loomVideoPlayIcon = new MediaActionDrawable();
+            loomVideoPlayIcon.setColor(Color.WHITE);
+            loomVideoPlayIcon.setIcon(MediaActionDrawable.ICON_PLAY, false);
+        }
+        if (loomVideoAction != null) {
+            setOnClickListener(v -> { if (loomVideoAction != null) loomVideoAction.run(); });
+            setFocusable(true);
+        } else { setOnClickListener(null); setClickable(false); }
+        updateLoomCellDescription(); requestLayout(); invalidate();
     }
 
     /** Actual Telegram audio icon and waveform, driven only by the authenticated local player. */
@@ -2090,6 +2121,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 ? R.string.AccActionPause : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING ? R.string.Loading
                 : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.FAILED ? R.string.Retry : R.string.AccActionPlay)) + ". ";
         String photoAction = loomPhotoAction == null ? "" : LocaleController.getString(R.string.Open) + ". ";
+        if (loomVideoInfo != null) photoAction += LocaleController.getString(R.string.AttachVideo)
+                + (loomVideoInfo.duration().isEmpty() ? "" : " · " + loomVideoInfo.duration())
+                + (loomVideoAction == null ? ". " : " · " + LocaleController.getString(R.string.Open) + ". ");
         CharSequence sender = getLoomSenderLabel();
         setContentDescription((sender.length() == 0 ? "" : sender + ". ") + quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + audio + loomText
                 + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
@@ -2189,7 +2223,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         int iconWidth = loomAttachment == null || photo ? 0 : dp(34);
         int available = Math.max(1, Math.min(width - dp(16), Math.round(width * .78f)) - dp(36) - iconWidth);
         String content = loomAttachment == null || photo ? loomText
-                : loomAttachmentDisplay + (loomPhotoAction == null ? "" : "\n" + LocaleController.getString(R.string.Open))
+                : loomAttachmentDisplay + (loomPhotoAction == null && loomVideoAction == null ? "" : "\n" + LocaleController.getString(R.string.Open))
                 + (loomText.isEmpty() ? "" : "\n" + loomText);
         loomPhotoWidth = loomPhotoHeight = 0;
         if (photo) {
@@ -2322,6 +2356,26 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             canvas.clipPath(loomPhotoClip);
             canvas.drawBitmap(loomPhotoBitmap, null, loomPhotoRect, loomPhotoPaint);
             canvas.restore();
+            if (loomVideoInfo != null) {
+                if (loomVideoAction != null && loomVideoPlayIcon != null && loomPhotoWidth >= dp(32) && loomPhotoHeight >= dp(32)) {
+                    int radius = Math.min(dp(23), Math.min(loomPhotoWidth, loomPhotoHeight) / 2);
+                    int cx = Math.round(loomPhotoRect.centerX()), cy = Math.round(loomPhotoRect.centerY());
+                    loomVideoOverlayPaint.setColor(0x88000000);
+                    canvas.drawCircle(cx, cy, radius, loomVideoOverlayPaint);
+                    loomVideoPlayIcon.setBounds(cx-radius, cy-radius, cx+radius, cy+radius);
+                    loomVideoPlayIcon.draw(canvas);
+                }
+                String duration = loomVideoInfo.duration();
+                if (!duration.isEmpty() && loomPhotoWidth >= dp(60) && loomPhotoHeight >= dp(29)) {
+                    loomVideoTimePaint.set(loomMetaPaint);
+                    loomVideoTimePaint.setColor(Color.WHITE);
+                    float durationWidth = loomVideoTimePaint.measureText(duration);
+                    loomVideoOverlayPaint.setColor(0x99000000);
+                    canvas.drawRoundRect(loomPhotoRect.left + dp(5), loomPhotoRect.top + dp(5),
+                            loomPhotoRect.left + dp(15) + durationWidth, loomPhotoRect.top + dp(24), dp(5), dp(5), loomVideoOverlayPaint);
+                    canvas.drawText(duration, loomPhotoRect.left + dp(10), loomPhotoRect.top + dp(19), loomVideoTimePaint);
+                }
+            }
             textTop += loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6));
         } else loomPhotoRect.setEmpty();
         if (loomAudio != null && loomAudioIcon != null && loomAudioWaveform != null) {

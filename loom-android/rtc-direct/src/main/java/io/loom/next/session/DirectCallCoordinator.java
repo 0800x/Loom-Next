@@ -364,6 +364,32 @@ public final class DirectCallCoordinator implements AutoCloseable {
         try{await(call.peer.remoteVideoSink(sink));}catch(Exception e){if(current(call))emit(call,call.phase,Failure.MEDIA);}
     });}
     private void rememberFinished(String id){if(recentlyFinished.size()>=128)recentlyFinished.remove(recentlyFinished.iterator().next());recentlyFinished.add(id);}
+    /** The original Node serializes received WSS frames through an async
+     * per-connection queue and drops queued work when that connection closes.
+     * Client send/flush is not a server processing acknowledgment. Keep this
+     * authenticated socket open for a bounded grace period. For pending incoming
+     * reject, also observe the actual pending offer disappear, without claiming
+     * it was delivered to the remote peer or that our reject alone caused it. */
+    private void settleTerminal(Active call,DirectCallSignalApi.Kind kind)throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1800);
+        boolean pendingReject=kind==DirectCallSignalApi.Kind.REJECT;
+        while(call.socket.connected()&&System.nanoTime()<deadline){
+            call.lease.requireCurrent();
+            if(pendingReject){
+                boolean present=false;for(DirectCallSignalApi.PendingCall p:call.api.pendingCalls()){
+                    if(call.id.equals(p.callId)){call.api.verify(call.binding,p);present=true;break;}
+                }
+                // Do not immediately close even when pending state disappears:
+                // the server removes it before asynchronous target routing.
+                if(!present)pendingReject=false;
+            }
+            // Drain incoming observations, never apply them to retired media
+            // state. An error for the terminal operation is not success.
+            DirectCallSignalApi.Frame frame=call.socket.poll(100);
+            if(frame!=null&&frame.rejected!=null&&call.id.equals(frame.rejected.callId))
+                throw new IOException("Terminal signaling rejected");
+        }
+    }
     private void finish(Active call,Failure reason,boolean sendTerminal){
         if(active!=call)return;
         Failure requested=call.requestedEnd.get();if(requested!=null)reason=requested;
@@ -377,7 +403,8 @@ public final class DirectCallCoordinator implements AutoCloseable {
         }catch(Exception e){call.cleanupUnconfirmed=true;emit(call,Phase.FAILED,Failure.CLEANUP_INCOMPLETE);return;}
         if(sendTerminal&&call.socket!=null&&call.socket.connected()&&call.binding!=null&&call.lease!=null){
             try{call.lease.requireCurrent();DirectCallSignalApi.Kind kind=call.incoming&&!call.accepted&&reason==Failure.DECLINED?DirectCallSignalApi.Kind.REJECT:DirectCallSignalApi.Kind.END;
-                call.socket.send(call.binding,DirectCallSignalApi.Outgoing.control(kind,call.id,nextSequence(call),null,null));call.socket.flushOutbound(1500);call.socket.closeGracefully(1500);
+                call.socket.send(call.binding,DirectCallSignalApi.Outgoing.control(kind,call.id,nextSequence(call),null,null));call.socket.flushOutbound(1500);
+                settleTerminal(call,kind);call.socket.closeGracefully(1500);
             }catch(Exception ignored){/* no remote receipt claim */}
         }
         try{if(call.api!=null){call.api.close();call.api=null;}if(call.lease!=null){call.lease.close();call.lease=null;}}

@@ -1,0 +1,18 @@
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.dtn.coordinator'
+    compileSdk 36
+    defaultConfig { minSdk 29; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError true }
+}
+dependencies {
+    api project(':dtn-custody')
+    api project(':dtn-aware')
+    implementation project(':dtn-direct')
+    implementation project(':dtn-ble')
+    implementation project(':session-core')
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+}

@@ -32,27 +32,28 @@ public class EncryptedChatStoreTest {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         String ns="test-"+UUID.randomUUID().toString().replace("-","");
         KeystoreVault vault=new KeystoreVault(context,ns,"chat-store-test",4*1024*1024);
-        AccountApi.Session session=session();
+        ReplyFixture f=new ReplyFixture();AccountApi.Session session=f.session;
         EncryptedChatStore s=new EncryptedChatStore(vault,session);
-        String peer="@bob:node.example:8443",conv="conv-test";
-        s.pin(peer,"peer-identity","peer-key",session.nodeId);s.conversation(conv,peer,"Bob");
-        try{s.pin(peer,"unexpected-key","peer-key",session.nodeId);fail("Pin silently replaced");}catch(SecurityException expected){}
-        s.queue(conv,"client-own","opaque-own","signature-own","canonical message","set",null,100L);
+        String peer=f.peerAddress,conv=REPLY_CONVERSATION;f.setup(s);
+        try{s.pin(peer,"unexpected-key",AccountIdentity.fromEntropy(seed(3)).publicKey,session.nodeId);fail("Pin silently replaced");}catch(SecurityException expected){}
+        String ownCt=f.envelope(true,"canonical message",null),inCt=f.envelope(false,"verified incoming",null),collisionCt=f.envelope(false,"another incoming",null);
+        String ownSig=io.loom.next.auth.DirectMessageCodec.inspect(ownCt).signature,inSig=io.loom.next.auth.DirectMessageCodec.inspect(inCt).signature,collisionSig=io.loom.next.auth.DirectMessageCodec.inspect(collisionCt).signature;
+        s.queue(conv,"client-own",ownCt,ownSig,"canonical message","set",null,100L);
         s.stage("cursor1",Collections.singletonList(event("e1",conv)));
         EncryptedChatStore reopened=new EncryptedChatStore(new KeystoreVault(context,ns,"chat-store-test",4*1024*1024),session);
         assertEquals("cursor1",reopened.cursor());assertEquals(1,reopened.queued().size());
-        assertEquals("opaque-own",reopened.queued().get(0).getString("ciphertext"));
+        assertEquals(ownCt,reopened.queued().get(0).getString("ciphertext"));
         assertTrue(reopened.hasUnverified(conv));
-        assertTrue(reopened.receive("e1",conv,session.identityId,"client-own","msg-own","opaque-own","signature-own","canonical message",true,1,100L));
+        assertTrue(reopened.receive("e1",conv,session.identityId,"client-own",serverId(false,90),ownCt,ownSig,"canonical message",true,1,100L));
         assertEquals(0,reopened.queued().size());assertFalse(reopened.hasUnverified(conv));
         reopened.stage("cursor2",Collections.singletonList(event("e2",conv)));
-        assertTrue(reopened.receive("e2",conv,"peer-identity","client-in","msg-in","opaque-in","sig-in","verified incoming",false,2,200L));
+        assertTrue(reopened.receive("e2",conv,f.peer.identityId,"client-in",serverId(true,91),inCt,inSig,"verified incoming",false,2,200L));
         assertEquals(Collections.singletonList("client-in"),reopened.pendingAcks());
         reopened.acknowledge(Collections.singletonList("client-in"));
         reopened.stage("cursor3",Collections.singletonList(event("e3",conv)));
-        assertFalse(reopened.receive("e3",conv,"peer-identity","changed-client","msg-replay","opaque-in","sig-in","verified incoming",false,3,200L));
+        assertFalse(reopened.receive("e3",conv,f.peer.identityId,"changed-client",serverId(true,92),inCt,inSig,"verified incoming",false,3,200L));
         reopened.stage("cursor4",Collections.singletonList(event("e4",conv)));
-        assertTrue(reopened.receive("e4",conv,"peer-identity","client-collision","msg-collision","opaque-collision","sig-collision","another incoming",false,4,300L));
+        assertTrue(reopened.receive("e4",conv,f.peer.identityId,"client-collision",serverId(true,93),collisionCt,collisionSig,"another incoming",false,4,300L));
         assertEquals(Collections.singletonList("client-collision"),reopened.pendingAcks());
         JSONObject collision=event("e5",conv);collision.getJSONObject("payload").put("clientId","client-collision").put("serverOrder",5);
         reopened.stage("cursor5",Collections.singletonList(collision));assertTrue(reopened.pendingAcks().isEmpty());

@@ -367,6 +367,15 @@ public final class AccountEnrollment {
         try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){synchronized(LOCK){JSONObject r=enrolledRecord(false);AccountApi.Session s=sessionLocked(r);DeviceContext context=deviceContextLocked(r,s);
             EnrollmentMutationBarrier.Lease lease=null;try{EnrollmentMutationBarrier.Binding b=new EnrollmentMutationBarrier.Binding(origin,s);lease=mutation.downgrade(b);return new GroupDeviceContext(context,lease,b);}catch(RuntimeException|Error e){context.close();if(lease!=null)try{lease.close();}catch(IOException suppressed){e.addSuppressed(suppressed);}throw e;}}}
     }
+    /** Local DTN signing/custody lease. No token refresh or network access: the
+     * last verified enrolled publication and exact local device keys are used
+     * only for the generic mutually authenticated nearby link. Never enables
+     * network session, recipient or gateway delivery; pending local revocation
+     * still fails closed, and actual enrollment mutation cannot overlap. */
+    GroupDeviceContext openLocalDtnDeviceContext()throws IOException,GeneralSecurityException,JSONException{
+        try(EnrollmentMutationBarrier.Mutation mutation=barrier.mutate()){synchronized(LOCK){JSONObject r=enrolledRecord(false);AccountApi.Session s=api.restoreSession(r);DeviceContext context=deviceContextLocked(r,s);
+            EnrollmentMutationBarrier.Lease lease=null;try{EnrollmentMutationBarrier.Binding b=new EnrollmentMutationBarrier.Binding(origin,s);lease=mutation.downgrade(b);return new GroupDeviceContext(context,lease,b);}catch(RuntimeException|Error e){context.close();if(lease!=null)try{lease.close();}catch(IOException suppressed){e.addSuppressed(suppressed);}throw e;}}}
+    }
     /** Confirm exact Node selection and persist only while no old group worker can act. Existing
      * account/node mismatch remains a hard rejection. Callback writes selected endpoint only. */
     public interface NodeSelectionCommit {void persist()throws Exception;}

@@ -38,9 +38,21 @@ final class LoomFileTransfers {
         void exportResult(String conversation,String messageId,boolean accepted);
         void photoSelected(String conversation,String requestId,PhotoSelection selection);
         void photoPreview(String conversation,String messageId,Bitmap preview);
+        default void videoSelected(String conversation,String requestId,VideoSelection selection){}
+        default void videoLoaded(String conversation,String rowId,long token,VideoSelection selection,VideoPreparation.Loaded loaded){if(loaded!=null)loaded.close();}
         default void voiceLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis){if(source!=null)try{source.close();}catch(IOException ignored){}}
         default void audioLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis,boolean music){voiceLoaded(conversation,messageId,requestToken,source,durationMillis);}
         default void audioLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis,boolean music,MusicPreparation.Info info){audioLoaded(conversation,messageId,requestToken,source,durationMillis,music);}
+    }
+    static final class VideoSelection {
+        final String name;final int size;final VideoPreparation.Info info;final Bitmap preview;
+        VideoSelection(String name,int size,VideoPreparation.Info info,Bitmap preview){this.name=name;this.size=size;this.info=info;this.preview=preview;}
+    }
+    private static final class SelectedVideo implements AutoCloseable {
+        final Binding binding;final String conversation,requestId;final VideoSelection projection;private byte[] bytes;
+        SelectedVideo(Binding binding,String conversation,String requestId,VideoSelection projection,byte[] exact){this.binding=binding;this.conversation=conversation;this.requestId=requestId;this.projection=projection;this.bytes=exact;}
+        synchronized byte[] copy()throws IOException{if(bytes==null)throw new IOException("Video selection closed");return bytes.clone();}
+        @Override public synchronized void close(){if(bytes!=null){Arrays.fill(bytes,(byte)0);bytes=null;}}
     }
     static final class PhotoSelection {
         final String name,mime;final int size,width,height;final Bitmap preview;
@@ -96,6 +108,10 @@ final class LoomFileTransfers {
     private static final class PhotoRead {final String requestId;final Operation operation;PhotoRead(String requestId,Operation operation){this.requestId=requestId;this.operation=operation;}}
     private final AtomicReference<PhotoRead> photoRead=new AtomicReference<>();
     private final AtomicReference<SelectedPhoto> selectedPhoto=new AtomicReference<>();
+    private final PhotoSelectionGate requestedVideo=new PhotoSelectionGate();
+    private final AtomicReference<PhotoRead> videoRead=new AtomicReference<>();
+    private final AtomicReference<SelectedVideo> selectedVideo=new AtomicReference<>();
+    private final AtomicLong videoLoadToken=new AtomicLong(Long.MIN_VALUE);
     private final AtomicLong voiceLoadToken=new AtomicLong(Long.MIN_VALUE);
     private final AtomicReference<VoicePreparation.Prepared> pendingVoice=new AtomicReference<>();
     private final AtomicReference<PhotoCipherCache> photoCache=new AtomicReference<>();
@@ -121,11 +137,11 @@ final class LoomFileTransfers {
     }
     /** Activity recreation stops a local file operation; durably staged file
      * transfers can be resumed by the new controller for the same device. */
-    void close(){closed.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
+    void close(){closed.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();clearVideo();videoLoadToken.set(Long.MIN_VALUE);PhotoCipherCache cache=photoCache.getAndSet(null);if(cache!=null)cache.close();Operation op=localOperation.get();if(op!=null)op.cancel();}
     /** Explicit signout/recovery must not finish while old plaintext can still
      * be written. Fail without changing account credentials if provider won't stop. */
     void revokeAuthorization()throws IOException{
-        revoked.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();Operation op=localOperation.get();if(op!=null)op.cancel();
+        revoked.set(true);voiceLoadToken.set(Long.MIN_VALUE);clearPendingVoice();clearPhoto();clearVideo();videoLoadToken.set(Long.MIN_VALUE);Operation op=localOperation.get();if(op!=null)op.cancel();
         try{
             if(!EXPORT_BARRIER.cancelAndDrain(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
         }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("File export cancellation interrupted");}
@@ -140,13 +156,15 @@ final class LoomFileTransfers {
         }
     }
     private byte[] read(Uri source,long declared)throws IOException{return read(source,declared,null);}
-    private byte[] read(Uri source,long declared,String photoRequest)throws IOException{
+    private byte[] read(Uri source,long declared,String photoRequest)throws IOException{return read(source,declared,photoRequest,null);}
+    private byte[] read(Uri source,long declared,String photoRequest,String videoRequest)throws IOException{
         contentUri(source);
         if(declared>MediaCipher.MAX_CLEAR_BYTES)throw new IOException("Selected file exceeds supported size");
         int cap=MediaCipher.MAX_CLEAR_BYTES;byte[] buffer;try{buffer=new byte[cap];}catch(OutOfMemoryError exhausted){throw new IOException("Insufficient memory for selected file");}int length=0;
         Operation op=beginLocal();
         PhotoRead reading=photoRequest==null?null:new PhotoRead(photoRequest,op);
         if(reading!=null){photoRead.set(reading);if(!photoRequested(photoRequest))op.cancel();}
+        PhotoRead readingVideo=videoRequest==null?null:new PhotoRead(videoRequest,op);if(readingVideo!=null){videoRead.set(readingVideo);if(!videoRequested(videoRequest))op.cancel();}
         try(Operation ignored=op){
             op.check();ParcelFileDescriptor descriptor=app.getContentResolver().openFileDescriptor(source,"r",op.signal);
             if(descriptor==null)throw new IOException("File unavailable");
@@ -160,7 +178,7 @@ final class LoomFileTransfers {
                 op.check();if(length<1)throw new IOException("Empty file");
                 try{return Arrays.copyOf(buffer,length);}catch(OutOfMemoryError exhausted){throw new IOException("Insufficient memory for selected file");}
             }
-        }finally{if(reading!=null)photoRead.compareAndSet(reading,null);localOperation.compareAndSet(op,null);Arrays.fill(buffer,(byte)0);}
+        }finally{if(reading!=null)photoRead.compareAndSet(reading,null);if(readingVideo!=null)videoRead.compareAndSet(readingVideo,null);localOperation.compareAndSet(op,null);Arrays.fill(buffer,(byte)0);}
     }
     private void clearPhoto(){
         String oldRequest=requestedPhoto.clear();
@@ -239,6 +257,51 @@ final class LoomFileTransfers {
             else port.transferError(conversation);
         });
     }
+    private void clearVideo(){String old=requestedVideo.clear();cancelVideoRead(old);SelectedVideo slot=selectedVideo.getAndSet(null);if(slot!=null)slot.close();}
+    private void cancelVideoRead(String id){PhotoRead read=videoRead.get();if(id!=null&&read!=null&&id.equals(read.requestId))read.operation.cancel();}
+    boolean videoRequested(String id){return requestedVideo.matches(id)&&available();}
+    void reserveVideo(String id){if(id==null||id.isEmpty())throw new IllegalArgumentException("Video request required");clearVideo();if(available())requestedVideo.reserve(id);}
+    void cancelVideo(String id){if(requestedVideo.cancel(id)){cancelVideoRead(id);SelectedVideo slot=selectedVideo.get();if(slot!=null&&id.equals(slot.requestId)&&selectedVideo.compareAndSet(slot,null))slot.close();}}
+    void prepareVideo(Binding expected,String conversation,String requestId,Uri source){
+        if(!videoRequested(requestId))return;MEDIA.execute(()->{byte[] clear=null;Bitmap cover=null;boolean accepted=false;
+            try{requireActive();expected.require(enrollment.localSessionForCustody());if(!videoRequested(requestId))return;
+                clear=read(source,-1,null,requestId);VideoPreparation.Info info=VideoPreparation.validate(clear,0,0,0);cover=VideoPreparation.preview(clear,info);
+                requireActive();expected.require(enrollment.localSessionForCustody());if(!videoRequested(requestId))return;
+                VideoSelection projection=new VideoSelection("video.mp4",clear.length,info,cover);SelectedVideo slot=new SelectedVideo(expected,conversation,requestId,projection,clear);
+                if(!selectedVideo.compareAndSet(null,slot))throw new IOException("Video selection changed");clear=null;
+                if(!videoRequested(requestId)){if(selectedVideo.compareAndSet(slot,null))slot.close();return;}
+                accepted=true;cover=null;port.videoSelected(conversation,requestId,projection);
+            }catch(Exception|OutOfMemoryError ignored){}finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(cover!=null)cover.recycle();if(!accepted&&videoRequested(requestId)){cancelVideo(requestId);port.videoSelected(conversation,requestId,null);}}
+        });
+    }
+    void stagePreparedVideo(Binding expected,String conversation,String requestId,String caption){MEDIA.execute(()->{
+        byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED_CONSUMED;String id=UUID.randomUUID().toString();SelectedVideo slot=selectedVideo.get();
+        if(slot!=null&&requestId.equals(slot.requestId)&&requestedVideo.matches(requestId)&&selectedVideo.compareAndSet(slot,null)){requestedVideo.cancel(requestId);
+            try(SelectedVideo ignored=slot){requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);if(!expected.same(slot.binding)||!conversation.equals(slot.conversation))throw new SecurityException("Video scope changed");
+                clear=slot.copy();VideoPreparation.Info info=slot.projection.info;VideoPreparation.validate(clear,info.width,info.height,info.durationMillis);
+                MediaDraftStore store=new MediaDraftStore(app,local);try(MediaCipher.Sealed sealed=MediaCipher.encrypt(clear)){requireActive();expected.require(enrollment.localSessionForCustody());ciphertext=sealed.ciphertext();store.stageVideo(id,conversation,slot.projection.name,caption==null?"":caption,sealed.clearBytes(),ciphertext,sealed.exportVaultMetadata(),info.width,info.height,info.durationMillis);}result=StageResult.ACCEPTED;
+            }catch(MediaDraftStore.UncertainStage uncertain){result=StageResult.UNCERTAIN;}catch(Exception|OutOfMemoryError ignored){}
+        }if(clear!=null)Arrays.fill(clear,(byte)0);if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);
+        port.stageResult(conversation,result);if(result==StageResult.ACCEPTED){port.changed();drain(expected,id);}else if(result==StageResult.UNCERTAIN)port.changed();else port.transferError(conversation);
+    });}
+    void reserveVideoLoad(long token){videoLoadToken.set(token);}
+    void cancelVideoLoad(long token){videoLoadToken.compareAndSet(token,Long.MIN_VALUE);}
+    private void requireVideoLoad(long token)throws IOException{requireActive();if(videoLoadToken.get()!=token)throw new IOException("Video playback canceled");}
+    void loadDraftVideo(Binding expected,String conversation,String requestId,long token){MEDIA.execute(()->{byte[] clear=null;VideoPreparation.Loaded loaded=null;boolean delivered=false;
+        try{requireVideoLoad(token);expected.require(enrollment.localSessionForCustody());SelectedVideo slot=selectedVideo.get();if(slot==null||!videoRequested(requestId)||!requestId.equals(slot.requestId)||!conversation.equals(slot.conversation)||!expected.same(slot.binding))throw new SecurityException("Video selection unavailable");clear=slot.copy();VideoPreparation.Info info=slot.projection.info;loaded=VideoPreparation.loadAuthenticated(clear,info.width,info.height,info.durationMillis);requireVideoLoad(token);expected.require(enrollment.localSessionForCustody());if(!videoRequested(requestId)||selectedVideo.get()!=slot)throw new IOException("Video selection changed");port.videoLoaded(conversation,requestId,token,slot.projection,loaded);delivered=true;loaded=null;}
+        catch(Exception|OutOfMemoryError ignored){}finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(loaded!=null)loaded.close();if(!delivered)port.videoLoaded(conversation,requestId,token,null,null);}
+    });}
+    void loadMessageVideo(Binding expected,String conversation,String rowId,String authenticatedContent,long token){MEDIA.execute(()->{byte[] clear=null,encrypted=null;VideoPreparation.Loaded loaded=null;Bitmap cover=null;boolean delivered=false;
+        try{requireVideoLoad(token);expected.require(enrollment.localSessionForCustody());try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(authenticatedContent,node.authority)){
+            if(descriptor.kind()!=VerifiedFileAttachment.Kind.VIDEO)throw new SecurityException("Video descriptor required");PhotoCipherCache cache=photoCache.get();int size=descriptor.clearBytes()+MediaCipher.OVERHEAD_BYTES;
+            if(cache!=null)try{encrypted=cache.get(rowId,size);}catch(IOException ignored){}
+            if(encrypted!=null)try{clear=MediaCipher.decrypt(descriptor,encrypted);}catch(SecurityException bad){Arrays.fill(encrypted,(byte)0);encrypted=null;try{cache.remove(rowId);}catch(IOException ignored){}}
+            if(encrypted==null)try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed)){requireVideoLoad(token);expected.require(context.session);encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);}
+            requireVideoLoad(token);loaded=VideoPreparation.loadAuthenticated(clear,descriptor.width(),descriptor.height(),descriptor.durationMillis());cover=VideoPreparation.preview(clear,loaded.info);
+            requireVideoLoad(token);expected.require(enrollment.localSessionForCustody());if(cache!=null)try{cache.put(rowId,encrypted,size);}catch(IOException ignored){}
+            requireVideoLoad(token);expected.require(enrollment.localSessionForCustody());port.videoLoaded(conversation,rowId,token,new VideoSelection(descriptor.name(),descriptor.clearBytes(),loaded.info,cover),loaded);delivered=true;loaded=null;cover=null;
+        }}catch(Exception|OutOfMemoryError ignored){}finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(encrypted!=null)Arrays.fill(encrypted,(byte)0);if(loaded!=null)loaded.close();if(cover!=null)cover.recycle();if(!delivered)port.videoLoaded(conversation,rowId,token,null,null);}
+    });}
     /** Created once by the authorized current controller; delayed workers never
      * construct or reacquire a cache lease. */
     void attachPhotoCache(PhotoCipherCache cache){
@@ -421,7 +484,7 @@ final class LoomFileTransfers {
                             ciphertext=store.ciphertext(draft);
                             try(MediaCipher.Sealed sealed=MediaCipher.restoreFromVault(ciphertext,draft.vaultAuthenticatedSeal())){
                                 FileAttachmentApi.Receipt receipt=api.upload(draft.conversation,ciphertext,draft.clearBytes);
-                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):draft.voice?VerifiedFileAttachment.encodeVoice(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):draft.music?VerifiedFileAttachment.encodeMusic(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
+                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):draft.voice?VerifiedFileAttachment.encodeVoice(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):draft.music?VerifiedFileAttachment.encodeMusic(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):draft.video?VerifiedFileAttachment.encodeVideo(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.width,draft.height,draft.durationMillis):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
                                 // A closed Activity may have a successor; preserve
                                 // its confirmed receipt if the device remains enrolled.
                                 if(revoked.get())throw new SecurityException("File transfer authorization ended");
@@ -452,6 +515,7 @@ final class LoomFileTransfers {
                 if(descriptor.kind()==VerifiedFileAttachment.Kind.PHOTO)PhotoPreparation.validateAuthenticated(descriptor,clear);
                 else if(descriptor.kind()==VerifiedFileAttachment.Kind.VOICE)VoicePreparation.validateAuthenticated(clear,descriptor.durationMillis());
                 else if(descriptor.kind()==VerifiedFileAttachment.Kind.MUSIC)MusicPreparation.validate(clear,descriptor.durationMillis());
+                else if(descriptor.kind()==VerifiedFileAttachment.Kind.VIDEO)VideoPreparation.validate(clear,descriptor.width(),descriptor.height(),descriptor.durationMillis());
                 // Recheck local enrollment before touching user-selected
                 // plaintext destination and serialize with explicit signout.
                 expected.require(enrollment.localSessionForCustody());requireActive();

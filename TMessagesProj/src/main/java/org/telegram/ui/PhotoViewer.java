@@ -4209,6 +4209,276 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         return Instance != null;
     }
 
+    /** Actual platform player state; the view has no key, URI, bytes or playback engine. */
+    public enum LoomVideoState { LOADING, READY, PLAYING, PAUSED, ENDED, FAILED }
+    public static final class LoomVideoPlayback {
+        public final LoomVideoState state;
+        public final long positionMillis, durationMillis;
+        public final boolean canSeek;
+        public final CharSequence status;
+        public LoomVideoPlayback(LoomVideoState state, long positionMillis, long durationMillis, boolean canSeek, CharSequence status) {
+            if (state == null || positionMillis < 0 || durationMillis < 0 || durationMillis > 300000L || positionMillis > durationMillis
+                    || (durationMillis == 0 && state != LoomVideoState.LOADING && state != LoomVideoState.FAILED))
+                throw new IllegalArgumentException("Invalid actual video player snapshot");
+            this.state = state; this.positionMillis = positionMillis; this.durationMillis = durationMillis;
+            this.canSeek = canSeek && durationMillis > 0 && (state == LoomVideoState.READY || state == LoomVideoState.PLAYING
+                    || state == LoomVideoState.PAUSED || state == LoomVideoState.ENDED);
+            this.status = status == null ? "" : status.toString();
+        }
+    }
+    public interface LoomVideoPort {
+        /** Surface is borrowed, not owned; null means detach/pause. Never autoplay on attach. */
+        void surfaceChanged(Surface surface);
+        void togglePlayback();
+        void seekTo(float progress);
+        void closed();
+    }
+    /** Genuine original PhotoViewer ActionBar, AspectRatioFrameLayout, VideoPlayerSeekBar and SendButton.
+     * Original VideoPlayer/MediaController require account-backed URI/streaming state, so not constructed. */
+    public static LoomVideoViewer createLoomVideoViewer(Activity activity, Theme.ResourcesProvider resourcesProvider,
+            ChatActivity.LoomVideoInfo video, CharSequence name, String initialCaption,
+            java.util.function.Consumer<String> captionChanged, Runnable send, Runnable save, LoomVideoPort port) {
+        if (activity == null || video == null || !video.hasMetadata() || port == null)
+            throw new IllegalArgumentException("Verified bounded regular video and local player required");
+        return new LoomVideoViewer(activity, resourcesProvider, video, name, initialCaption, captionChanged, send, save, port);
+    }
+    public static final class LoomVideoViewer {
+        private final Dialog dialog;
+        private final LoomVideoPort port;
+        private final ActionBar bar;
+        private final ImageView cover;
+        private final LoomVideoSeekView seek;
+        private final View toggle;
+        private final org.telegram.ui.Components.MediaActionDrawable playbackIcon = new org.telegram.ui.Components.MediaActionDrawable();
+        private final TextView time, status;
+        private boolean closed, surfaceAttached, firstPlayback;
+        private LoomVideoPlayback state;
+        private boolean captionReported;
+        public Dialog getDialog() { return dialog; }
+        /** Also releases a prepared viewer canceled before its Dialog was shown. */
+        public void close() {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Video close must be main-thread");
+            try { dialog.dismiss(); } finally { releasePlayer(); }
+        }
+        public LoomVideoPlayback getPlaybackState() { return state; }
+        private LoomVideoViewer(Activity activity, Theme.ResourcesProvider resourcesProvider, ChatActivity.LoomVideoInfo video,
+                CharSequence name, String initialCaption, java.util.function.Consumer<String> captionChanged, Runnable send, Runnable save, LoomVideoPort port) {
+            this.port = port;
+            dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
+                @Override protected void onStop() { super.onStop(); releasePlayer(); }
+            };
+            android.view.Window window = dialog.getWindow();
+            if (window != null) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+                window.setStatusBarColor(Color.BLACK); window.setNavigationBarColor(Color.BLACK);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+            LinearLayout root = new LinearLayout(activity);
+            root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.BLACK); root.setSaveEnabled(false);
+            bar = new ActionBar(activity, resourcesProvider);
+            bar.setTitleColor(Color.WHITE); bar.setSubtitleColor(Color.WHITE);
+            bar.setBackgroundColor(Theme.ACTION_BAR_PHOTO_VIEWER_COLOR);
+            bar.setItemsBackgroundColor(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, false);
+            bar.setItemsColor(Color.WHITE, false); bar.setOccupyStatusBar(false);
+            bar.setBackButtonImage(R.drawable.ic_ab_back); bar.setTitle(name);
+            if (save != null) {
+                ActionBarMenuItem saveItem = bar.createMenu().addItem(1, R.drawable.msg_download);
+                saveItem.setContentDescription(LocaleController.getString(R.string.Save));
+                saveItem.setOnClickListener(v -> { dialog.dismiss(); save.run(); });
+            }
+            bar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                @Override public void onItemClick(int id) { if (id == -1) dialog.dismiss(); }
+            });
+            root.addView(bar, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            // Identical pure PhotoViewer aspect-fit viewport, SurfaceView is secure before attachment.
+            FrameLayout viewport = new FrameLayout(activity);
+            viewport.setBackgroundColor(Color.BLACK);
+            AspectRatioFrameLayout aspect = new AspectRatioFrameLayout(activity);
+            aspect.setAspectRatio((float) video.width / video.height, 0);
+            aspect.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            SurfaceView surfaceView = new SurfaceView(activity);
+            surfaceView.setSecure(true);
+            aspect.addView(surfaceView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            cover = new ImageView(activity);
+            cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            cover.setBackgroundColor(Color.BLACK);
+            cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (ChatActivity.validLoomPhotoPreview(video.cover)) cover.setImageBitmap(video.cover);
+            aspect.addView(cover, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            viewport.addView(aspect, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
+            root.addView(viewport, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, 0, 1));
+            surfaceView.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(android.view.SurfaceHolder holder) {
+                    if (closed || !holder.getSurface().isValid()) return;
+                    surfaceAttached = true;
+                    port.surfaceChanged(holder.getSurface());
+                }
+                @Override public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+                    if (!closed && !surfaceAttached && holder.getSurface().isValid()) {
+                        surfaceAttached = true; port.surfaceChanged(holder.getSurface());
+                    }
+                }
+                @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+                    if (surfaceAttached) { surfaceAttached = false; if (!closed) port.surfaceChanged(null); }
+                }
+            });
+            status = new TextView(activity);
+            status.setTextColor(Color.WHITE); status.setGravity(Gravity.CENTER);
+            status.setText(LocaleController.getString(R.string.Loading));
+            status.setVisibility(View.VISIBLE);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            root.addView(status, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            // Original video-control strip: actual MediaActionDrawable + VideoPlayerSeekBar, no fake media timeline.
+            LinearLayout controls = new LinearLayout(activity);
+            controls.setGravity(Gravity.CENTER_VERTICAL); controls.setBackgroundColor(0x7f000000);
+            controls.setPaddingRelative(dp(8),0,dp(8),0);
+            toggle = new View(activity) {
+                @Override protected void onDraw(Canvas canvas) {
+                    playbackIcon.setBounds(0,0,getWidth(),getHeight()); playbackIcon.draw(canvas);
+                }
+            };
+            playbackIcon.setColor(Color.WHITE);
+            playbackIcon.setIcon(org.telegram.ui.Components.MediaActionDrawable.ICON_EMPTY, false);
+            playbackIcon.setDelegate(toggle::invalidate);
+            toggle.setEnabled(false); toggle.setFocusable(true);
+            toggle.setContentDescription(LocaleController.getString(R.string.Loading));
+            toggle.setOnClickListener(v -> { if (!closed && state != null && state.state != LoomVideoState.LOADING) port.togglePlayback(); });
+            controls.addView(toggle, new LinearLayout.LayoutParams(dp(48),dp(48)));
+            seek = new LoomVideoSeekView(activity, this);
+            controls.addView(seek, new LinearLayout.LayoutParams(0,dp(48),1));
+            time = new TextView(activity);
+            time.setTextColor(Color.WHITE); time.setGravity(Gravity.CENTER);
+            time.setTextSize(13); time.setText("0:00 / " + video.duration());
+            controls.addView(time, new LinearLayout.LayoutParams(LayoutHelper.WRAP_CONTENT,LayoutHelper.WRAP_CONTENT));
+            root.addView(controls, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,dp(48)));
+
+            final org.telegram.ui.Components.EditTextBoldCursor caption;
+            if (send != null) {
+                LinearLayout panel = new LinearLayout(activity);
+                panel.setGravity(Gravity.BOTTOM); panel.setPaddingRelative(dp(12),dp(6),dp(8),dp(8));
+                panel.setBackgroundColor(0x7f000000);
+                caption = new org.telegram.ui.Components.EditTextBoldCursor(activity);
+                caption.setTextColor(Color.WHITE); caption.setHintTextColor(0xffaaaaaa);
+                caption.setTextSize(17); caption.setHint(LocaleController.getString(R.string.AddCaption));
+                caption.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+                caption.setMaxLines(5); caption.setMinHeight(dp(48)); caption.setText(initialCaption == null ? "" : initialCaption);
+                caption.setPadding(dp(12),dp(8),dp(12),dp(8)); caption.setBackground(null); caption.setSaveEnabled(false);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    caption.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                    caption.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+                }
+                if (Build.VERSION.SDK_INT >= 29) caption.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+                panel.addView(caption,new LinearLayout.LayoutParams(0,LayoutHelper.WRAP_CONTENT,1));
+                ChatActivityEnterView.SendButton sendButton = new ChatActivityEnterView.SendButton(activity,R.drawable.send_plane_24,resourcesProvider,true) {
+                    @Override public boolean isOpen() { return true; }
+                    @Override public boolean isInactive() { return false; }
+                    @Override public boolean shouldDrawBackground() { return true; }
+                    @Override public int getFillColor() { return Theme.getColor(Theme.key_chat_editMediaButton, resourcesProvider); }
+                };
+                sendButton.setCircleSize(dp(52),dp(38)); sendButton.setContentDescription(LocaleController.getString(R.string.Send));
+                sendButton.setFocusable(true);
+                sendButton.setOnClickListener(v -> {
+                    if (closed) return;
+                    if (captionChanged != null) { captionReported = true; captionChanged.accept(caption.getText().toString()); }
+                    dialog.dismiss(); send.run();
+                });
+                panel.addView(sendButton,new LinearLayout.LayoutParams(dp(56),dp(56)));
+                root.addView(panel,new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+            } else caption = null;
+            dialog.setContentView(root);
+            dialog.setOnShowListener(d -> { if (window != null) window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT); });
+            dialog.setOnDismissListener(d -> {
+                try {
+                    if (caption != null) {
+                        if (!captionReported && captionChanged != null) { captionReported = true; captionChanged.accept(caption.getText().toString()); }
+                        caption.setText("");
+                    }
+                } finally { releasePlayer(); }
+            });
+        }
+        private void releasePlayer() {
+            if (closed) return;
+            closed = true; cover.setImageDrawable(null); state = null;
+            try { if (surfaceAttached) { surfaceAttached = false; port.surfaceChanged(null); } }
+            finally { port.closed(); }
+        }
+        public void showState(LoomVideoPlayback snapshot) {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Video state must be main-thread");
+            if (closed || snapshot == null) return;
+            state = snapshot;
+            boolean playing = snapshot.state == LoomVideoState.PLAYING;
+            if (playing) firstPlayback = true;
+            cover.setVisibility(firstPlayback ? View.GONE : View.VISIBLE);
+            boolean loading = snapshot.state == LoomVideoState.LOADING;
+            playbackIcon.setIcon(playing ? org.telegram.ui.Components.MediaActionDrawable.ICON_PAUSE
+                    : loading ? org.telegram.ui.Components.MediaActionDrawable.ICON_EMPTY
+                    : org.telegram.ui.Components.MediaActionDrawable.ICON_PLAY, false);
+            toggle.setEnabled(!loading); toggle.setContentDescription(LocaleController.getString(playing ? R.string.AccActionPause
+                    : loading ? R.string.Loading : snapshot.state == LoomVideoState.FAILED ? R.string.Retry : R.string.AccActionPlay));
+            seek.update(snapshot);
+            time.setText(formatVideoTime(snapshot.positionMillis) + " / " + (snapshot.durationMillis > 0 ? formatVideoTime(snapshot.durationMillis) : ""));
+            status.setText(snapshot.status.length() > 0 ? snapshot.status : loading ? LocaleController.getString(R.string.Loading)
+                    : snapshot.state == LoomVideoState.FAILED ? LocaleController.getString(R.string.Retry) : "");
+            status.setVisibility(TextUtils.isEmpty(status.getText()) ? View.GONE : View.VISIBLE);
+        }
+        private static String formatVideoTime(long millis) {
+            long seconds = millis / 1000;
+            return String.format(java.util.Locale.US,"%d:%02d",seconds / 60,seconds % 60);
+        }
+        private void requestSeek(float progress) {
+            if (!closed && state != null && state.canSeek && Float.isFinite(progress)) port.seekTo(Math.max(0f,Math.min(1f,progress)));
+        }
+    }
+    private static final class LoomVideoSeekView extends View {
+        private final VideoPlayerSeekBar bar;
+        private final LoomVideoViewer owner;
+        private float fraction;
+        LoomVideoSeekView(Context context,LoomVideoViewer owner) {
+            super(context); this.owner = owner;
+            bar = new VideoPlayerSeekBar(this);
+            bar.setColors(0x55ffffff,0x88ffffff,Color.WHITE,Color.WHITE,0x88ffffff,Color.WHITE);
+            bar.setDelegate(progress -> owner.requestSeek(progress));
+            setFocusable(true); setEnabled(false); setContentDescription(LocaleController.getString(R.string.LoomVideoSeek));
+        }
+        void update(LoomVideoPlayback state) {
+            fraction = state.durationMillis > 0 ? (float) state.positionMillis / state.durationMillis : 0f;
+            if (!state.canSeek && bar.isDragging()) bar.onTouch(MotionEvent.ACTION_CANCEL,0,0);
+            setEnabled(state.canSeek);
+            if (!bar.isDragging()) bar.setProgress(fraction);
+            invalidate();
+        }
+        @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) { bar.setSize(w,h); bar.setProgress(fraction); }
+        @Override protected void onDraw(Canvas canvas) { if (getWidth() > dp(24)) bar.draw(canvas,this); }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!isEnabled() || getWidth() <= dp(24)) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_POINTER_DOWN) action = MotionEvent.ACTION_CANCEL;
+            boolean handled = bar.onTouch(action,event.getX(),event.getY());
+            if (handled) invalidate();
+            return handled;
+        }
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName("android.widget.SeekBar");
+            info.setRangeInfo(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.obtain(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT,0f,1f,fraction));
+            if (isEnabled()) {
+                info.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                info.addAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            }
+        }
+        @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+            if (isEnabled() && (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                owner.requestSeek(fraction + (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? .05f : -.05f));
+                return true;
+            }
+            return super.performAccessibilityAction(action,arguments);
+        }
+    }
+
     /** Original PhotoViewer local-bitmap entry: no ImageReceiver/FileLoader or Telegram user/message object. */
     public static Dialog createLoomBitmapPreview(Activity activity, Theme.ResourcesProvider resourcesProvider, Bitmap bitmap,
                                                   CharSequence name, String initialCaption,

@@ -23,9 +23,10 @@ public final class VerifiedFileAttachment implements AutoCloseable {
     public static final String PREFIX="\u2063loom.content.v1:";
     public static final int MAX_CONTENT_BYTES=64*1024;
     public static final int MAX_CAPTION_BYTES=32*1024;
-    public enum Kind { FILE,PHOTO,VOICE,MUSIC }
+    public enum Kind { FILE,PHOTO,VOICE,MUSIC,VIDEO }
     public static final int MAX_VOICE_BYTES=4*1024*1024, MIN_VOICE_MS=700, MAX_VOICE_MS=300000, MAX_WAVEFORM=64;
     public static final int MAX_MUSIC_BYTES=8*1024*1024, MAX_MUSIC_MS=24*60*60*1000;
+    public static final int MAX_VIDEO_BYTES=8*1024*1024, MAX_VIDEO_MS=300000, MAX_VIDEO_DIMENSION=2048;
     private final String name,caption,mime;
     private final Kind kind;
     private final int width,height,durationMillis;
@@ -80,6 +81,23 @@ public final class VerifiedFileAttachment implements AutoCloseable {
             ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
             ",\"mime\":"+DirectWire.q(mime)+",\"width\":"+width+",\"height\":"+height+"}}";
         requireContentSize(content);return content;
+    }
+    /** Regular original Flutter video descriptor. Never set loopVideo or video_note. */
+    public static String encodeVideo(String caption,String fileName,String capabilityUrl,String pinnedAuthority,
+            MediaCipher.Sealed sealed,int width,int height,int durationMillis){
+        if(sealed==null)throw DirectWire.fail("Missing sealed video draft");
+        requireVideoInfo(sealed.clearBytes(),width,height,durationMillis);
+        String text=validateCaption(caption),name=sanitizeName(fileName);URI url=trustedUri(capabilityUrl,pinnedAuthority);
+        String content=PREFIX+"{\"v\":1,\"text\":"+DirectWire.q(text)+
+            ",\"attachment\":{\"kind\":\"video\",\"url\":"+DirectWire.q(url.toString())+
+            ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
+            ",\"name\":"+DirectWire.q(name)+",\"width\":"+width+",\"height\":"+height+",\"durationMs\":"+durationMillis+"}}";
+        requireContentSize(content);return content;
+    }
+    public static void requireVideoInfo(int bytes,int width,int height,int durationMillis){
+        if(bytes<1||bytes>MAX_VIDEO_BYTES||width<1||height<1||width>MAX_VIDEO_DIMENSION||height>MAX_VIDEO_DIMENSION||
+            (long)width*height>4L*1024*1024||durationMillis<1||durationMillis>MAX_VIDEO_MS)
+            throw DirectWire.fail("Unsupported bounded regular video metadata");
     }
     /** Exact original Flutter audio content frame for measured voice capture. */
     public static String encodeVoice(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,int durationMillis,double[] waveform){
@@ -172,6 +190,16 @@ public final class VerifiedFileAttachment implements AutoCloseable {
                 name=media.containsKey("name")?sanitizeName(requireText(media,"name",200,false)):
                     ("image/png".equals(mime)?"photo.png":"image/webp".equals(mime)?"photo.webp":"image/jpeg".equals(mime)?"photo.jpg":"photo");
                 kind=Kind.PHOTO;
+            }else if(allowPhoto&&"video".equals(media.get("kind"))){
+                only(media,"kind","url","key","bytes","name","width","height","durationMs","cover32","loopVideo");
+                if(media.containsKey("loopVideo")&&!Boolean.FALSE.equals(media.get("loopVideo")))throw DirectWire.fail("Loop video is not supported");
+                if(!(media.get("width") instanceof Integer)||!(media.get("height") instanceof Integer)||!(media.get("durationMs") instanceof Integer))
+                    throw DirectWire.fail("Missing bounded video metadata");
+                width=(Integer)media.get("width");height=(Integer)media.get("height");durationMillis=(Integer)media.get("durationMs");
+                requireVideoInfo(size,width,height,durationMillis);
+                if(media.containsKey("cover32")){String cover=requireText(media,"cover32",8192,false);if(!cover.matches("[A-Za-z0-9+/_=-]+"))throw DirectWire.fail("Invalid bounded video cover metadata");}
+                name=media.containsKey("name")?sanitizeName(requireText(media,"name",200,false)):"video.mp4";
+                kind=Kind.VIDEO;
             }else if(allowPhoto&&"audio".equals(media.get("kind"))){
                 only(media,"kind","url","key","bytes","name","music","durationMs","waveform","cover32");
                 if(!(media.get("music") instanceof Boolean)||!(media.get("durationMs") instanceof Integer))throw DirectWire.fail("Invalid bounded audio descriptor");

@@ -98,6 +98,25 @@ public final class DirectMessageCodec {
     /** Inspect untrusted metadata only; never use inspect() as proof of authenticity. */
     public static Header inspect(String envelope){return parse(envelope).header;}
 
+    /** Immutable proof minted only after production sender signature, participant binding and
+     * local device AEAD validation. The caller still must independently verify directory pins and
+     * the live enrollment lease; this object has no server/client ID, timestamp or receipt. */
+    public static final class VerifiedEnvelope {
+        public final Header header;
+        public final String localIdentityId,localDeviceId,peerIdentityId,digest;
+        private final String ciphertext,plaintext;
+        private VerifiedEnvelope(String ciphertext,String plaintext,Header header,VerifiedDevice local,String peer){
+            this.ciphertext=ciphertext;this.plaintext=plaintext;this.header=header;
+            localIdentityId=local.identityId;localDeviceId=local.deviceId;peerIdentityId=peer;
+            digest=org.bouncycastle.util.encoders.Hex.toHexString(sha256(utf8(ciphertext)));
+        }
+        public String exactCiphertext(){return ciphertext;}public String verifiedPlaintext(){return plaintext;}
+        @Override public String toString(){return "VerifiedDirectEnvelope[opaque]";}
+    }
+    public static VerifiedEnvelope decryptVerified(String envelope,String expectedSenderAddress,VerifiedDevice sender,VerifiedDevice local,byte[] agreementSeed,String peerIdentityId,String expectedReplyId){
+        String plaintext=decrypt(envelope,expectedSenderAddress,sender,local,agreementSeed,peerIdentityId,expectedReplyId);
+        return new VerifiedEnvelope(envelope,plaintext,inspect(envelope),local,peerIdentityId);
+    }
     /** Call with the expected sender address and trusted device/identity of the local chat.
      * peerIdentityId is the other participant relative to local identity, also for own sent messages.
      * The node-local conversation ID is intentionally not an input: Flutter binds stable identity IDs. */

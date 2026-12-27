@@ -41,14 +41,14 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             this.address=address;this.displayName=displayName;this.conversationId=conversationId;this.blocked=blocked;
         }
     }
-    public enum AttachmentKind { FILE,PHOTO,VOICE,MUSIC }
+    public enum AttachmentKind { FILE,PHOTO,VOICE,MUSIC,VIDEO }
     public enum AttachmentState { AVAILABLE,TRANSFERRING,FAILED,SAVED,UNAVAILABLE }
     /** Presentation metadata only: no capability URL, file key or raw content. */
     public static final class AttachmentRow {
         public final String displayName,status;public final long sizeBytes;public final AttachmentState state;
         public final int progressPercent;
         public final AttachmentKind kind;public final Bitmap preview;public final String mime;
-        public final int durationMillis;public final double[] waveform;public final MusicPreparation.Info musicInfo;
+        public final int durationMillis,width,height;public final double[] waveform;public final MusicPreparation.Info musicInfo;
         AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status){this(displayName,sizeBytes,state,progressPercent,status,AttachmentKind.FILE,null,null);}
         AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime){
             this(displayName,sizeBytes,state,progressPercent,status,kind,preview,mime,0,new double[0]);
@@ -57,7 +57,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             this(displayName,sizeBytes,state,progressPercent,status,kind,preview,mime,durationMillis,waveform,null);
         }
         AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime,int durationMillis,double[] waveform,MusicPreparation.Info musicInfo){
-            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;this.kind=kind;this.preview=preview;this.mime=mime;this.durationMillis=durationMillis;this.waveform=waveform.clone();this.musicInfo=musicInfo;
+            this(displayName,sizeBytes,state,progressPercent,status,kind,preview,mime,durationMillis,waveform,musicInfo,0,0);
+        }
+        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status,AttachmentKind kind,Bitmap preview,String mime,int durationMillis,double[] waveform,MusicPreparation.Info musicInfo,int width,int height){
+            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;this.kind=kind;this.preview=preview;this.mime=mime;this.durationMillis=durationMillis;this.waveform=waveform.clone();this.musicInfo=musicInfo;this.width=width;this.height=height;
         }
     }
     /** Local, verified quoted-message projection. The targetId is an opaque
@@ -89,6 +92,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
         default void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error) {}
         default void photoSelected(String conversation,String requestId,AttachmentRow photo) {}
+        default void videoSelected(String conversation,String requestId,AttachmentRow video) {}
+        default void videoLoaded(String conversation,String rowId,long token,AttachmentRow video,VideoPreparation.Loaded loaded){if(loaded!=null)loaded.close();}
         default void voiceStageFinished(String conversation,long token,boolean accepted,CharSequence error) {}
         default void voicePlaybackChanged(String conversation,String messageId,VoiceMessagePlayer.State state,float progress) {}
         /** Optional foreground native media must actually drain before changing credentials. */
@@ -102,6 +107,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final Port view;
     private final LoomFileTransfers files;
     private final VoiceMessagePlayer voicePlayer;
+    private final java.util.concurrent.atomic.AtomicLong videoAcceptedToken=new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.LinkedHashMap<String,Bitmap> videoCovers=new java.util.LinkedHashMap<>(4,0.75f,true);
+    private final java.util.concurrent.atomic.AtomicLong videoLoadToken=new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong voiceLoadToken=new java.util.concurrent.atomic.AtomicLong();
     private MediaDraftStore mediaStore;
     private LoomFileTransfers.Binding binding;
@@ -140,6 +148,11 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             @Override public void changed(){submit(()->safeRender(null));}
             @Override public void ready(String id,String conversation){submit(()->queueUploaded(id,conversation));}
             @Override public void transferError(String conversation){submit(()->safeRender(label(R.string.loom_file_failed)));}
+            @Override public void videoSelected(String conversation,String requestId,LoomFileTransfers.VideoSelection selection){ui(()->{if(active&&conversation.equals(selected))view.videoSelected(conversation,requestId,videoRow(selection));});}
+            @Override public void videoLoaded(String conversation,String rowId,long token,LoomFileTransfers.VideoSelection selection,VideoPreparation.Loaded loaded){
+                // A normal UI callback silently drops closed Activities. Explicit ownership cleanup instead.
+                main.post(()->{if(closed||!active||!conversation.equals(selected)||!videoLoadToken.compareAndSet(token,0)||activity.isFinishing()||activity.isDestroyed()){if(loaded!=null)loaded.close();return;}videoAcceptedToken.set(token);if(selection!=null&&selection.preview!=null)submit(()->{if(active&&conversation.equals(selected)&&videoAcceptedToken.get()==token){videoCovers.put(rowId,selection.preview);while(videoCovers.size()>3)videoCovers.remove(videoCovers.keySet().iterator().next());safeRender(null);}});view.videoLoaded(conversation,rowId,token,videoRow(selection),loaded);});
+            }
             @Override public void photoSelected(String conversation,String requestId,LoomFileTransfers.PhotoSelection selection){
                 ui(()->view.photoSelected(conversation,requestId,selection==null?null:new AttachmentRow(selection.name,selection.size,
                     AttachmentState.AVAILABLE,-1,"",AttachmentKind.PHOTO,selection.preview,selection.mime)));
@@ -160,7 +173,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void start(){active=true;main.removeCallbacks(tick);main.post(tick);submit(()->{
         try{store(enrollment.localSessionForCustody());files.resume(binding);}catch(Exception ignored){}
     });}
-    public void pause(){active=false;main.removeCallbacks(tick);stopVoicePlayback();}
+    public void pause(){cancelVideoLoad();active=false;main.removeCallbacks(tick);stopVoicePlayback();}
     private void ui(Runnable r){main.post(()->{if(!closed&&!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
     private String label(int res){return activity.getString(res);}
     private void submit(Runnable r){if(!closed)WORKER.submit(()->{if(!closed)r.run();});}
@@ -199,10 +212,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     }
     private boolean local(String address){try{return address!=null&&address.equals(address(address));}catch(Exception e){return false;}}
     public boolean attachmentsAllowed(){return files.available();}
-    public void refreshChats(){stopVoicePlayback();selected=null;submit(()->{musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
-    public void refreshContacts(){stopVoicePlayback();contactsOpen=true;selected=null;submit(()->{musicInfo.clear();try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
+    public void refreshChats(){cancelVideoLoad();stopVoicePlayback();selected=null;submit(()->{videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();});synchronize();}
+    public void refreshContacts(){cancelVideoLoad();stopVoicePlayback();contactsOpen=true;selected=null;submit(()->{musicInfo.clear();videoCovers.clear();try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
     public void closeContacts(){contactsOpen=false;}
-    public void refreshMessages(String conversationId){if(!java.util.Objects.equals(selected,conversationId)){stopVoicePlayback();submit(musicInfo::clear);}selected=conversationId;synchronize();}
+    public void refreshMessages(String conversationId){if(!java.util.Objects.equals(selected,conversationId)){cancelVideoLoad();stopVoicePlayback();submit(()->{musicInfo.clear();videoCovers.clear();});}selected=conversationId;synchronize();}
     private void synchronize(){
         if(closed||!active||!syncRunning.compareAndSet(false,true))return;
         submit(()->{
@@ -327,9 +340,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         ui(()->view.navigateToConversation(conversation.id,peer.displayName));
     }
     public void openChat(String conversationId){
-        boolean changed=!java.util.Objects.equals(selected,conversationId);if(changed)stopVoicePlayback();selected=conversationId;
+        boolean changed=!java.util.Objects.equals(selected,conversationId);if(changed){cancelVideoLoad();stopVoicePlayback();}selected=conversationId;
         submit(()->{
-            if(changed){musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
+            if(changed){videoCovers.clear();musicInfo.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();}
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
                 store(context.session);JSONObject c=store.conversation(conversationId);
                 if(c==null)throw new SecurityException("Unknown conversation");
@@ -394,6 +407,12 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }
         });
     }
+    private AttachmentRow videoRow(LoomFileTransfers.VideoSelection v){return v==null?null:new AttachmentRow(v.name,v.size,AttachmentState.AVAILABLE,-1,"",AttachmentKind.VIDEO,v.preview,"video/mp4",v.info.durationMillis,new double[0],null,v.info.width,v.info.height);}
+    public void prepareVideo(String conversation,Uri source,String requestId){if(closed||!active)return;files.reserveVideo(requestId);submit(()->{try{if(!files.videoRequested(requestId))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)throw new SecurityException("Video conversation unavailable");files.prepareVideo(binding,conversation,requestId,source);}catch(Exception e){files.cancelVideo(requestId);ui(()->view.videoSelected(conversation,requestId,null));}});}
+    public void cancelPreparedVideo(String requestId){files.cancelVideo(requestId);}
+    public void sendPreparedVideo(String conversation,String requestId,String caption){if(!active||closed){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));return;}submit(()->{try{store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)throw new SecurityException("Video conversation unavailable");files.stagePreparedVideo(binding,conversation,requestId,caption);}catch(Exception e){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));}});}
+    public void cancelVideoLoad(){videoAcceptedToken.set(0);long token=videoLoadToken.getAndSet(0);if(token>0)files.cancelVideoLoad(token);}
+    public void requestVideo(String conversation,String rowId,long token,boolean draft){if(closed||!active||token<=0||!conversation.equals(selected))return;cancelVideoLoad();stopVoicePlayback();videoLoadToken.set(token);files.reserveVideoLoad(token);submit(()->{try{if(videoLoadToken.get()!=token||!conversation.equals(selected))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Video conversation unavailable");if(draft){files.loadDraftVideo(binding,conversation,rowId,token);return;}JSONObject message=store.message(rowId);if(message==null||!conversation.equals(message.getString("conversation")))throw new SecurityException("Unknown verified video");String content=message.getString("text");try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(content,node.authority)){if(descriptor.kind()!=VerifiedFileAttachment.Kind.VIDEO)throw new SecurityException("Video required");}files.loadMessageVideo(binding,conversation,rowId,content,token);}catch(Exception e){main.post(()->{if(!closed&&active&&conversation.equals(selected)&&videoLoadToken.compareAndSet(token,0))view.videoLoaded(conversation,rowId,token,null,null);});}});}
     public void preparePhoto(String conversation,Uri source,String requestId){
         if(closed)return;
         // Synchronous reservation makes cancellation effective before the worker
@@ -439,7 +458,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         while(photoPreviews.size()>3)photoPreviews.remove(photoPreviews.keySet().iterator().next());
     }
     private void retainSentPhoto(MediaDraftStore.Draft draft,JSONObject message)throws Exception{
-        if((!draft.photo&&!draft.voice&&!draft.music)||message==null)return;
+        if((!draft.photo&&!draft.voice&&!draft.music&&!draft.video)||message==null)return;
         String rowId=message.getString("id");byte[] ciphertext=null;
         try{ciphertext=mediaStore.ciphertext(draft);files.cacheQueuedPhoto(binding,rowId,ciphertext,draft.clearBytes);}
         catch(Exception ignored){}finally{if(ciphertext!=null)java.util.Arrays.fill(ciphertext,(byte)0);}
@@ -514,7 +533,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             store(context.session);MediaDraftStore.Draft draft=draft(id);
             if(draft==null||draft.content==null||!conversation.equals(draft.conversation))return;
             try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(draft.content,node.authority)){
-                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name)||draft.photo!=(file.kind()==VerifiedFileAttachment.Kind.PHOTO)||draft.voice!=(file.kind()==VerifiedFileAttachment.Kind.VOICE)||draft.music!=(file.kind()==VerifiedFileAttachment.Kind.MUSIC)||draft.photo&&(!draft.mime.equals(file.mime())||draft.width!=file.width()||draft.height!=file.height())||(draft.voice||draft.music)&&(draft.durationMillis!=file.durationMillis()||!java.util.Arrays.equals(draft.waveform,file.waveform())))throw new SecurityException("Media draft does not match verified descriptor");
+                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name)||draft.photo!=(file.kind()==VerifiedFileAttachment.Kind.PHOTO)||draft.voice!=(file.kind()==VerifiedFileAttachment.Kind.VOICE)||draft.music!=(file.kind()==VerifiedFileAttachment.Kind.MUSIC)||draft.video!=(file.kind()==VerifiedFileAttachment.Kind.VIDEO)||draft.video&&(draft.width!=file.width()||draft.height!=file.height()||draft.durationMillis!=file.durationMillis())||draft.photo&&(!draft.mime.equals(file.mime())||draft.width!=file.width()||draft.height!=file.height())||(draft.voice||draft.music)&&(draft.durationMillis!=file.durationMillis()||!java.util.Arrays.equals(draft.waveform,file.waveform())))throw new SecurityException("Media draft does not match verified descriptor");
             }
             JSONObject existing=store.outgoing(id);
             if(existing!=null){
@@ -632,10 +651,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     try(VerifiedFileAttachment file=VerifiedFileAttachment.parseMedia(raw,node.authority)){
                         AttachmentState state=exportStates.get(mid);
                         if(state==null)state=AttachmentState.AVAILABLE;
-                        boolean photo=file.kind()==VerifiedFileAttachment.Kind.PHOTO,voice=file.kind()==VerifiedFileAttachment.Kind.VOICE,music=file.kind()==VerifiedFileAttachment.Kind.MUSIC;
+                        boolean photo=file.kind()==VerifiedFileAttachment.Kind.PHOTO,voice=file.kind()==VerifiedFileAttachment.Kind.VOICE,music=file.kind()==VerifiedFileAttachment.Kind.MUSIC,video=file.kind()==VerifiedFileAttachment.Kind.VIDEO;
                         if(photo&&photoLoading.contains(mid))state=AttachmentState.TRANSFERRING;
                         else if(photo&&photoFailed.contains(mid)&&state==AttachmentState.AVAILABLE)state=AttachmentState.FAILED;
-                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state),photo?AttachmentKind.PHOTO:voice?AttachmentKind.VOICE:music?AttachmentKind.MUSIC:AttachmentKind.FILE,photo?photoPreviews.get(mid):null,file.mime(),file.durationMillis(),file.waveform(),music?musicInfo.get(mid):null);
+                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state),photo?AttachmentKind.PHOTO:voice?AttachmentKind.VOICE:music?AttachmentKind.MUSIC:video?AttachmentKind.VIDEO:AttachmentKind.FILE,photo?photoPreviews.get(mid):video?videoCovers.get(mid):null,video?"video/mp4":file.mime(),file.durationMillis(),file.waveform(),music?musicInfo.get(mid):null,video?file.width():0,video?file.height():0);
                         projected=file.caption();
                     }catch(IllegalArgumentException|SecurityException ignored){}
                 }
@@ -649,7 +668,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             for(MediaDraftStore.Draft draft:drafts){
                 if(!conversation.equals(draft.conversation)||store.outgoing(draft.id)!=null)continue;
                 AttachmentState state=draft.failed?AttachmentState.FAILED:AttachmentState.TRANSFERRING;
-                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued),draft.photo?AttachmentKind.PHOTO:draft.voice?AttachmentKind.VOICE:draft.music?AttachmentKind.MUSIC:AttachmentKind.FILE,draft.photo?photoPreviews.get("draft:"+draft.id):null,draft.mime,draft.durationMillis,draft.waveform);
+                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued),draft.photo?AttachmentKind.PHOTO:draft.voice?AttachmentKind.VOICE:draft.music?AttachmentKind.MUSIC:draft.video?AttachmentKind.VIDEO:AttachmentKind.FILE,draft.photo?photoPreviews.get("draft:"+draft.id):null,draft.video?"video/mp4":draft.mime,draft.durationMillis,draft.waveform,null,draft.video?draft.width:0,draft.video?draft.height:0);
                 if(draft.createdAt>=latest){latest=draft.createdAt;preview=label(R.string.loom_content_attachment)+" "+draft.name;}
                 if(conversation.equals(id))visible.add(new MessageRow("draft:"+draft.id,draft.caption,draft.createdAt,true,draft.failed?Status.FAILED:Status.QUEUED,attachment));
             }
@@ -729,7 +748,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }catch(Exception e){safeRender(label(R.string.loom_chat_security_blocked));}
         });
     }
-    private void stopVoiceAndThen(Runnable completion){submit(musicInfo::clear);long token=voiceLoadToken.getAndSet(0);if(token>0)files.cancelVoiceLoad(token);voicePlayer.stopAndThen(completion);}
+    private void stopVoiceAndThen(Runnable completion){cancelVideoLoad();submit(()->{musicInfo.clear();videoCovers.clear();});long token=voiceLoadToken.getAndSet(0);if(token>0)files.cancelVoiceLoad(token);voicePlayer.stopAndThen(completion);}
     public void recoverSession(){
         new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session)
              .setMessage(R.string.loom_chat_recovery_confirm)
@@ -752,6 +771,6 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
              }))))
              .setNegativeButton(android.R.string.cancel,null).show();
     }
-    @Override public void close(){closed=true;WORKER.execute(musicInfo::clear);voicePlayer.close();files.close();pause();}
+    @Override public void close(){closed=true;WORKER.execute(()->{musicInfo.clear();videoCovers.clear();});voicePlayer.close();files.close();pause();}
 }
 

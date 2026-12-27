@@ -1,0 +1,71 @@
+name: Loom Next isolated DTN bearer composition
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/dtn-coordinator/**'
+      - 'loom-android/dtn-ble/**'
+      - 'loom-android/dtn-direct/**'
+      - 'loom-android/dtn-core/**'
+      - 'loom-android/dtn-custody/**'
+      - 'loom-android/session-core/**'
+      - 'scripts/verify-dtn-composition-host.sh'
+      - 'loom-android/dtn-coordinator-harness/**'
+      - 'loom-android/dtn-aware/**'
+      - '.github/workflows/loom-next-dtn-composition.yml'
+permissions:
+  contents: read
+jobs:
+  composition:
+    name: Actual Android SQLite/Keystore TCP encounter (not hardware radio)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact SDK and real host SQLite tests; Android production compile
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          bash scripts/verify-dtn-composition-host.sh
+          ./gradlew -p loom-android/dtn-coordinator-harness :dtn-coordinator:compileDebugAndroidTestJavaWithJavac --no-daemon --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual Android Keystore and real TCP two-peer encounter
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            ./gradlew -p loom-android/dtn-coordinator-harness :dtn-coordinator:connectedDebugAndroidTest --no-daemon --stacktrace
+      - name: Exact actual Android test required
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path('loom-android/dtn-coordinator/build/outputs/androidTest-results/connected')
+          cases=[c for p in root.rglob('*.xml') for c in ET.parse(p).iter('testcase') if c.get('classname')=='io.loom.next.dtn.DtnEncounterWorkerTest']
+          assert len(cases)==5 and {c.get('name') for c in cases}=={'actualTcpDuplexAndSqliteCustody','actualLostAckResumesExactReservationAndSpendsOnce','noGenericLastCopyOrUnapprovedCarry','peerProjectionSkipsEarlierAcceptedAndOversizedRows','authenticatedRecipientProbeOnlyNegativeAndNoCustodyMutation'}
+          assert all(c.find(x) is None for c in cases for x in ('failure','error','skipped'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-dtn-composition-junit-${{ github.sha }}
+          path: |
+            loom-android/dtn-coordinator/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
