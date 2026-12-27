@@ -23,8 +23,9 @@ public final class VerifiedFileAttachment implements AutoCloseable {
     public static final String PREFIX="\u2063loom.content.v1:";
     public static final int MAX_CONTENT_BYTES=64*1024;
     public static final int MAX_CAPTION_BYTES=32*1024;
-    public enum Kind { FILE,PHOTO,VOICE }
+    public enum Kind { FILE,PHOTO,VOICE,MUSIC }
     public static final int MAX_VOICE_BYTES=4*1024*1024, MIN_VOICE_MS=700, MAX_VOICE_MS=300000, MAX_WAVEFORM=64;
+    public static final int MAX_MUSIC_BYTES=8*1024*1024, MAX_MUSIC_MS=24*60*60*1000;
     private final String name,caption,mime;
     private final Kind kind;
     private final int width,height,durationMillis;
@@ -80,10 +81,16 @@ public final class VerifiedFileAttachment implements AutoCloseable {
             ",\"mime\":"+DirectWire.q(mime)+",\"width\":"+width+",\"height\":"+height+"}}";
         requireContentSize(content);return content;
     }
-    /** Exact original Flutter audio content frame, voice-only (not music). */
+    /** Exact original Flutter audio content frame for measured voice capture. */
     public static String encodeVoice(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,int durationMillis,double[] waveform){
-        if(sealed==null)throw DirectWire.fail("Missing sealed voice draft");
-        requireVoiceInfo(sealed.clearBytes(),durationMillis,waveform);
+        return encodeAudio(caption,fileName,capabilityUrl,pinnedAuthority,sealed,durationMillis,waveform,false);
+    }
+    public static String encodeMusic(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,int durationMillis,double[] waveform){
+        return encodeAudio(caption,fileName,capabilityUrl,pinnedAuthority,sealed,durationMillis,waveform,true);
+    }
+    private static String encodeAudio(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed,int durationMillis,double[] waveform,boolean music){
+        if(sealed==null)throw DirectWire.fail("Missing sealed audio draft");
+        if(music)requireMusicInfo(sealed.clearBytes(),durationMillis,waveform);else requireVoiceInfo(sealed.clearBytes(),durationMillis,waveform);
         String text=validateCaption(caption),name=sanitizeName(fileName);URI url=trustedUri(capabilityUrl,pinnedAuthority);
         StringBuilder peaks=new StringBuilder("[");
         for(double sample:waveform){if(peaks.length()>1)peaks.append(',');peaks.append(Double.toString(sample));}
@@ -91,7 +98,7 @@ public final class VerifiedFileAttachment implements AutoCloseable {
         String content=PREFIX+"{\"v\":1,\"text\":"+DirectWire.q(text)+
             ",\"attachment\":{\"kind\":\"audio\",\"url\":"+DirectWire.q(url.toString())+
             ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
-            ",\"name\":"+DirectWire.q(name)+",\"music\":false,\"durationMs\":"+durationMillis+
+            ",\"name\":"+DirectWire.q(name)+",\"music\":"+music+",\"durationMs\":"+durationMillis+
             (waveform.length==0?"":",\"waveform\":"+peaks)+"}}";
         requireContentSize(content);return content;
     }
@@ -99,6 +106,10 @@ public final class VerifiedFileAttachment implements AutoCloseable {
         if(size<1||size>MAX_VOICE_BYTES||durationMillis<MIN_VOICE_MS||durationMillis>MAX_VOICE_MS||waveform==null||waveform.length>MAX_WAVEFORM)
             throw DirectWire.fail("Unsupported bounded voice metadata");
         for(double value:waveform)if(!Double.isFinite(value)||value<0||value>1)throw DirectWire.fail("Invalid voice waveform");
+    }
+    public static void requireMusicInfo(int size,int durationMillis,double[] waveform){
+        if(size<1||size>MAX_MUSIC_BYTES||durationMillis<1||durationMillis>MAX_MUSIC_MS||waveform==null||waveform.length>MAX_WAVEFORM)throw DirectWire.fail("Unsupported bounded music metadata");
+        for(double value:waveform)if(!Double.isFinite(value)||value<0||value>1)throw DirectWire.fail("Invalid audio waveform");
     }
     private static void requirePhotoInfo(String mime,int w,int h,boolean allowUnknown){
         if(mime!=null&&!mime.equals("image/jpeg")&&!mime.equals("image/png")&&!mime.equals("image/webp"))
@@ -162,8 +173,10 @@ public final class VerifiedFileAttachment implements AutoCloseable {
                     ("image/png".equals(mime)?"photo.png":"image/webp".equals(mime)?"photo.webp":"image/jpeg".equals(mime)?"photo.jpg":"photo");
                 kind=Kind.PHOTO;
             }else if(allowPhoto&&"audio".equals(media.get("kind"))){
-                only(media,"kind","url","key","bytes","name","music","durationMs","waveform");
-                if(!Boolean.FALSE.equals(media.get("music"))||!(media.get("durationMs") instanceof Integer))throw DirectWire.fail("Only bounded voice messages supported");
+                only(media,"kind","url","key","bytes","name","music","durationMs","waveform","cover32");
+                if(!(media.get("music") instanceof Boolean)||!(media.get("durationMs") instanceof Integer))throw DirectWire.fail("Invalid bounded audio descriptor");
+                boolean music=Boolean.TRUE.equals(media.get("music"));
+                if(media.containsKey("cover32")){if(!music)throw DirectWire.fail("Unexpected voice artwork");String cover=requireText(media,"cover32",8192,false);if(!cover.matches("[A-Za-z0-9+/_=-]+"))throw DirectWire.fail("Invalid bounded music artwork metadata");}
                 name=sanitizeName(requireText(media,"name",200,false));durationMillis=(Integer)media.get("durationMs");
                 if(media.containsKey("waveform")){
                     Object raw=media.get("waveform");if(!(raw instanceof List)||((List<?>)raw).size()>MAX_WAVEFORM)throw DirectWire.fail("Invalid voice waveform");
@@ -175,7 +188,7 @@ public final class VerifiedFileAttachment implements AutoCloseable {
                         waveform[i]=exact.doubleValue();
                     }
                 }
-                requireVoiceInfo(size,durationMillis,waveform);kind=Kind.VOICE;
+                if(music){requireMusicInfo(size,durationMillis,waveform);kind=Kind.MUSIC;}else{requireVoiceInfo(size,durationMillis,waveform);kind=Kind.VOICE;}
             }else throw DirectWire.fail("Unsupported attachment kind");
             String caption=validateCaption((String)doc.get("text"));
             URI uri=trustedUri(requireText(media,"url",1024,false),pinnedAuthority);
@@ -332,3 +345,4 @@ public final class VerifiedFileAttachment implements AutoCloseable {
         private static void bad(){throw DirectWire.fail("Malformed file content JSON");}
     }
 }
+

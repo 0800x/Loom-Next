@@ -19,10 +19,10 @@ public class VoiceDescriptorTest {
             try(VerifiedFileAttachment voice=VerifiedFileAttachment.parseMedia(integer,AUTHORITY)){assertArrayEquals(peaks,voice.waveform(),0);}
         }
     }
-    @Test public void rejectsMusicOversizeMalformedWaveformsAndDuplicateFields()throws Exception{
+    @Test public void rejectsOversizeMalformedWaveformsAndDuplicateFields()throws Exception{
         try(MediaCipher.Sealed sealed=MediaCipher.encrypt(new byte[64])){
             String base=VerifiedFileAttachment.encodeVoice("","voice.m4a",URL,AUTHORITY,sealed,1200,new double[]{0.5});
-            for(String altered:new String[]{base.replace("false","true"),base.replace("1200","699"),base.replace("1200","300001"),base.replace("1200","1200.0"),base.replace("[0.5]","[1.00000000000000000000001]"),base.replace("[0.5]","[-1e-99]"),base.replace("[0.5]","[NaN]"),base.replace("[0.5]","[0.5,]"),base.replace("[0.5]","[{}]"),base.replace("[0.5]","[[0.5]]"),base.replace("[0.5]","[00.5]"),base.replace("[0.5]","[1e9999]"),base.replace("[0.5]","["+"0,".repeat(64)+"0]"),base.replace("\"music\":false","\"music\":false,\"music\":false"),base.replace("\"bytes\":64","\"bytes\":4194305"),base+"{}"})
+            for(String altered:new String[]{base.replace("1200","699"),base.replace("1200","300001"),base.replace("1200","1200.0"),base.replace("[0.5]","[1.00000000000000000000001]"),base.replace("[0.5]","[-1e-99]"),base.replace("[0.5]","[NaN]"),base.replace("[0.5]","[0.5,]"),base.replace("[0.5]","[{}]"),base.replace("[0.5]","[[0.5]]"),base.replace("[0.5]","[00.5]"),base.replace("[0.5]","[1e9999]"),base.replace("[0.5]","["+"0,".repeat(64)+"0]"),base.replace("\"music\":false","\"music\":false,\"music\":false"),base.replace("\"bytes\":64","\"bytes\":4194305"),base+"{}"})
                 assertThrows(SecurityException.class,()->VerifiedFileAttachment.parseMedia(altered,AUTHORITY));
             assertThrows(SecurityException.class,()->VerifiedFileAttachment.encodeVoice("","voice.m4a",URL,AUTHORITY,sealed,1200,new double[]{Double.NaN}));
         }

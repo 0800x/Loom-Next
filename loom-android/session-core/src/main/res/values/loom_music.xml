@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_music_permission_ready">Music access is ready. Tap Music again to select a track.</string>
+    <string name="loom_music_permission_denied">Music access was not granted.</string>
+</resources>

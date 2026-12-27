@@ -1583,7 +1583,12 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
      */
     public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
                                                         boolean photosAvailable, Runnable pickFile, Runnable pickPhoto) {
-        if (pickFile == null || (photosAvailable && pickPhoto == null)) throw new IllegalArgumentException("Explicit attachment actions required");
+        return createLoomAttachmentMenu(context, resourcesProvider, photosAvailable, false, pickFile, pickPhoto, null);
+    }
+
+    public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
+                                                        boolean photosAvailable, boolean musicAvailable, Runnable pickFile, Runnable pickPhoto, Runnable pickMusic) {
+        if (pickFile == null || (photosAvailable && pickPhoto == null) || (musicAvailable && pickMusic == null)) throw new IllegalArgumentException("Explicit attachment actions required");
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
@@ -1601,6 +1606,12 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatGallery),
                     GlassTabView.TabAnimation.LOOM_GALLERY_STATIC, () -> {
                         if (chosen.compareAndSet(null, pickPhoto)) sheet.dismiss();
+                    }), new LinearLayout.LayoutParams(dp(84), dp(48)));
+        }
+        if (musicAvailable) {
+            row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.AttachMusic),
+                    GlassTabView.TabAnimation.LOOM_MUSIC_STATIC, () -> {
+                        if (chosen.compareAndSet(null, pickMusic)) sheet.dismiss();
                     }), new LinearLayout.LayoutParams(dp(84), dp(48)));
         }
         row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatDocument),

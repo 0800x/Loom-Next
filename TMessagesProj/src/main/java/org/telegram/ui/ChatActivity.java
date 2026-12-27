@@ -2607,9 +2607,10 @@ public class ChatActivity extends BaseFragment implements
         default boolean supportsAttachments(ChatActivity screen, String conversationId) { return false; }
         default void requestAttachment(ChatActivity screen, String conversationId) {}
         default boolean supportsPhotos(ChatActivity screen, String conversationId) { return false; }
+        default boolean supportsMusic(ChatActivity screen, String conversationId) { return false; }
         default void requestAttachment(ChatActivity screen, String conversationId, LoomAttachmentKind kind) {
             if (kind == LoomAttachmentKind.FILE) requestAttachment(screen, conversationId);
-            else throw new IllegalStateException("Loom photo selection not supported");
+            else throw new IllegalStateException("Loom attachment kind not supported");
         }
         default void requestPhotoPreview(ChatActivity screen, String conversationId, String messageId) {}
         default boolean supportsAudioPlayback(ChatActivity screen, String conversationId) { return false; }
@@ -2676,7 +2677,31 @@ public class ChatActivity extends BaseFragment implements
         public float[] waveform() { return peaks.clone(); }
     }
 
-    public enum LoomAttachmentKind { FILE, PHOTO }
+    public enum LoomAttachmentKind { FILE, PHOTO, MUSIC }
+    /** Local or authenticated music metadata; no URI, media capability, key or storage location. */
+    public static final class LoomMusicInfo {
+        public final String title, artist;
+        public final long durationMillis;
+        public final Bitmap artwork;
+        public LoomMusicInfo(String title, String artist, long durationMillis, Bitmap artwork) {
+            if (durationMillis <= 0 || durationMillis > 86400000L || title == null || artist == null
+                    || artwork != null && !validLoomMusicArtwork(artwork)) throw new IllegalArgumentException("Invalid bounded music metadata");
+            this.title = loomSingleLine(title, 200);
+            if (this.title.isEmpty()) throw new IllegalArgumentException("Music title required");
+            this.artist = loomSingleLine(artist, 200);
+            this.durationMillis = durationMillis; this.artwork = artwork;
+        }
+        public String duration() {
+            long seconds = durationMillis / 1000;
+            return String.format(java.util.Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+        }
+        public String description() { return artist.isEmpty() ? duration() : artist + " · " + duration(); }
+    }
+    public static boolean validLoomMusicArtwork(Bitmap bitmap) {
+        return bitmap != null && !bitmap.isRecycled() && !bitmap.isMutable() && bitmap.getConfig() == Bitmap.Config.ARGB_8888
+                && bitmap.getWidth() > 0 && bitmap.getHeight() > 0 && bitmap.getWidth() <= 256 && bitmap.getHeight() <= 256
+                && (long) bitmap.getWidth() * bitmap.getHeight() <= 65536L;
+    }
 
     /** Preview bitmap must already be an authenticated/local, bounded immutable snapshot. UI never owns its recycling. */
     public static boolean validLoomPhotoPreview(Bitmap bitmap) {
@@ -2700,6 +2725,7 @@ public class ChatActivity extends BaseFragment implements
         public final CharSequence status;
         public final LoomAttachmentKind kind;
         public final Bitmap preview;
+        public final LoomMusicInfo music;
         public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy) {
             this(displayName, sizeBytes, busy, "");
         }
@@ -2707,6 +2733,11 @@ public class ChatActivity extends BaseFragment implements
             this(displayName, sizeBytes, busy, status, LoomAttachmentKind.FILE, null);
         }
         public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy, CharSequence status, LoomAttachmentKind kind, Bitmap preview) {
+            this(displayName, sizeBytes, busy, status, kind, preview, null);
+        }
+        public LoomAttachmentDraft(String displayName, long sizeBytes, boolean busy, CharSequence status, LoomAttachmentKind kind, Bitmap preview, LoomMusicInfo music) {
+            if ((kind == LoomAttachmentKind.MUSIC) != (music != null)) throw new IllegalArgumentException("Music metadata required");
+            this.music = music;
             if (sizeBytes < -1) throw new IllegalArgumentException("Invalid file size");
             this.displayName = safeLoomFileName(displayName);
             this.sizeBytes = sizeBytes; this.busy = busy;
@@ -2776,7 +2807,13 @@ public class ChatActivity extends BaseFragment implements
         public final boolean music, canPlay;
         public final LoomAudioState state;
         public final float progress;
+        public final LoomMusicInfo musicInfo;
         public LoomAudioRow(long durationMillis, float[] peaks, boolean music, boolean canPlay, LoomAudioState state, float progress) {
+            this(durationMillis, peaks, music, canPlay, state, progress, null);
+        }
+        public LoomAudioRow(long durationMillis, float[] peaks, boolean music, boolean canPlay, LoomAudioState state, float progress, LoomMusicInfo musicInfo) {
+            if (musicInfo != null && (!music || musicInfo.durationMillis != durationMillis)) throw new IllegalArgumentException("Audio metadata mismatch");
+            this.musicInfo = musicInfo;
             if (durationMillis <= 0 || durationMillis > 86400000L || peaks == null || peaks.length > 64
                     || state == null || !Float.isFinite(progress) || progress < 0 || progress > 1)
                 throw new IllegalArgumentException("Invalid audio presentation");
@@ -2787,7 +2824,7 @@ public class ChatActivity extends BaseFragment implements
         }
         public float[] waveform() { return peaks.clone(); }
         LoomAudioRow withPlayback(LoomAudioState state, float progress) {
-            return new LoomAudioRow(durationMillis, peaks, music, canPlay, state, progress);
+            return new LoomAudioRow(durationMillis, peaks, music, canPlay, state, progress, musicInfo);
         }
     }
 
@@ -3290,6 +3327,11 @@ public class ChatActivity extends BaseFragment implements
         return loomChatSource != null && loomChatSource.supportsAttachments(this, loomConversationId());
     }
 
+    private boolean loomSupportsAttachmentKind(LoomAttachmentKind kind) {
+        return loomSupportsAttachments() && (kind == LoomAttachmentKind.FILE
+                || kind == LoomAttachmentKind.PHOTO && loomChatSource.supportsPhotos(this, loomConversationId())
+                || kind == LoomAttachmentKind.MUSIC && loomChatSource.supportsMusic(this, loomConversationId()));
+    }
     public void setLoomAttachmentDraft(String id, LoomAttachmentDraft draft) {
         if (!isLoomTransport() || !java.util.Objects.equals(id, loomConversationId()) || loomChatSource == null) return;
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
@@ -3298,7 +3340,7 @@ public class ChatActivity extends BaseFragment implements
             loomChatSource.clearAttachment(this, id);
             return;
         }
-        if (draft != null && draft.kind == LoomAttachmentKind.PHOTO && !loomChatSource.supportsPhotos(this, id)) {
+        if (draft != null && !loomSupportsAttachmentKind(draft.kind)) {
             loomChatSource.clearAttachment(this, id);
             return;
         }
@@ -3323,7 +3365,8 @@ public class ChatActivity extends BaseFragment implements
         if (chatActivityEnterView != null) {
             chatActivityEnterView.setLoomSendAllowed(loomChatCanSend);
             chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomChatSource != null
-                    && loomChatSource.supportsPhotos(this, loomConversationId()), loomAttachmentDraft);
+                    && loomChatSource.supportsPhotos(this, loomConversationId()), loomChatSource != null
+                    && loomChatSource.supportsMusic(this, loomConversationId()), loomAttachmentDraft);
             chatActivityEnterView.setLoomReplyDraft(loomReplyDraft, this::clearLoomReply);
             chatActivityEnterView.setLoomVoiceState(loomSupportsVoice(), loomVoiceDraft);
         }
@@ -3421,7 +3464,7 @@ public class ChatActivity extends BaseFragment implements
             @Override public void pick() { pick(LoomAttachmentKind.FILE); }
             @Override public void pick(LoomAttachmentKind kind) {
                 if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomVoiceDraft == null
-                        && (kind == LoomAttachmentKind.FILE || loomChatSource.supportsPhotos(ChatActivity.this, loomConversationId())))
+                        && loomSupportsAttachmentKind(kind))
                     loomChatSource.requestAttachment(ChatActivity.this, loomConversationId(), kind);
             }
             @Override public void clear() {
@@ -3429,7 +3472,7 @@ public class ChatActivity extends BaseFragment implements
                     loomChatSource.clearAttachment(ChatActivity.this, loomConversationId());
             }
             @Override public void send(String caption) {
-                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft != null && !loomAttachmentDraft.busy)
+                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft != null && !loomAttachmentDraft.busy && loomSupportsAttachmentKind(loomAttachmentDraft.kind))
                     loomChatSource.sendAttachment(ChatActivity.this, loomConversationId(), caption);
                 else chatActivityEnterView.finishLoomSend(false);
             }

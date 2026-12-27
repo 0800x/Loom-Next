@@ -100,7 +100,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
 
     private boolean checkForButtonPress;
 
-    private int currentAccount = UserConfig.selectedAccount;
+    private int currentAccount;
     private int TAG;
     private int buttonState;
     private int miniButtonState;
@@ -132,13 +132,39 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
         this(context, VIEW_TYPE_DEFAULT, resourcesProvider);
     }
 
+    private final boolean loomMusicPicker;
+    private org.telegram.ui.ChatActivity.LoomMusicInfo loomMusicInfo;
+    private final Paint loomArtPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.RectF loomArtRect = new android.graphics.RectF();
+    private android.graphics.drawable.Drawable loomMusicFallback;
+    private TextPaint loomMusicDescriptionPaint;
+
+    public static SharedAudioCell forLoomMusic(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new SharedAudioCell(context, VIEW_TYPE_DEFAULT, resourcesProvider, true);
+    }
     public SharedAudioCell(Context context, int viewType, Theme.ResourcesProvider resourcesProvider) {
+        this(context, viewType, resourcesProvider, false);
+    }
+    private SharedAudioCell(Context context, int viewType, Theme.ResourcesProvider resourcesProvider, boolean loomMusicPicker) {
         super(context);
+        this.loomMusicPicker = loomMusicPicker;
         this.resourcesProvider = resourcesProvider;
         this.viewType = viewType;
         setFocusable(true);
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
 
+        if (loomMusicPicker) {
+            // Original SharedAudioCell's title/author dimensions, no Account/Download/MediaController or fake play action.
+            titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            titlePaint.setTypeface(AndroidUtilities.bold());
+            titlePaint.setTextSize(dp(15));
+            loomMusicDescriptionPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            loomMusicDescriptionPaint.setTextSize(dp(13));
+            loomMusicFallback = context.getDrawable(R.drawable.files_music).mutate();
+            setWillNotDraw(false);
+            return;
+        }
+        currentAccount = UserConfig.selectedAccount;
         radialProgress = new RadialProgress2(this, resourcesProvider);
         radialProgress.setColorKeys(Theme.key_chat_inLoader, Theme.key_chat_inLoaderSelected, Theme.key_chat_inMediaIcon, Theme.key_chat_inMediaIconSelected);
 
@@ -171,9 +197,29 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
         }
     }
 
+    public void setLoomMusicInfo(org.telegram.ui.ChatActivity.LoomMusicInfo info, boolean divider) {
+        if (!loomMusicPicker) throw new IllegalStateException("Local music cell only");
+        loomMusicInfo = info; needDivider = divider;
+        setContentDescription(info == null ? null : info.title + ", " + info.description());
+        requestLayout(); invalidate();
+    }
+    private void measureLoomMusic(int widthMeasureSpec) {
+        int width = MeasureSpec.getSize(widthMeasureSpec);
+        int available = Math.max(1, width - dp(AndroidUtilities.leftBaseline + 24));
+        titlePaint.setColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        loomMusicDescriptionPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+        String title = loomMusicInfo == null ? "" : loomMusicInfo.title;
+        String description = loomMusicInfo == null ? "" : loomMusicInfo.description();
+        CharSequence t = TextUtils.ellipsize(title, titlePaint, available, TextUtils.TruncateAt.END);
+        CharSequence d = TextUtils.ellipsize(description, loomMusicDescriptionPaint, available, TextUtils.TruncateAt.END);
+        titleLayout = new StaticLayout(t, titlePaint, available, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+        descriptionLayout = new StaticLayout(d, loomMusicDescriptionPaint, available, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+        setMeasuredDimension(width, dp(56) + (needDivider ? 1 : 0));
+    }
     @SuppressLint("DrawAllocation")
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (loomMusicPicker) { measureLoomMusic(widthMeasureSpec); return; }
         descriptionLayout = null;
         titleLayout = null;
         captionLayout = null;
@@ -271,6 +317,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     }
 
     public void setMessageObject(MessageObject messageObject, boolean divider) {
+        if (loomMusicPicker) throw new IllegalStateException("No Telegram message in local music cell");
         needDivider = divider;
         currentMessageObject = messageObject;
         final TLRPC.Document document = messageObject.getDocument();
@@ -311,6 +358,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomMusicPicker) return;
         radialProgress.onAttachedToWindow();
         updateButtonState(false, false);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingDidReset);
@@ -325,6 +373,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (loomMusicPicker) return;
         DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
         radialProgress.onDetachedFromWindow();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.messagePlayingDidReset);
@@ -346,6 +395,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (loomMusicPicker) return false;
         return onTouchEvent(ev);
     }
 
@@ -623,6 +673,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (loomMusicPicker) return;
         info.setEnabled(true);
         if (currentMessageObject.isMusic()) {
             info.setText(LocaleController.formatString("AccDescrMusicInfo", R.string.AccDescrMusicInfo, currentMessageObject.getMusicAuthor(), currentMessageObject.getMusicTitle()));
@@ -653,6 +704,7 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
 
     @Override
     public boolean performAccessibilityAction(int action, Bundle arguments) {
+        if (loomMusicPicker) return super.performAccessibilityAction(action, arguments);
         if (action == AccessibilityNodeInfo.ACTION_CLICK) {
             didPressedButton();
             return true;
@@ -677,6 +729,31 @@ public class SharedAudioCell extends FrameLayout implements DownloadController.F
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
+        if (loomMusicPicker) {
+            int x = LocaleController.isRTL ? getWidth() - dp(56) : dp(12);
+            loomArtRect.set(x, dp(6), x + dp(44), dp(50));
+            if (loomMusicInfo != null && org.telegram.ui.ChatActivity.validLoomMusicArtwork(loomMusicInfo.artwork)) {
+                canvas.drawBitmap(loomMusicInfo.artwork, null, loomArtRect, loomArtPaint);
+            } else {
+                loomArtPaint.setColor(getThemedColor(Theme.key_chat_inLoader));
+                canvas.drawCircle(loomArtRect.centerX(), loomArtRect.centerY(), dp(22), loomArtPaint);
+                loomMusicFallback.setTint(getThemedColor(Theme.key_chat_inMediaIcon));
+                loomMusicFallback.setBounds(x + dp(10), dp(16), x + dp(34), dp(40));
+                loomMusicFallback.draw(canvas);
+            }
+            if (titleLayout != null && descriptionLayout != null) {
+                int left = dp(LocaleController.isRTL ? 24 : AndroidUtilities.leftBaseline);
+                canvas.save(); canvas.translate(left, titleY); titleLayout.draw(canvas); canvas.restore();
+                canvas.save(); canvas.translate(left, descriptionY); descriptionLayout.draw(canvas); canvas.restore();
+            }
+            if (needDivider) {
+                loomArtPaint.setColor(getThemedColor(Theme.key_divider));
+                canvas.drawRect(LocaleController.isRTL ? 0 : dp(AndroidUtilities.leftBaseline), getHeight()-1,
+                        LocaleController.isRTL ? getWidth()-dp(AndroidUtilities.leftBaseline) : getWidth(), getHeight(), loomArtPaint);
+            }
+            super.dispatchDraw(canvas);
+            return;
+        }
         if (showName && showNameProgress != 1f) {
             showNameProgress += 16 / 150f;
             invalidate();

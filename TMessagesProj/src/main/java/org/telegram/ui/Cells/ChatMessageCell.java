@@ -1866,6 +1866,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private org.telegram.ui.ChatActivity.LoomAudioRow loomAudio;
     private MediaActionDrawable loomAudioIcon;
     private SeekBarWaveform loomAudioWaveform;
+    private SeekBar loomMusicSeekBar;
+    private final TextPaint loomMusicTitlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint loomMusicArtistPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint loomMusicArtPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF loomMusicArtRect = new RectF();
     private Runnable loomAudioToggle;
     private java.util.function.Consumer<Float> loomAudioSeek;
     private final RectF loomAudioSeekRect = new RectF();
@@ -2008,6 +2013,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             loomAudioIcon.setDelegate(this::invalidate);
             loomAudioWaveform = SeekBarWaveform.forLoom(getContext());
             loomAudioWaveform.setParentView(this);
+            loomMusicSeekBar = new SeekBar(this);
         }
         if (toggle != null) {
             setOnClickListener(v -> { if (loomAudioToggle != null && loomAudio != null && loomAudio.state != org.telegram.ui.ChatActivity.LoomAudioState.LOADING) loomAudioToggle.run(); });
@@ -2027,6 +2033,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 : MediaActionDrawable.ICON_PLAY, false);
         loomAudioWaveform.setLoomNormalizedWaveform(audio.waveform(), audio.progress,
                 audio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING);
+        if (loomMusicSeekBar != null) loomMusicSeekBar.setProgress(audio.progress);
         if (stateChanged) updateLoomCellDescription();
         invalidate();
     }
@@ -2076,7 +2083,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private void updateLoomCellDescription() {
         String quote = loomReply == null ? "" : LocaleController.getString(R.string.AccDescrReplying) + " "
                 + loomReply.sender + ": " + loomReply.preview + ". ";
-        String audio = loomAudio == null ? "" : LocaleController.getString(loomAudio.music ? R.string.AttachMusic : R.string.AccDescrVoiceMessage) + " · " + loomAudioTime()
+        String audio = loomAudio == null ? "" : (loomAudio.musicInfo != null ? loomAudio.musicInfo.title
+                + (loomAudio.musicInfo.artist.isEmpty() ? "" : " · " + loomAudio.musicInfo.artist)
+                : LocaleController.getString(loomAudio.music ? R.string.AttachMusic : R.string.AccDescrVoiceMessage)) + " · " + loomAudioTime()
                 + (loomAudioToggle == null ? "" : " · " + LocaleController.getString(loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.PLAYING
                 ? R.string.AccActionPause : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING ? R.string.Loading
                 : loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.FAILED ? R.string.Retry : R.string.AccActionPlay)) + ". ";
@@ -2194,7 +2203,18 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
         int target = Math.max(loomPhotoWidth, Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()) + loomDeliveryIconWidth()))));
-        if (loomAudio != null) target = Math.max(target, dp(208));
+        if (loomAudio != null) {
+            target = Math.max(target, dp(loomAudio.music ? 244 : 208));
+            if (loomAudio.musicInfo != null) {
+                loomMusicTitlePaint.set(loomTextPaint);
+                loomMusicTitlePaint.setTypeface(AndroidUtilities.bold());
+                loomMusicTitlePaint.setTextSize(dp(15));
+                loomMusicArtistPaint.set(loomMetaPaint);
+                loomMusicArtistPaint.setTextSize(dp(13));
+                target = Math.max(target, dp(56) + (int) Math.ceil(Math.max(loomMusicTitlePaint.measureText(loomAudio.musicInfo.title),
+                        loomMusicArtistPaint.measureText(loomAudio.musicInfo.artist))));
+            }
+        }
         loomSenderHeaderHeight = 0; loomSenderHeaderLayout = null;
         if (loomShowSenderHeader) {
             loomSenderPaint.set(Theme.chat_namePaint);
@@ -2255,7 +2275,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomBubbleWidth = textWidth + dp(36) + iconWidth;
         int textHeight = photo && loomText.isEmpty() ? 0 : loomTextLayout.getHeight();
         int photoHeight = photo ? loomPhotoHeight + (loomText.isEmpty() ? 0 : dp(6)) : 0;
-        int audioHeight = loomAudio == null ? 0 : dp(54);
+        int audioHeight = loomAudio == null ? 0 : dp(loomAudio.music ? 78 : 54);
         if (loomAudio != null && loomText.isEmpty()) textHeight = 0;
         int metadataPadding = loomGroupIncoming && loomMetaText().isEmpty() && !loomShowsDeliveryIcon() ? 23 : 34;
         setMeasuredDimension(width, loomSenderHeaderHeight + loomReplyHeight + photoHeight + audioHeight
@@ -2309,27 +2329,56 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             int fill = getThemedColor(loomOutgoing ? Theme.key_chat_outVoiceSeekbarFill : Theme.key_chat_inVoiceSeekbarFill);
             int inactive = getThemedColor(loomOutgoing ? Theme.key_chat_outVoiceSeekbar : Theme.key_chat_inVoiceSeekbar);
             int cx = textLeft + dp(22), cy = textTop + dp(22);
+            boolean musicArt = loomAudio.musicInfo != null && org.telegram.ui.ChatActivity.validLoomMusicArtwork(loomAudio.musicInfo.artwork);
             loomAudioCircle.setColor(color);
             loomAudioCircle.setAlpha(loomAudioToggle == null ? 100 : 255);
-            canvas.drawCircle(cx, cy, dp(22), loomAudioCircle);
+            if (musicArt) {
+                loomMusicArtRect.set(cx - dp(22), cy - dp(22), cx + dp(22), cy + dp(22));
+                canvas.drawBitmap(loomAudio.musicInfo.artwork, null, loomMusicArtRect, loomMusicArtPaint);
+                loomAudioCircle.setColor(0x88000000);
+            }
+            canvas.drawCircle(cx, cy, dp(musicArt ? 18 : 22), loomAudioCircle);
             loomAudioIcon.setColor(android.graphics.Color.WHITE);
             loomAudioPlayRect.set(cx - dp(22), cy - dp(22), cx + dp(22), cy + dp(22));
             loomAudioIcon.setBounds(cx - dp(22), cy - dp(22), cx + dp(22), cy + dp(22));
             loomAudioIcon.draw(canvas);
             int waveX = textLeft + dp(52);
             int waveWidth = Math.max(1, right - dp(20) - waveX);
-            loomAudioWaveform.setColors(inactive, fill, fill);
-            loomAudioWaveform.setSize(waveWidth, dp(28));
-            loomAudioSeekRect.set(waveX, textTop, waveX + waveWidth, textTop + dp(32));
-            canvas.save();
-            canvas.translate(waveX, textTop);
-            loomAudioWaveform.draw(canvas, this);
-            canvas.restore();
+            int seekTop = textTop, durationTop = textTop + dp(44);
+            if (loomAudio.music) {
+                // Telegram music uses title/artist and actual linear SeekBar, not a fabricated voice waveform.
+                loomMusicTitlePaint.set(loomTextPaint);
+                loomMusicTitlePaint.setTypeface(AndroidUtilities.bold());
+                loomMusicTitlePaint.setTextSize(dp(15));
+                loomMusicArtistPaint.set(loomMetaPaint);
+                loomMusicArtistPaint.setTextSize(dp(13));
+                String title = loomAudio.musicInfo != null ? loomAudio.musicInfo.title : LocaleController.getString(R.string.AttachMusic);
+                String artist = loomAudio.musicInfo != null ? loomAudio.musicInfo.artist : "";
+                canvas.drawText(TextUtils.ellipsize(title, loomMusicTitlePaint, waveWidth, TextUtils.TruncateAt.END).toString(), waveX, textTop + dp(15), loomMusicTitlePaint);
+                if (!artist.isEmpty()) canvas.drawText(TextUtils.ellipsize(artist, loomMusicArtistPaint, waveWidth, TextUtils.TruncateAt.END).toString(), waveX, textTop + dp(32), loomMusicArtistPaint);
+                seekTop = textTop + dp(35);
+                durationTop = textTop + dp(68);
+                int inner = getThemedColor(loomOutgoing ? Theme.key_chat_outAudioSeekbar : Theme.key_chat_inAudioSeekbar);
+                int progress = getThemedColor(loomOutgoing ? Theme.key_chat_outAudioSeekbarFill : Theme.key_chat_inAudioSeekbarFill);
+                loomMusicSeekBar.setColors(inner, inner, progress, progress, inner);
+                loomMusicSeekBar.setSize(waveWidth, dp(20));
+                loomMusicSeekBar.setProgress(loomAudio.progress);
+                // Require room for the original SeekBar's 24dp thumb.
+                if (waveWidth > dp(24)) {
+                    loomAudioSeekRect.set(waveX + dp(12), seekTop, waveX + waveWidth - dp(12), seekTop + dp(24));
+                    canvas.save(); canvas.translate(waveX, seekTop); loomMusicSeekBar.draw(canvas); canvas.restore();
+                } else loomAudioSeekRect.setEmpty();
+            } else {
+                loomAudioWaveform.setColors(inactive, fill, fill);
+                loomAudioWaveform.setSize(waveWidth, dp(28));
+                loomAudioSeekRect.set(waveX, seekTop, waveX + waveWidth, seekTop + dp(32));
+                canvas.save(); canvas.translate(waveX, seekTop); loomAudioWaveform.draw(canvas, this); canvas.restore();
+            }
             String duration = loomAudioTime();
             if (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.FAILED) duration += " · " + LocaleController.getString(R.string.Retry);
             if (loomAudio.state == org.telegram.ui.ChatActivity.LoomAudioState.LOADING) duration += " · " + LocaleController.getString(R.string.Loading);
-            canvas.drawText(TextUtils.ellipsize(duration, loomMetaPaint, waveWidth, TextUtils.TruncateAt.END).toString(), waveX, textTop + dp(44), loomMetaPaint);
-            textTop += dp(54);
+            canvas.drawText(TextUtils.ellipsize(duration, loomMetaPaint, waveWidth, TextUtils.TruncateAt.END).toString(), waveX, durationTop, loomMetaPaint);
+            textTop += dp(loomAudio.music ? 78 : 54);
         } else { loomAudioSeekRect.setEmpty(); loomAudioPlayRect.setEmpty(); }
         if (loomAttachmentIcon != null) {
             loomAttachmentIcon.setColorFilter(new PorterDuffColorFilter(loomTextPaint.getColor(), PorterDuff.Mode.SRC_IN));

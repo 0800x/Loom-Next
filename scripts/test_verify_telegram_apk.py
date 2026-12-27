@@ -30,6 +30,8 @@ MANIFEST='''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+ <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
  <application android:name="org.telegram.messenger.LoomApplicationLoader" android:allowBackup="false"
  android:usesCleartextTraffic="false" android:debuggable="true">
  <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true">
@@ -81,6 +83,9 @@ class GateTests(unittest.TestCase):
         self.assertIn(perm,self.run_fixture(manifest)["permissions"])
         with self.assertRaisesRegex(ValueError,"Unexpected Android permission"):
             self.run_fixture(manifest.replace('protectionLevel="signature"', 'protectionLevel="normal"'))
+    def test_only_legacy_bounded_audio_permissions(self):
+        for manifest in (MANIFEST.replace(' android:maxSdkVersion="32"',''),MANIFEST.replace('android:maxSdkVersion="32"','android:maxSdkVersion="33"'),MANIFEST.replace('android.permission.READ_MEDIA_AUDIO','android.permission.READ_MEDIA_IMAGES'),MANIFEST.replace('<application','<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/><application')):
+            with self.assertRaises(ValueError):self.run_fixture(manifest)
     def test_malformed_dex_rejected(self):
         with self.assertRaisesRegex(ValueError,"Invalid classes DEX"):
             self.run_fixture(dex=b"not a dex")

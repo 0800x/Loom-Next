@@ -97,6 +97,107 @@ public class ChatAttachAlertAudioLayout extends ChatAttachAlert.AttachAlertLayou
         void didSelectAudio(ArrayList<MessageObject> audios, CharSequence caption, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long effectId, boolean invertMedia, long payStars);
     }
 
+    /** Only host-owned authorized MediaStore projections; selection passes an opaque local token, never a URI. */
+    public static final class LoomMusicTrack {
+        public final String token;
+        public final org.telegram.ui.ChatActivity.LoomMusicInfo info;
+        public final long sizeBytes;
+        public LoomMusicTrack(String token, org.telegram.ui.ChatActivity.LoomMusicInfo info, long sizeBytes) {
+            if (TextUtils.isEmpty(token) || token.length() > 512 || info == null || sizeBytes < -1)
+                throw new IllegalArgumentException("Invalid music selection");
+            this.token = token; this.info = info; this.sizeBytes = sizeBytes;
+        }
+    }
+
+    /**
+     * Actual Telegram attachment-audio list and SharedAudioCell presentation, without the normal
+     * account-backed constructor (which loads chat/global music and MediaController on entry).
+     * Host requests Android permission and reads MediaStore only after explicit Music action.
+     */
+    public static org.telegram.ui.ActionBar.BottomSheet createLoomMusicPicker(Context context, Theme.ResourcesProvider provider,
+            java.util.List<LoomMusicTrack> tracks, CharSequence status, java.util.function.Consumer<String> selected, Runnable canceled) {
+        if (tracks == null || selected == null || tracks.size() > 10000) throw new IllegalArgumentException("Bounded local library required");
+        final ArrayList<LoomMusicTrack> all = new ArrayList<>(), filtered = new ArrayList<>();
+        HashSet<String> tokens = new HashSet<>();
+        long artworkPixels = 0;
+        for (LoomMusicTrack row : tracks) {
+            if (row == null || !tokens.add(row.token)) throw new IllegalArgumentException("Duplicate local music token");
+            if (row.info.artwork != null) artworkPixels += (long) row.info.artwork.getWidth() * row.info.artwork.getHeight();
+            if (artworkPixels > 4194304L) throw new IllegalArgumentException("Music artwork budget exceeded");
+            all.add(row); filtered.add(row);
+        }
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        org.telegram.ui.ActionBar.BottomSheet.Builder builder = new org.telegram.ui.ActionBar.BottomSheet.Builder(context, false, provider);
+        builder.setTitle(getString(R.string.AttachMusic));
+        builder.setCustomView(root);
+        org.telegram.ui.ActionBar.BottomSheet sheet = builder.create();
+        EditTextBoldCursor search = new EditTextBoldCursor(context);
+        search.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        search.setSingleLine(true);
+        search.setHint(getString(R.string.SearchMusic));
+        search.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, provider));
+        search.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, provider));
+        search.setBackground(null);
+        search.setPadding(dp(16), 0, dp(16), 0);
+        root.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
+        TextView state = new TextView(context);
+        state.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        state.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, provider));
+        state.setPadding(dp(16), dp(8), dp(16), dp(8));
+        state.setText(TextUtils.isEmpty(status) ? "" : status);
+        state.setVisibility(TextUtils.isEmpty(status) ? View.GONE : View.VISIBLE);
+        root.addView(state, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        RecyclerListView list = new RecyclerListView(context, provider);
+        list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
+        RecyclerListView.SelectionAdapter adapter = new RecyclerListView.SelectionAdapter() {
+            @Override public int getItemCount() { return filtered.size(); }
+            @Override public boolean isEnabled(RecyclerView.ViewHolder holder) { return true; }
+            @Override public RecyclerView.ViewHolder onCreateViewHolder(android.view.ViewGroup parent, int type) {
+                return new RecyclerListView.Holder(SharedAudioCell.forLoomMusic(context, provider));
+            }
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                LoomMusicTrack row = filtered.get(position);
+                holder.itemView.setTag(row);
+                ((SharedAudioCell) holder.itemView).setLoomMusicInfo(row.info, position + 1 < filtered.size());
+            }
+            @Override public void onViewRecycled(RecyclerView.ViewHolder holder) {
+                holder.itemView.setTag(null);
+                ((SharedAudioCell) holder.itemView).setLoomMusicInfo(null, false);
+            }
+        };
+        list.setAdapter(adapter);
+        int maxHeight = Math.min(dp(440), Math.max(dp(160), context.getResources().getDisplayMetrics().heightPixels * 55 / 100));
+        root.addView(list, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, maxHeight));
+        final java.util.concurrent.atomic.AtomicReference<String> chosen = new java.util.concurrent.atomic.AtomicReference<>();
+        list.setOnItemClickListener((view, position) -> {
+            int bound = list.getChildAdapterPosition(view);
+            if (bound < 0 || bound >= filtered.size()) return;
+            LoomMusicTrack row = filtered.get(bound);
+            if (view.getTag() == row && chosen.compareAndSet(null, row.token)) sheet.dismiss();
+        });
+        search.addTextChangedListener(new TextWatcherImpl() {
+            @Override public void afterTextChanged(Editable text) {
+                String query = text.toString().trim().toLowerCase(java.util.Locale.ROOT);
+                filtered.clear();
+                for (LoomMusicTrack row : all) if (query.isEmpty() || row.info.title.toLowerCase(java.util.Locale.ROOT).contains(query)
+                        || row.info.artist.toLowerCase(java.util.Locale.ROOT).contains(query)) filtered.add(row);
+                adapter.notifyDataSetChanged();
+                state.setText(filtered.isEmpty() ? getString(R.string.LoomMusicNoTracks) : status == null ? "" : status);
+                state.setVisibility(filtered.isEmpty() || !TextUtils.isEmpty(status) ? View.VISIBLE : View.GONE);
+            }
+        });
+        if (filtered.isEmpty() && TextUtils.isEmpty(status)) { state.setText(getString(R.string.LoomMusicNoTracks)); state.setVisibility(View.VISIBLE); }
+        sheet.setOnDismissListener((Runnable) () -> {
+            // No URI, file bytes or artwork survives the view after explicit pick or dismissal.
+            String token = chosen.getAndSet(null);
+            list.setAdapter(null); list.getRecycledViewPool().clear(); filtered.clear(); all.clear(); search.setText("");
+            if (token != null) selected.accept(token);
+            else if (canceled != null) canceled.run();
+        });
+        return sheet;
+    }
+
     public ChatAttachAlertAudioLayout(ChatAttachAlert alert, Context context, Theme.ResourcesProvider resourcesProvider) {
         super(alert, context, resourcesProvider);
 

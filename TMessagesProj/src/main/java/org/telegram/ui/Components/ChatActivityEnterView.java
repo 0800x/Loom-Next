@@ -4012,7 +4012,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private String loomPendingDraft;
     private LoomAttachmentActions loomAttachmentActions;
     private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
-    private boolean loomAttachmentSupported, loomPhotosSupported;
+    private boolean loomAttachmentSupported, loomPhotosSupported, loomMusicSupported;
     private ImageView loomAttachButton;
     private ImageView loomSelectedPhotoThumb;
     private android.app.Dialog loomSelectedPhotoDialog;
@@ -4100,9 +4100,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
                     || loomAttachmentDraft != null || loomReplyDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
             // Original ChatAttachAlert's genuine attach-strip components in local-only mode.
-            BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity, resourcesProvider, loomPhotosSupported,
+            BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity, resourcesProvider, loomPhotosSupported, loomMusicSupported,
                     () -> loomPickMedia(ChatActivity.LoomAttachmentKind.FILE),
-                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.PHOTO));
+                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.PHOTO),
+                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.MUSIC));
             if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
             loomAttachmentSheet = current;
             current.setOnDismissListener(dialog -> { if (loomAttachmentSheet == current) loomAttachmentSheet = null; });
@@ -4137,8 +4138,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             String value = messageEditText.getText().toString();
             if (loomAttachmentDraft == null && value.trim().isEmpty()) return;
             if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null
-                    || (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO
-                    && (!loomPhotosSupported || !ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview))))) return;
+                    || !loomCanSendAttachmentDraft())) return;
             loomPendingDraft = value;
             updateLoomSendButton();
             try {
@@ -4178,13 +4178,17 @@ public class ChatActivityEnterView extends FrameLayout implements
         updateLoomSendButton();
     }
 
+    private boolean loomCanSendAttachmentDraft() {
+        return loomAttachmentDraft != null && (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.FILE
+                || loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview)
+                || loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported && loomAttachmentDraft.music != null);
+    }
     private void updateLoomSendButton() {
         if (!loomTextOnly || messageEditText == null || sendButton == null) return;
         boolean enabled = loomVoiceDraft == null && loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
                 ? !messageEditText.getText().toString().trim().isEmpty()
                 : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null
-                && (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.FILE
-                || (loomPhotosSupported && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview))));
+                && loomCanSendAttachmentDraft());
         sendButton.setEnabled(enabled);
         sendButton.setIconDimmed(!enabled);
         messageEditText.setEnabled(loomCanSend);
@@ -4210,10 +4214,19 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (!TextUtils.isEmpty(loomAttachmentDraft.status)) details += (details.isEmpty() ? "" : " · ") + loomAttachmentDraft.status;
                 boolean photo = loomPhotosSupported && loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO
                         && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview);
-                loomSelectedPhotoThumb.setVisibility(photo ? VISIBLE : GONE);
-                loomSelectedPhotoThumb.setImageBitmap(photo ? loomAttachmentDraft.preview : null);
-                loomSelectedPhotoThumb.setEnabled(!loomAttachmentDraft.busy && loomPendingDraft == null);
-                if (photo) {
+                boolean music = loomMusicSupported && loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.MUSIC && loomAttachmentDraft.music != null;
+                boolean artwork = music && ChatActivity.validLoomMusicArtwork(loomAttachmentDraft.music.artwork);
+                loomSelectedPhotoThumb.setVisibility(photo || artwork ? VISIBLE : GONE);
+                loomSelectedPhotoThumb.setImageBitmap(photo ? loomAttachmentDraft.preview : artwork ? loomAttachmentDraft.music.artwork : null);
+                loomSelectedPhotoThumb.setEnabled(photo && !loomAttachmentDraft.busy && loomPendingDraft == null);
+                if (music) {
+                    details = loomAttachmentDraft.music.description() + (details.isEmpty() ? "" : " · " + details);
+                    if (artwork) {
+                        loomAttachmentDetails.setTextAndValue(loomAttachmentDraft.music.title, details, false);
+                        loomAttachmentDetails.getTextView().setPadding(0, 0, 0, 0);
+                        loomAttachmentDetails.getValueTextView().setPadding(0, 0, 0, 0);
+                    } else loomAttachmentDetails.setTextAndValueAndIcon(loomAttachmentDraft.music.title, details, R.drawable.files_music, false);
+                } else if (photo) {
                     loomAttachmentDetails.setTextAndValue(loomAttachmentDraft.displayName, details, false);
                     loomAttachmentDetails.getTextView().setPadding(0, 0, 0, 0);
                     loomAttachmentDetails.getValueTextView().setPadding(0, 0, 0, 0);
@@ -4432,7 +4445,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     private void loomPickMedia(ChatActivity.LoomAttachmentKind kind) {
         if (loomVoiceDraft == null && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null
                 && loomReplyDraft == null && loomPendingDraft == null
-                && (kind == ChatActivity.LoomAttachmentKind.FILE || loomPhotosSupported))
+                && (kind == ChatActivity.LoomAttachmentKind.FILE || kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported
+                    || kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported))
             loomAttachmentActions.pick(kind);
     }
 
@@ -4489,10 +4503,16 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void setLoomAttachmentState(boolean supported, boolean photosSupported, ChatActivity.LoomAttachmentDraft draft) {
+        setLoomAttachmentState(supported, photosSupported, false, draft);
+    }
+    public void setLoomAttachmentState(boolean supported, boolean photosSupported, boolean musicSupported, ChatActivity.LoomAttachmentDraft draft) {
         if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
         loomAttachmentSupported = supported;
         loomPhotosSupported = supported && photosSupported;
-        loomAttachmentDraft = supported && (draft == null || draft.kind == ChatActivity.LoomAttachmentKind.FILE || loomPhotosSupported) ? draft : null;
+        loomMusicSupported = supported && musicSupported;
+        loomAttachmentDraft = supported && (draft == null || draft.kind == ChatActivity.LoomAttachmentKind.FILE
+                || draft.kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported
+                || draft.kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported) ? draft : null;
         if (!supported && loomAttachmentSheet != null) {
             loomAttachmentSheet.dismiss();
             loomAttachmentSheet = null;
@@ -11481,6 +11501,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomPendingDraft = null;
             loomAttachmentSupported = false;
             loomPhotosSupported = false;
+            loomMusicSupported = false;
             loomAttachmentDraft = null;
             loomAutoPreviewedBitmap = null;
             dismissLoomSelectedPhoto();

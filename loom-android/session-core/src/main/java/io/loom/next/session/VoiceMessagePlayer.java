@@ -28,15 +28,16 @@ public final class VoiceMessagePlayer implements AutoCloseable {
     }
     private boolean matches(long token,String conversation,String messageId){return !closed&&epoch.get()==token&&conversation!=null&&conversation.equals(this.conversation)&&messageId!=null&&messageId.equals(this.messageId);}
     public long generation(String conversation,String messageId){long token=epoch.get();return matches(token,conversation,messageId)?token:-1;}
-    public void loaded(long token,String conversation,String messageId,MediaDataSource incoming,int expectedDuration){
+    public void loaded(long token,String conversation,String messageId,MediaDataSource incoming,int expectedDuration){loaded(token,conversation,messageId,incoming,expectedDuration,false);}
+    public void loaded(long token,String conversation,String messageId,MediaDataSource incoming,int expectedDuration,boolean music){
         if(incoming==null){if(matches(token,conversation,messageId)){state=State.FAILED;publish(token,conversation,messageId,state,0);}return;}
         WORKER.execute(()->{
             if(!matches(token,conversation,messageId)){closeSource(incoming);return;}
             release();source=incoming;active=token;
             try{
-                player=new MediaPlayer();player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                player=new MediaPlayer();player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(music?android.media.AudioAttributes.CONTENT_TYPE_MUSIC:android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
                 player.setDataSource(source);player.prepare();duration=player.getDuration();
-                if(duration<VoicePreparation.MIN_MS||duration>VoicePreparation.MAX_MS+1000||Math.abs(duration-expectedDuration)>1500)throw new IllegalStateException("Voice duration invalid");
+                if(duration<(music?1:VoicePreparation.MIN_MS)||duration>(music?MusicPreparation.MAX_DURATION_MS:VoicePreparation.MAX_MS+1000)||Math.abs((long)duration-expectedDuration)>(music?MusicPreparation.tolerance(expectedDuration):1500))throw new IllegalStateException("Voice duration invalid");
                 if(!matches(token,conversation,messageId)){release();return;}
                 player.start();state=State.PLAYING;publish(token,conversation,messageId,state,0);tick(token,conversation,messageId);
             }catch(Exception e){release();state=State.FAILED;publish(token,conversation,messageId,state,0);}
@@ -84,3 +85,4 @@ public final class VoiceMessagePlayer implements AutoCloseable {
     private void release(){if(player!=null){try{player.release();}catch(RuntimeException ignored){}player=null;}closeSource(source);source=null;duration=0;}
     @Override public synchronized void close(){if(closed)return;stop();closed=true;epoch.incrementAndGet();WORKER.execute(()->release());}
 }
+

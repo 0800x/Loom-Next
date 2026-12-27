@@ -628,6 +628,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         // Static genuine upstream resources for a transport with no Telegram RLottie JNI runtime.
         LOOM_FILES_STATIC(TabAnimationType.STATIC, R.drawable.msg_filehq),
         LOOM_GALLERY_STATIC(TabAnimationType.STATIC, R.drawable.msg_gallery),
+        LOOM_MUSIC_STATIC(TabAnimationType.STATIC, R.drawable.files_music),
         GIFT(R.raw.tab_gift, R.raw.tab_gift_reverse),
         LOCATION(R.raw.tab_location, R.raw.tab_location_reverse),
         STICKER(R.raw.tab_sticker, R.raw.tab_sticker_reverse),

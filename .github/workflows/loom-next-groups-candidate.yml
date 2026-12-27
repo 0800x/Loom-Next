@@ -5,7 +5,12 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/loom-next-groups-candidate.yml'
+      - 'TMessagesProj_AppStandalone/src/loom/**'
       - 'TMessagesProj_AppStandalone/src/loomGroups/**'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java'
+      - 'loom-android/session-core/**'
+      - 'TMessagesProj_AppStandalone/build.gradle'
+      - 'scripts/telegram-native-device-stage.sh'
       - 'TMessagesProj_AppStandalone/src/loomGroupsAndroidTest/**'
       - 'loom-android/group-session/**'
       - 'loom-android/mls-native/**'

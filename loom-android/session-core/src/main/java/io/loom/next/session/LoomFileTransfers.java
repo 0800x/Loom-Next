@@ -39,6 +39,8 @@ final class LoomFileTransfers {
         void photoSelected(String conversation,String requestId,PhotoSelection selection);
         void photoPreview(String conversation,String messageId,Bitmap preview);
         default void voiceLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis){if(source!=null)try{source.close();}catch(IOException ignored){}}
+        default void audioLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis,boolean music){voiceLoaded(conversation,messageId,requestToken,source,durationMillis);}
+        default void audioLoaded(String conversation,String messageId,long requestToken,MediaDataSource source,int durationMillis,boolean music,MusicPreparation.Info info){audioLoaded(conversation,messageId,requestToken,source,durationMillis,music);}
     }
     static final class PhotoSelection {
         final String name,mime;final int size,width,height;final Bitmap preview;
@@ -325,21 +327,45 @@ final class LoomFileTransfers {
             try{
                 requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
                 try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(authenticatedContent,node.authority)){
-                    if(descriptor.kind()!=VerifiedFileAttachment.Kind.VOICE)throw new SecurityException("Not a voice message");
+                    boolean music=descriptor.kind()==VerifiedFileAttachment.Kind.MUSIC;
+                    if(!music&&descriptor.kind()!=VerifiedFileAttachment.Kind.VOICE)throw new SecurityException("Not a supported audio message");
                     PhotoCipherCache cache=photoCache.get();int size=descriptor.clearBytes()+MediaCipher.OVERHEAD_BYTES;
                     if(cache!=null)try{encrypted=cache.get(messageId,size);}catch(IOException ignored){}
                     if(encrypted!=null)try{clear=MediaCipher.decrypt(descriptor,encrypted);}catch(SecurityException corrupt){Arrays.fill(encrypted,(byte)0);encrypted=null;try{cache.remove(messageId);}catch(IOException ignored){}}
                     if(encrypted==null)try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed)){
                         requireVoiceLoad(requestToken);expected.require(context.session);encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
                     }
-                    requireVoiceLoad(requestToken);audio=VoicePreparation.authenticatedSource(clear,descriptor.durationMillis());
+                    requireVoiceLoad(requestToken);MusicPreparation.Info musicInfo=null;
+                    if(music){try(MusicPreparation.Loaded loaded=MusicPreparation.loadAuthenticated(clear,descriptor.durationMillis())){musicInfo=loaded.info;audio=loaded.takeSource();}}
+                    else audio=VoicePreparation.authenticatedSource(clear,descriptor.durationMillis());
                     requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
                     if(cache!=null)try{cache.put(messageId,encrypted,size);}catch(IOException ignored){}
                     requireVoiceLoad(requestToken);expected.require(enrollment.localSessionForCustody());
-                    port.voiceLoaded(conversation,messageId,requestToken,audio,descriptor.durationMillis());delivered=true;audio=null;
+                    port.audioLoaded(conversation,messageId,requestToken,audio,descriptor.durationMillis(),music,musicInfo);delivered=true;audio=null;
                 }
             }catch(Exception ignored){}
-            finally{if(encrypted!=null)Arrays.fill(encrypted,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);if(audio!=null)try{audio.close();}catch(IOException ignored){}if(!delivered)port.voiceLoaded(conversation,messageId,requestToken,null,0);}
+            finally{if(encrypted!=null)Arrays.fill(encrypted,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);if(audio!=null)try{audio.close();}catch(IOException ignored){}if(!delivered)port.audioLoaded(conversation,messageId,requestToken,null,0,false);}
+        });
+    }
+    /** User selected an actual MediaStore track; revalidate exact bounded
+     * stream and declared duration before encrypting and durable staging. */
+    void stageMusic(Binding expected,String conversation,Uri source,String fileName,long declared,String caption,int expectedDurationMillis){
+        MEDIA.execute(()->{
+            byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED;String id=UUID.randomUUID().toString();
+            try{
+                requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+                MediaDraftStore store=new MediaDraftStore(app,local);clear=read(source,declared);
+                MusicPreparation.Info info=MusicPreparation.validate(clear,expectedDurationMillis);
+                try(MediaCipher.Sealed sealed=MediaCipher.encrypt(clear)){
+                    requireActive();expected.require(enrollment.localSessionForCustody());ciphertext=sealed.ciphertext();
+                    store.stageMusic(id,conversation,safeName(fileName),caption==null?"":caption,sealed.clearBytes(),ciphertext,sealed.exportVaultMetadata(),info.durationMillis);
+                }
+                result=StageResult.ACCEPTED;
+            }catch(MediaDraftStore.UncertainStage uncertain){result=StageResult.UNCERTAIN;}catch(Exception ignored){}
+            finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);}
+            port.stageResult(conversation,result);
+            if(result==StageResult.ACCEPTED){port.changed();drain(expected,id);}
+            else if(result==StageResult.UNCERTAIN)port.changed();else port.transferError(conversation);
         });
     }
     void stage(Binding expected,String conversation,Uri source,String fileName,long declared,String caption){
@@ -395,7 +421,7 @@ final class LoomFileTransfers {
                             ciphertext=store.ciphertext(draft);
                             try(MediaCipher.Sealed sealed=MediaCipher.restoreFromVault(ciphertext,draft.vaultAuthenticatedSeal())){
                                 FileAttachmentApi.Receipt receipt=api.upload(draft.conversation,ciphertext,draft.clearBytes);
-                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):draft.voice?VerifiedFileAttachment.encodeVoice(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
+                                String wire=draft.photo?VerifiedFileAttachment.encodePhoto(draft.caption,receipt.url,node.authority,sealed,draft.mime,draft.width,draft.height):draft.voice?VerifiedFileAttachment.encodeVoice(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):draft.music?VerifiedFileAttachment.encodeMusic(draft.caption,draft.name,receipt.url,node.authority,sealed,draft.durationMillis,draft.waveform):VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
                                 // A closed Activity may have a successor; preserve
                                 // its confirmed receipt if the device remains enrolled.
                                 if(revoked.get())throw new SecurityException("File transfer authorization ended");
@@ -425,6 +451,7 @@ final class LoomFileTransfers {
                 encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
                 if(descriptor.kind()==VerifiedFileAttachment.Kind.PHOTO)PhotoPreparation.validateAuthenticated(descriptor,clear);
                 else if(descriptor.kind()==VerifiedFileAttachment.Kind.VOICE)VoicePreparation.validateAuthenticated(clear,descriptor.durationMillis());
+                else if(descriptor.kind()==VerifiedFileAttachment.Kind.MUSIC)MusicPreparation.validate(clear,descriptor.durationMillis());
                 // Recheck local enrollment before touching user-selected
                 // plaintext destination and serialize with explicit signout.
                 expected.require(enrollment.localSessionForCustody());requireActive();
@@ -453,3 +480,4 @@ final class LoomFileTransfers {
         });
     }
 }
+

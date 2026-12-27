@@ -11,6 +11,9 @@ REQUIRED_CLASSES = {
     "Lorg/telegram/ui/ProfileActivity;",
     "Lorg/telegram/ui/PhotoViewer;",
     "Lorg/telegram/ui/Components/ChatAttachAlert;",
+    "Lorg/telegram/ui/Components/ChatAttachAlertAudioLayout;",
+    "Lorg/telegram/ui/Cells/SharedAudioCell;",
+    "Lorg/telegram/loom/LoomLocalMusicPicker;",
     "Lorg/telegram/ui/Components/ChatAvatarContainer;",
     "Lorg/telegram/ui/Cells/ChatActionCell;",
     "Lorg/telegram/ui/Components/chat/layouts/ChatActivitySideControlsButtonsLayout;",
@@ -105,7 +108,10 @@ def main():
     permission_names=[attr(x,"name") for x in manifest if x.tag.startswith("uses-permission")]
     require("android.permission.INTERNET" in permission_names,"Loom Node requires INTERNET")
     require("android.permission.RECORD_AUDIO" in permission_names,"Actual voice capture requires microphone permission")
-    allowed_permissions={"android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.RECORD_AUDIO"}
+    require(permission_names.count("android.permission.READ_MEDIA_AUDIO")==1,"Actual scoped MediaStore Music requires one audio-only permission")
+    storage=[x for x in manifest if x.tag.startswith("uses-permission") and attr(x,"name")=="android.permission.READ_EXTERNAL_STORAGE"]
+    require(len(storage)==1 and attr(storage[0],"maxSdkVersion") in ("32","0x20"),"Legacy audio access must end at SDK32")
+    allowed_permissions={"android.permission.INTERNET","android.permission.ACCESS_NETWORK_STATE","android.permission.RECORD_AUDIO","android.permission.READ_MEDIA_AUDIO","android.permission.READ_EXTERNAL_STORAGE"}
     # AndroidX may generate a package-local dynamic receiver guard. It is safe
     # only if the same manifest declares it as signature-protected.
     self_permission=args.package+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
