@@ -20,9 +20,23 @@ name=tests[0].get(a+"name")
 assert name=="androidx.test.runner.AndroidJUnitRunner"
 print(x.get("package")+"/"+name)
 ')"
-adb root
-adb wait-for-device
-[[ "$(adb shell id -u | tr -d '\r')" == 0 ]] || { echo 'Rooted disposable emulator required for network isolation' >&2; exit 1; }
+# Hosted emulator adbd occasionally closes immediately after boot. Retry only
+# provisioning, before installing/launching the APK; root is still mandatory.
+rooted=false
+for attempt in 1 2 3 4 5; do
+  timeout 45 adb wait-for-device || true
+  timeout 30 adb root || true
+  if timeout 45 adb wait-for-device && [[ "$(timeout 10 adb shell id -u 2>/dev/null | tr -d '\r')" == 0 ]]; then
+    rooted=true
+    break
+  fi
+  sleep 3
+done
+if [[ "$rooted" != true ]]; then
+  adb devices -l > "$evidence/adb-provisioning.txt" 2>&1 || true
+  echo 'Rooted disposable emulator required for network isolation' >&2
+  exit 1
+fi
 adb shell am force-stop "$PACKAGE" || true
 adb install -r -t "$apk"
 adb install -r -t "$tests"
