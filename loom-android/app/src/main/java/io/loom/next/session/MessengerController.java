@@ -33,7 +33,10 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
     private final AccountEnrollment enrollment;
     private final Runnable signedOut;
     private final LoomMessengerView view;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // A process-global serialized worker ensures an activity being recreated cannot
+    // race its replacement's encrypted store snapshot. Old operations may finish,
+    // but no new controller reads until the previous mutation is durably complete.
+    private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"Loom direct-message worker");t.setDaemon(true);return t;});
     private final Handler main=new Handler(Looper.getMainLooper());
     private final java.util.HashSet<String> blockedPeers=new java.util.HashSet<>();
     private final AtomicBoolean syncRunning=new AtomicBoolean(),promptOpen=new AtomicBoolean();
@@ -50,7 +53,7 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
     public void pause(){active=false;main.removeCallbacks(tick);}
     private void ui(Runnable r){main.post(()->{if(!closed&&!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
     private String label(int res){return activity.getString(res);}
-    private void submit(Runnable r){if(!closed)worker.submit(r);}
+    private void submit(Runnable r){if(!closed)WORKER.submit(()->{if(!closed)r.run();});}
     private EncryptedChatStore store(AccountApi.Session session)throws Exception{
         if(store==null)store=new EncryptedChatStore(activity,session);return store;
     }
@@ -316,5 +319,5 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
              }))
              .setNegativeButton(android.R.string.cancel,null).show();
     }
-    @Override public void close(){closed=true;pause();worker.shutdownNow();}
+    @Override public void close(){closed=true;pause();}
 }

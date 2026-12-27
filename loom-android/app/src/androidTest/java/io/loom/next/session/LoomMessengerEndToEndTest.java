@@ -56,21 +56,21 @@ public class LoomMessengerEndToEndTest {
     private static ViewInteraction awaitView(org.hamcrest.Matcher<View> match)throws Exception{
         long deadline=System.currentTimeMillis()+60000L;Throwable last=null;
         do{
-            try{ViewInteraction v=onView(match);v.check(matches(isDisplayed()));return v;}
+            try{ViewInteraction v=onView(org.hamcrest.Matchers.allOf(match,isDisplayed()));v.check(matches(isDisplayed()));return v;}
             catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Native view did not appear",last);
     }
     private static ViewInteraction awaitExists(org.hamcrest.Matcher<View> match)throws Exception{
         long deadline=System.currentTimeMillis()+60000L;Throwable last=null;
-        do{try{ViewInteraction v=onView(match);v.check(matches(isAssignableFrom(View.class)));return v;}
+        do{try{ViewInteraction v=onView(org.hamcrest.Matchers.allOf(match,withEffectiveVisibility(Visibility.VISIBLE)));v.check(matches(isAssignableFrom(View.class)));return v;}
         catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}}while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Native view was not created",last);
     }
     private static ViewInteraction awaitEnabled(org.hamcrest.Matcher<View> match)throws Exception{
         long deadline=System.currentTimeMillis()+60000L;Throwable last=null;
         do{
-            try{ViewInteraction v=onView(match);v.check(matches(org.hamcrest.Matchers.allOf(isDisplayed(),isEnabled())));return v;}
+            try{ViewInteraction v=onView(org.hamcrest.Matchers.allOf(match,isDisplayed(),isEnabled()));v.check(matches(org.hamcrest.Matchers.allOf(isDisplayed(),isEnabled())));return v;}
             catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Native view did not become enabled",last);

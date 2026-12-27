@@ -2,6 +2,10 @@ package io.loom.next.bootstrap;
 
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -51,7 +55,7 @@ public final class NodeActivity extends ComponentActivity {
                 submit(username,password,register,displayName);
             }
         });
-        setContentView(view);
+        installContent(view);
         getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
                 if(messenger!=null&&messenger.view().handleBack())return;
@@ -60,6 +64,20 @@ public final class NodeActivity extends ComponentActivity {
         });
         String selected=pins.getString("selected_endpoint",null);
         if(selected!=null){view.setNodeAddress(selected);view.setBusy(true);request(selected);}
+    }
+    private void installContent(View root){
+        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        setContentView(root);
+        boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        androidx.core.view.WindowInsetsControllerCompat controller=WindowCompat.getInsetsController(getWindow(),root);
+        controller.setAppearanceLightStatusBars(!dark);controller.setAppearanceLightNavigationBars(!dark);
+        ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
+            Insets safe=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            Insets keyboard=insets.getInsets(WindowInsetsCompat.Type.ime());
+            v.setPadding(safe.left,safe.top,safe.right,Math.max(safe.bottom,keyboard.bottom));
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
     private void request(String address){
         view.showStatus(getString(R.string.checking));
@@ -118,10 +136,10 @@ public final class NodeActivity extends ComponentActivity {
         if(state==AccountEnrollment.State.ENROLLED&&verifiedNode!=null){
             if(messenger!=null)messenger.close();
             messenger=new MessengerController(this,verifiedNode,pins.getString(verifiedNode.authority,null),enrollment,()->{
-                messenger.close();messenger=null;setContentView(view);
+                messenger.close();messenger=null;installContent(view);
                 worker.submit(()->{try{refreshState();}catch(Exception e){operationFailed();}});
             });
-            setContentView(messenger.view());messenger.start();return;
+            installContent(messenger.view());messenger.start();return;
         }
         view.showEnrolled();view.showStatus(getString(R.string.loom_enrolled));
     }
