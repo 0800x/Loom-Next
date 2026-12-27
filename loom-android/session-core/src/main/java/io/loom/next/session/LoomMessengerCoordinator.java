@@ -71,12 +71,19 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     }
     public static final class MessageRow {
         public final String id,text;public final long epochMillis;public final boolean outgoing;public final Status status;public final AttachmentRow attachment;
-        public final boolean canReply;public final ReplyRow reply;
+        public final boolean canReply,forwarded,canForward;public final ReplyRow reply;
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status){this(id,text,epochMillis,outgoing,status,null);}
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment){this(id,text,epochMillis,outgoing,status,attachment,false,null);}
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply){
-            this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;this.canReply=canReply;this.reply=reply;
+            this(id,text,epochMillis,outgoing,status,attachment,canReply,reply,false,false);
         }
+        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply,boolean forwarded,boolean canForward){
+            this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;this.canReply=canReply;this.reply=reply;this.forwarded=forwarded;this.canForward=canForward;
+        }
+    }
+    public static final class ForwardTarget {
+        public final String id,title,address;
+        ForwardTarget(String id,String title,String address){this.id=id;this.title=title;this.address=address;}
     }
     public interface Port {
         void showChats(List<ChatRow> chats,boolean loading,CharSequence error);
@@ -84,6 +91,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void navigateToConversation(String id,CharSequence title);
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
+        default void showForwardTargets(String sourceConversation,String sourceRow,List<ForwardTarget> targets,CharSequence error) {}
+        default void forwardFinished(String sourceConversation,String sourceRow,String targetConversation,boolean queued,CharSequence error) {}
         default void showContacts(List<ContactRow> contacts,boolean loading,CharSequence error) {}
         default void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed) {}
         default void openPeerProfile(String conversationId,String displayName,String address,String fingerprint,boolean canMessage) {}
@@ -413,6 +422,52 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void sendPreparedVideo(String conversation,String requestId,String caption){if(!active||closed){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));return;}submit(()->{try{store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||!conversation.equals(selected)||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer"))||mediaStore==null)throw new SecurityException("Video conversation unavailable");files.stagePreparedVideo(binding,conversation,requestId,caption);}catch(Exception e){files.cancelVideo(requestId);ui(()->view.fileDraftFinished(conversation,false,true,label(R.string.loom_file_failed)));}});}
     public void cancelVideoLoad(){videoAcceptedToken.set(0);long token=videoLoadToken.getAndSet(0);if(token>0)files.cancelVideoLoad(token);}
     public void requestVideo(String conversation,String rowId,long token,boolean draft){if(closed||!active||token<=0||!conversation.equals(selected))return;cancelVideoLoad();stopVoicePlayback();videoLoadToken.set(token);files.reserveVideoLoad(token);submit(()->{try{if(videoLoadToken.get()!=token||!conversation.equals(selected))return;store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversation);if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Video conversation unavailable");if(draft){files.loadDraftVideo(binding,conversation,rowId,token);return;}JSONObject message=store.message(rowId);if(message==null||!conversation.equals(message.getString("conversation")))throw new SecurityException("Unknown verified video");String content=message.getString("text");try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(content,node.authority)){if(descriptor.kind()!=VerifiedFileAttachment.Kind.VIDEO)throw new SecurityException("Video required");}files.loadMessageVideo(binding,conversation,rowId,content,token);}catch(Exception e){main.post(()->{if(!closed&&active&&conversation.equals(selected)&&videoLoadToken.compareAndSet(token,0))view.videoLoaded(conversation,rowId,token,null,null);});}});}
+    /** Selector projection is local only; fresh pinned directory validation is
+     * mandatory in the separate explicitly confirmed send operation. */
+    public void forwardTargets(String sourceConversation,String sourceRow){
+        if(!active||closed||sourceConversation==null||!sourceConversation.equals(selected))return;
+        submit(()->{
+            List<ForwardTarget> result=new ArrayList<>();String failure=null;
+            try{
+                store(enrollment.localSessionForCustody());
+                if(!sourceConversation.equals(selected))return;
+                JSONObject source=store.conversation(sourceConversation);
+                if(source==null||blockedPeers.contains(source.getString("peer")))throw new SecurityException("Blocked source conversation");
+                EncryptedChatStore.ReplyTarget verified=store.requireReplyTarget(sourceConversation,sourceRow);
+                if(LoomContentProjection.forwardableText(verified.rawText)==null)throw new SecurityException("Unsupported forward source");
+                for(JSONObject row:store.conversations()){
+                    String id=row.getString("id"),address=row.getString("peer");
+                    if(!sourceConversation.equals(id)&&store.pinFor(address)!=null&&!blockedPeers.contains(address)){
+                        result.add(new ForwardTarget(id,row.getString("title"),address));if(result.size()>=256)break;
+                    }
+                }
+            }catch(Exception e){result.clear();failure=label(R.string.loom_forward_unavailable);}
+            String reason=failure;ui(()->{if(sourceConversation.equals(selected))view.showForwardTargets(sourceConversation,sourceRow,result,reason);});
+        });
+    }
+    public void forwardConfirmed(String sourceConversation,String sourceRow,String targetConversation){
+        if(!active||closed||sourceConversation==null||!sourceConversation.equals(selected)||sourceConversation.equals(targetConversation)){
+            ui(()->view.forwardFinished(sourceConversation,sourceRow,targetConversation,false,label(R.string.loom_forward_unavailable)));return;
+        }
+        submit(()->{
+            boolean queued=false;
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
+                store(context.session);if(!sourceConversation.equals(selected))throw new SecurityException("Stale source");
+                JSONObject source=store.conversation(sourceConversation),target=store.conversation(targetConversation);
+                if(source==null||target==null||sourceConversation.equals(targetConversation))throw new SecurityException("Invalid forward route");
+                EncryptedChatStore.ReplyTarget verified=store.requireReplyTarget(sourceConversation,sourceRow);
+                String document=LoomContentProjection.encodeForward(verified.rawText);
+                ChatApi.Peer own=own(api,context);trusted(api,source.getString("peer"));ChatApi.Peer peer=trusted(api,target.getString("peer"));
+                ChatApi.PendingMessage pending=api.prepareText(targetConversation,own,peer,document,UUID.randomUUID().toString(),null);
+                if(pending.deviceSet==null)throw new SecurityException("Missing verified recipient snapshot");
+                DirectMessageCodec.Header head=DirectMessageCodec.inspect(pending.ciphertext);
+                String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
+                store.queue(targetConversation,pending.clientId,pending.ciphertext,head.signature,canonical,pending.deviceSet,null,System.currentTimeMillis());
+                queued=true;ui(()->view.forwardFinished(sourceConversation,sourceRow,targetConversation,true,null));render(null);flush(api,own,context);render(null);
+            }catch(Exception error){String reason=label(error instanceof EncryptedChatStore.StorageFull?R.string.loom_chat_storage_full:R.string.loom_forward_unavailable);
+                if(!queued)ui(()->view.forwardFinished(sourceConversation,sourceRow,targetConversation,false,reason));safeRender(reason);}
+        });
+    }
     public void preparePhoto(String conversation,Uri source,String requestId){
         if(closed)return;
         // Synchronous reservation makes cancellation effective before the worker
@@ -662,7 +717,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 if(!outgoing&&m.getLong("order")>read)unread++;
                 if(conversation.equals(id)){
                     boolean canReply=verified&&!blockedPeers.contains(peer)&&store.canReply(conversation,mid);
-                    visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment,canReply,replyProjection(conversation,m)));
+                    visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment,canReply,replyProjection(conversation,m),LoomContentProjection.isForwardedText(raw),canReply&&attachment==null&&LoomContentProjection.forwardableText(raw)!=null));
                 }
             }
             for(MediaDraftStore.Draft draft:drafts){

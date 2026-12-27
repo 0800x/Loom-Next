@@ -15,6 +15,34 @@ public final class LoomContentProjection {
         String normalized=io.loom.next.auth.DirectMessageCodec.trimDart(text);
         return normalized.startsWith(PREFIX)?PREFIX+new JSONObject().put("v",1).put("text",normalized).toString():text;
     }
+    /** Original Flutter forwards are a fresh independently encrypted text
+     * document carrying only a boolean flag. Never copy a reply target,
+     * capability, location, control, or claimed original author. */
+    public static String encodeForward(String verifiedSource)throws org.json.JSONException{
+        String text=forwardableText(verifiedSource);
+        if(text==null)throw new SecurityException("Authenticated text-only forward source required");
+        return PREFIX+new JSONObject().put("v",1).put("text",text).put("forwarded",true).toString();
+    }
+    public static String forwardableText(String wire){
+        if(wire==null||wire.length()>65536)return null;
+        String text=wire;
+        if(wire.startsWith(PREFIX))try{
+            JSONObject content=parseContent(wire);if(content==null)return null;
+            if(content.has("attachment")||content.has("location")||content.has("control"))return null;
+            java.util.Iterator<String> keys=content.keys();while(keys.hasNext()){
+                String k=keys.next();if(!k.equals("v")&&!k.equals("text")&&!k.equals("reply")&&!k.equals("forwarded"))return null;
+            }
+            if(content.has("forwarded")&&!(content.opt("forwarded") instanceof Boolean))return null;
+            text=content.getString("text");
+        }catch(Exception invalid){return null;}
+        String normalized=io.loom.next.auth.DirectMessageCodec.trimDart(text);
+        if(normalized.isEmpty()||normalized.length()>32000||normalized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>32000)return null;
+        return normalized;
+    }
+    public static boolean isForwardedText(String wire){
+        if(wire==null||!wire.startsWith(PREFIX)||forwardableText(wire)==null)return false;
+        try{JSONObject content=parseContent(wire);return content!=null&&Boolean.TRUE.equals(content.opt("forwarded"));}catch(Exception invalid){return false;}
+    }
     /** Exact original Flutter quote content: the E2EE envelope's signed
      * replyToMessageId independently binds the real server target. */
     public static String encodeReply(String text,String clientId,String excerpt,String sender)throws org.json.JSONException{

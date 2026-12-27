@@ -1857,6 +1857,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private StaticLayout loomSenderHeaderLayout;
     private final TextPaint loomSenderPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private int loomSenderHeaderHeight;
+    private boolean loomForwarded;
+    private StaticLayout loomForwardLayout;
+    private int loomForwardHeight;
+    private final TextPaint loomForwardPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private CharSequence loomDeliveryStatus = "";
     private boolean loomOutgoing, loomPinnedTop, loomPinnedBottom;
     private org.telegram.ui.ChatActivity.LoomDeliveryState loomDeliveryState = org.telegram.ui.ChatActivity.LoomDeliveryState.NONE;
@@ -1921,6 +1925,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                org.telegram.ui.ChatActivity.LoomAttachment attachment, Runnable onDownload) {
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
+        loomForwarded = false; loomForwardLayout = null; loomForwardHeight = 0;
         // Recycled direct/own rows must not inherit another member's label.
         loomGroupSenderAddress = loomGroupSenderName = null;
         loomGroupIncoming = loomShowSenderHeader = false;
@@ -2076,6 +2081,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return String.format(java.util.Locale.US, "%d:%02d", seconds / 60, seconds % 60);
     }
 
+    /** Actual Telegram forwarded-label typography, no fabricated origin author or clickable origin. */
+    public void setLoomForwarded(boolean forwarded) {
+        if (!loomPresentation) throw new IllegalStateException("Loom presentation only");
+        loomForwarded = forwarded;
+        loomForwardLayout = null;
+        loomForwardHeight = 0;
+        updateLoomCellDescription(); requestLayout(); invalidate();
+    }
+    public boolean hasLoomForwardedMarker() { return loomPresentation && loomForwarded; }
+
     /** Authentic quote metadata projected by the verified Loom conversation store. */
     public void setLoomReply(org.telegram.ui.ChatActivity.LoomReplyRow reply, Runnable onOpenReply) {
         if (!loomPresentation) throw new IllegalStateException("Loom presentation cell only");
@@ -2125,7 +2140,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 + (loomVideoInfo.duration().isEmpty() ? "" : " · " + loomVideoInfo.duration())
                 + (loomVideoAction == null ? ". " : " · " + LocaleController.getString(R.string.Open) + ". ");
         CharSequence sender = getLoomSenderLabel();
-        setContentDescription((sender.length() == 0 ? "" : sender + ". ") + quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + audio + loomText
+        setContentDescription((sender.length() == 0 ? "" : sender + ". ")
+                + (loomForwarded ? LocaleController.getString(R.string.LoomForwardedMessage) + ". " : "") + quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + photoAction + audio + loomText
                 + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
                 + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
     }
@@ -2260,6 +2276,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             target = Math.max(target, (int) Math.ceil(Layout.getDesiredWidth(address, loomSenderPaint)));
             if (!TextUtils.isEmpty(loomGroupSenderName)) target = Math.max(target, (int) Math.ceil(Layout.getDesiredWidth(loomGroupSenderName, loomSenderPaint)));
         }
+        loomForwardLayout = null; loomForwardHeight = 0;
+        String forwardedLabel = loomForwarded ? LocaleController.getString(R.string.LoomForwardedMessage) : "";
+        if (loomForwarded) {
+            loomForwardPaint.set(Theme.chat_forwardNamePaint);
+            loomForwardPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_outForwardedNameText : Theme.key_chat_inForwardedNameText));
+            target = Math.max(target, (int) Math.ceil(Layout.getDesiredWidth(forwardedLabel, loomForwardPaint)));
+        }
         loomReplyHeight = 0;
         loomReplyNameLayout = loomReplyPreviewLayout = null;
         if (loomReply != null) {
@@ -2275,6 +2298,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             target = Math.max(target, quoteDesired - iconWidth);
         }
         int textWidth = Math.max(1, Math.min(available, target));
+        if (loomForwarded) {
+            int fw = Math.max(1, textWidth + iconWidth);
+            CharSequence label = TextUtils.ellipsize(forwardedLabel, loomForwardPaint, fw, TextUtils.TruncateAt.END);
+            loomForwardLayout = StaticLayout.Builder.obtain(label, 0, label.length(), loomForwardPaint, fw)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                    .setIncludePad(false).setMaxLines(1).build();
+            loomForwardHeight = loomForwardLayout.getHeight() + dp(4);
+        }
         if (loomShowSenderHeader) {
             int senderWidth = Math.max(1, textWidth + iconWidth);
             String address = loomGroupSenderAddress == null ? LocaleController.getString(R.string.LoomGroupSenderUnavailable) : loomGroupSenderAddress;
@@ -2312,7 +2343,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         int audioHeight = loomAudio == null ? 0 : dp(loomAudio.music ? 78 : 54);
         if (loomAudio != null && loomText.isEmpty()) textHeight = 0;
         int metadataPadding = loomGroupIncoming && loomMetaText().isEmpty() && !loomShowsDeliveryIcon() ? 23 : 34;
-        setMeasuredDimension(width, loomSenderHeaderHeight + loomReplyHeight + photoHeight + audioHeight
+        setMeasuredDimension(width, loomSenderHeaderHeight + loomForwardHeight + loomReplyHeight + photoHeight + audioHeight
                 + Math.max(textHeight, loomAttachment == null || photo ? 0 : dp(32))
                 + dp(metadataPadding - (loomPinnedTop ? 1 : 0) - (loomPinnedBottom ? 1 : 0)));
     }
@@ -2331,6 +2362,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (loomSenderHeaderLayout != null) {
             canvas.save(); canvas.translate(textLeft, textTop); loomSenderHeaderLayout.draw(canvas); canvas.restore();
             textTop += loomSenderHeaderHeight;
+        }
+        if (loomForwarded && loomForwardLayout != null) {
+            canvas.save(); canvas.translate(textLeft,textTop); loomForwardLayout.draw(canvas); canvas.restore();
+            textTop += loomForwardHeight;
         }
         if (loomReply != null && loomReplyLine != null && loomReplyNameLayout != null && loomReplyPreviewLayout != null) {
             // The upstream ReplyMessageLine's pure flat-color rendering, not account-backed check().

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomForwardedMessage">Forwarded message</string>
+    <string name="LoomForwardConfirmTarget">Forward this text to the verified recipient below?</string>
+    <string name="LoomForwardPreparing">Verifying the recipient and preparing the forward…</string>
+    <string name="LoomForwardNoTargets">No eligible verified conversations found.</string>
+</resources>

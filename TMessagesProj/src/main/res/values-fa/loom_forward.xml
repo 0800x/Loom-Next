@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomForwardedMessage">پیام بازفرست‌شده</string>
+    <string name="LoomForwardConfirmTarget">این متن به گیرندهٔ تأییدشدهٔ زیر بازفرستاده شود؟</string>
+    <string name="LoomForwardPreparing">در حال بررسی گیرنده و آماده‌سازی بازفرستادن…</string>
+    <string name="LoomForwardNoTargets">گفت‌وگوی تأییدشده و واجد شرایطی پیدا نشد.</string>
+</resources>

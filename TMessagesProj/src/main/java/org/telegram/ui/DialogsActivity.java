@@ -2740,6 +2740,137 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    /** Only host-enumerated, independently pin-verified Direct targets. No source text/capability reaches this selector. */
+    public static final class LoomForwardTarget {
+        public final String id, title, address;
+        public LoomForwardTarget(String id, String title, String address) {
+            if (TextUtils.isEmpty(id) || id.length() > 512 || TextUtils.isEmpty(title) || title.length() > 256
+                    || TextUtils.isEmpty(address) || address.length() > 320) throw new IllegalArgumentException("Invalid verified forward target");
+            this.id = id; this.title = safeLoomForwardLabel(title); this.address = safeLoomForwardLabel(address);
+        }
+        private static String safeLoomForwardLabel(String label) {
+            for (int i = 0; i < label.length(); i++) {
+                char c = label.charAt(i);
+                if (Character.isISOControl(c) || c == 0x2028 || c == 0x2029 || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069)
+                    throw new IllegalArgumentException("Unsafe target label");
+            }
+            return label;
+        }
+    }
+    public interface LoomForwardSource {
+        void refresh(DialogsActivity screen);
+        void forwardConfirmed(DialogsActivity screen, String sourceConversationId, String sourceRowId, String targetConversationId);
+        void closed(DialogsActivity screen);
+    }
+    private LoomForwardSource loomForwardSource;
+    private String loomForwardConversationId, loomForwardRowId, loomForwardPendingTargetId;
+    private String loomForwardQuery = "";
+    private final java.util.LinkedHashMap<String,LoomForwardTarget> loomForwardTargets = new java.util.LinkedHashMap<>();
+    private AlertDialog loomForwardDialog;
+    private String loomForwardDialogTargetId;
+
+    /** Original DialogsActivity onlySelect / FORWARD mode, retaining original DialogCell/DialogsAdapter. */
+    public static DialogsActivity forLoomForward(String sourceConversationId, String sourceRowId, LoomForwardSource source) {
+        if (TextUtils.isEmpty(sourceConversationId) || sourceConversationId.length() > 512 || TextUtils.isEmpty(sourceRowId)
+                || sourceRowId.length() > 512 || source == null) throw new IllegalArgumentException("Verified source row required");
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        args.putBoolean("onlySelect", true);
+        args.putInt("dialogsType", DIALOGS_TYPE_FORWARD);
+        DialogsActivity activity = new DialogsActivity(args);
+        activity.onlySelect = true; activity.initialDialogsType = DIALOGS_TYPE_FORWARD;
+        activity.loomForwardSource = source;
+        activity.loomForwardConversationId = sourceConversationId;
+        activity.loomForwardRowId = sourceRowId;
+        activity.loomStatus = LocaleController.getString(R.string.Loading);
+        return activity;
+    }
+    public boolean isLoomForwardMode() { return isLoomTransport() && loomForwardSource != null; }
+    public RecyclerListView getLoomForwardList() { return isLoomForwardMode() ? loomList : null; }
+    public int getLoomForwardTargetCount() { return isLoomForwardMode() ? loomForwardTargets.size() : 0; }
+
+    /** Complete verified target snapshot from the current host; no directory lookup or anonymous destination. */
+    public void showLoomForwardTargets(java.util.List<LoomForwardTarget> targets, CharSequence status) {
+        if (!isLoomForwardMode()) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Loom targets must be main-thread");
+        if (targets != null) {
+            if (targets.size() > 10000) throw new IllegalArgumentException("Too many forward targets");
+            java.util.LinkedHashMap<String,LoomForwardTarget> next = new java.util.LinkedHashMap<>();
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            for (LoomForwardTarget target : targets) {
+                if (target == null || !seen.add(target.id)) throw new IllegalArgumentException("Duplicate forward target");
+                if (!target.id.equals(loomForwardConversationId)) {
+                    // A routine direct sync must not invalidate an identical verified choice.
+                    LoomForwardTarget prior = loomForwardTargets.get(target.id);
+                    next.put(target.id, prior != null && prior.title.equals(target.title) && prior.address.equals(target.address)
+                            ? prior : target);
+                }
+            }
+            // Only a changed/removed currently-confirmed target invalidates its positive action.
+            // Host signals a trust failure with an empty/revoked snapshot, never by parsing localized status.
+            if (loomForwardDialogTargetId != null
+                    && next.get(loomForwardDialogTargetId) != loomForwardTargets.get(loomForwardDialogTargetId))
+                dismissLoomForwardDialog();
+            loomForwardTargets.clear(); loomForwardTargets.putAll(next);
+        }
+        loomStatus = status;
+        filterLoomForwardTargets();
+    }
+    private void filterLoomForwardTargets() {
+        if (!isLoomForwardMode()) return;
+        String q = loomForwardQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        loomRows.clear();
+        // Destination preview is the actual verified address, not invented history, timestamps, or sender.
+        for (LoomForwardTarget target : loomForwardTargets.values()) {
+            if (q.isEmpty() || target.title.toLowerCase(java.util.Locale.ROOT).contains(q)
+                    || target.address.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                loomRows.add(new LoomDialogRow(target.id, LoomDialogRow.avatarSeed(target.id),target.title,target.address,0,0,0));
+            }
+        }
+        if (loomAdapter != null) loomAdapter.setLoomRows(loomRows);
+        updateLoomStatus();
+    }
+    private void dismissLoomForwardDialog() {
+        AlertDialog dialog = loomForwardDialog; loomForwardDialog = null;
+        loomForwardDialogTargetId = null;
+        if (dialog != null) dialog.dismiss();
+    }
+    private void confirmLoomForwardTarget(String targetId) {
+        if (!isLoomForwardMode() || loomForwardPendingTargetId != null || getParentActivity() == null
+                || !AndroidUtilities.isSafeToShow(getParentActivity())) return;
+        LoomForwardTarget target = loomForwardTargets.get(targetId);
+        if (target == null || target.id.equals(loomForwardConversationId)) return;
+        dismissLoomForwardDialog();
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(),getResourceProvider());
+        builder.setTitle(LocaleController.getString(R.string.Forward));
+        builder.setMessage(LocaleController.getString(R.string.LoomForwardConfirmTarget) + "\n\n" + target.title + "\n"
+                + android.text.BidiFormatter.getInstance().unicodeWrap(target.address));
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel),null);
+        builder.setPositiveButton(LocaleController.getString(R.string.Forward),(dialog,which) -> {
+            if (!isLoomForwardMode() || loomForwardPendingTargetId != null || loomForwardTargets.get(target.id) != target) return;
+            loomForwardPendingTargetId = target.id;
+            loomStatus = LocaleController.getString(R.string.LoomForwardPreparing);
+            updateLoomStatus();
+            // The host must re-read source row and freshly revalidate the destination pin before encrypting.
+            loomForwardSource.forwardConfirmed(this,loomForwardConversationId,loomForwardRowId,target.id);
+        });
+        loomForwardDialog = builder.create();
+        loomForwardDialogTargetId = target.id;
+        showDialog(loomForwardDialog);
+    }
+    /** Only the matching actual durable outbox result completes this selector. */
+    public boolean finishLoomForward(String sourceConversationId, String sourceRowId, String targetConversationId,
+                                    boolean accepted, CharSequence status) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("Loom outcome must be main-thread");
+        if (!isLoomForwardMode() || loomForwardPendingTargetId == null || !java.util.Objects.equals(loomForwardConversationId,sourceConversationId)
+                || !java.util.Objects.equals(loomForwardRowId,sourceRowId) || !loomForwardPendingTargetId.equals(targetConversationId)) return false;
+        loomForwardPendingTargetId = null;
+        loomStatus = status;
+        updateLoomStatus();
+        if (accepted) finishFragment();
+        return true;
+    }
+
     private LoomDialogsSource loomSource;
     private final ArrayList<LoomDialogRow> loomRows = new ArrayList<>();
     private RecyclerListView loomList;
@@ -2788,6 +2919,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void updateLoomStatus() {
+        if (isLoomForwardMode() && loomRows.isEmpty() && TextUtils.isEmpty(loomStatus) && loomStatusView != null) {
+            loomStatusView.setText(LocaleController.getString(R.string.LoomForwardNoTargets));
+            loomStatusView.setVisibility(View.VISIBLE);
+            if (actionBar != null) actionBar.setSubtitle(null);
+            return;
+        }
         if (loomStatusView != null) {
             loomStatusView.setText(loomStatus == null ? "" : loomStatus);
             loomStatusView.setVisibility(loomRows.isEmpty() && !TextUtils.isEmpty(loomStatus) ? View.VISIBLE : View.GONE);
@@ -2807,18 +2944,21 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         loomList.setVerticalScrollBarEnabled(false);
         // Keep the last dialog reachable behind the real floating compose control.
         loomList.setClipToPadding(false);
-        loomList.setPadding(0, 0, 0, dp(76));
-        loomAdapter = new DialogsAdapter(this, context, DIALOGS_TYPE_DEFAULT, 0,
-                false, new ArrayList<Long>(), currentAccount, null);
+        loomList.setPadding(0, 0, 0, isLoomForwardMode() ? 0 : dp(76));
+        loomAdapter = new DialogsAdapter(this, context, isLoomForwardMode() ? DIALOGS_TYPE_FORWARD : DIALOGS_TYPE_DEFAULT, 0,
+                isLoomForwardMode(), new ArrayList<Long>(), currentAccount, null);
         loomAdapter.setRecyclerListView(loomList);
         loomList.setAdapter(loomAdapter);
         loomAdapter.setLoomRows(loomRows);
         loomList.setOnItemClickListener((view, position) -> {
             int boundPosition = loomList.getChildAdapterPosition(view);
             LoomDialogRow row = loomAdapter == null ? null : loomAdapter.getLoomRow(boundPosition);
-            if (loomSource != null && row != null && row.id.equals(view.getTag())) {
+            if (row != null && row.id.equals(view.getTag())) {
                 // Adapter snapshot, not mutable host indexes or numeric avatar seed.
-                loomSource.openConversation(DialogsActivity.this, row.id);
+                if (isLoomForwardMode()) {
+                    LoomForwardTarget target = loomForwardTargets.get(row.id);
+                    if (target != null && target.title.equals(row.title) && target.address.equals(row.preview)) confirmLoomForwardTarget(row.id);
+                } else if (loomSource != null) loomSource.openConversation(DialogsActivity.this, row.id);
             }
         });
         root.addView(loomList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2830,6 +2970,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         loomStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(loomStatusView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
+        if (isLoomForwardMode()) { updateLoomStatus(); return root; }
         // Actual upstream DialogsActivity floating-button mechanics, static compose icon only.
         // No story/contacts/Telegram-account route is enabled.
         loomComposeButton = new FragmentFloatingButton(context, getResourceProvider());
@@ -2914,7 +3055,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
-        if (isLoomTransport()) return loomSource != null;
+        if (isLoomTransport()) return loomSource != null || loomForwardSource != null;
 
         if (arguments != null) {
             onlySelect = arguments.getBoolean("onlySelect", false);
@@ -3158,6 +3299,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onFragmentDestroy() {
         if (isLoomTransport()) {
             LoomDialogsSource source = loomSource;
+            LoomForwardSource forward = loomForwardSource;
+            dismissLoomForwardDialog();
+            loomForwardTargets.clear(); loomForwardSource = null;
+            loomForwardConversationId = loomForwardRowId = loomForwardPendingTargetId = null; loomForwardQuery = "";
             loomSource = null;
             loomRows.clear();
             if (loomAdapter != null) loomAdapter.clearLoomRows();
@@ -3170,6 +3315,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             loomComposeButton = null;
             super.onFragmentDestroy();
             if (source != null) source.closed(this);
+            if (forward != null) forward.closed(this);
             return;
         }
         AndroidUtilities.cancelRunOnUIThread(resortAfterTopicsLoaded);
@@ -3208,6 +3354,27 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (isLoomTransport()) {
             ActionBar bar = super.createActionBar(context);
             bar.setOccupyStatusBar(true);
+            if (isLoomForwardMode()) {
+                // Genuine original DialogsActivity onlySelect ForwardTo header/back and ActionBar search.
+                bar.setTitle(LocaleController.getString(R.string.ForwardTo));
+                bar.setBackButtonImage(R.drawable.ic_ab_back);
+                bar.setBackButtonContentDescription(LocaleController.getString(R.string.AccDescrGoBack));
+                bar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                    @Override public void onItemClick(int id) {
+                        if (id == -1) { if (bar.isSearchFieldVisible()) bar.closeSearchField(); else finishFragment(); }
+                    }
+                });
+                ActionBarMenuItem field = bar.createMenu().addItem(0,R.drawable.outline_header_search).setIsSearchField(true)
+                        .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                            @Override public void onTextChanged(EditText editText) {
+                                loomForwardQuery = editText.getText().toString(); filterLoomForwardTargets();
+                            }
+                            @Override public void onSearchCollapse() { loomForwardQuery = ""; filterLoomForwardTargets(); }
+                        });
+                field.setSearchFieldHint(LocaleController.getString(R.string.Search));
+                field.setContentDescription(LocaleController.getString(R.string.Search));
+                return bar;
+            }
             if (loomSource != null) bar.setTitle(loomSource.title());
             // Original ActionBar hamburger drawable/selector and accessibility, not a settings gear.
             bar.setBackButtonDrawable(new MenuDrawable());
@@ -7226,7 +7393,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onResume() {
         super.onResume();
         if (isLoomTransport()) {
-            if (loomSource != null) loomSource.refresh(this);
+            if (isLoomForwardMode()) loomForwardSource.refresh(this);
+            else if (loomSource != null) loomSource.refresh(this);
             return;
         }
         listViewTick();
@@ -7461,7 +7629,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onPause() {
         super.onPause();
-        if (isLoomTransport()) return;
+        if (isLoomTransport()) { dismissLoomForwardDialog(); return; }
         endListViews();
         if (storiesBulletin != null) {
             storiesBulletin.hide();
@@ -7490,7 +7658,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean onBackPressed(boolean invoked) {
-        if (isLoomTransport()) return super.onBackPressed(invoked);
+        if (isLoomTransport()) {
+            if (isLoomForwardMode() && actionBar != null && actionBar.isSearchFieldVisible()) {
+                if (invoked) actionBar.closeSearchField(); return false;
+            }
+            return super.onBackPressed(invoked);
+        }
         if (hasShownSheet()) {
             if (invoked) closeSheet();
             return false;

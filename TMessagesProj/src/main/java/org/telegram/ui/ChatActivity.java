@@ -2634,6 +2634,8 @@ public class ChatActivity extends BaseFragment implements
         default void openProfile(ChatActivity screen, String conversationId) {}
         default boolean supportsCalls(ChatActivity screen,String conversationId){return false;}
         default void requestCall(ChatActivity screen,String conversationId){}
+        default boolean supportsForward(ChatActivity screen, String conversationId) { return false; }
+        default void requestForward(ChatActivity screen, String sourceConversationId, String sourceRowId) {}
         default boolean supportsReplies(ChatActivity screen, String conversationId) { return false; }
         default void sendReply(ChatActivity screen, String conversationId, String text, String targetRowId) {
             throw new IllegalStateException("Loom replies not supported");
@@ -2867,7 +2869,7 @@ public class ChatActivity extends BaseFragment implements
     public static final class LoomMessageRow {
         public final String id, text;
         public final long epochMillis;
-        public final boolean outgoing, canReply;
+        public final boolean outgoing, canReply, forwarded, canForward;
         public final CharSequence deliveryStatus;
         public final LoomAttachment attachment;
         public final LoomReplyRow reply;
@@ -2893,17 +2895,23 @@ public class ChatActivity extends BaseFragment implements
         }
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio) {
-            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0);
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, false);
+        }
+        /** Source flags are authenticated by the coordinator, never inferred from visible message text. */
+        public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
+                              LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
+                              boolean forwarded, boolean canForward) {
+            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0, forwarded, canForward);
         }
         /** Group text only. Sequence from authenticated MLS event/outbox, not a made-up timestamp. */
         public static LoomMessageRow forGroup(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                               LoomDeliveryState deliveryState, String senderAddress, String senderDisplayName, long groupSequence) {
             return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, null, false, null, deliveryState, null,
-                    true, senderAddress, senderDisplayName, groupSequence);
+                    true, senderAddress, senderDisplayName, groupSequence, false, false);
         }
         private LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
-                               boolean group, String senderAddress, String senderDisplayName, long groupSequence) {
+                               boolean group, String senderAddress, String senderDisplayName, long groupSequence, boolean forwarded, boolean canForward) {
             if (id == null || id.isEmpty() || text == null || deliveryState == null) throw new IllegalArgumentException("Invalid real Loom message");
             this.id = id; this.text = text; this.epochMillis = epochMillis > 0 && epochMillis / 1000L <= Integer.MAX_VALUE ? epochMillis : 0; this.outgoing = outgoing;
             this.group = group;
@@ -2912,13 +2920,17 @@ public class ChatActivity extends BaseFragment implements
             this.groupSequence = group && groupSequence > 0 ? groupSequence : 0;
             this.deliveryStatus = deliveryStatus == null ? "" : deliveryStatus.toString();
             this.attachment = attachment; this.canReply = canReply; this.reply = reply;
+            this.forwarded = forwarded;
+            // Direct-only text, actual confirmed source; never forward pending media/control/MLS via this UI.
+            this.canForward = canForward && !group && attachment == null && audio == null && !text.trim().isEmpty()
+                    && (!outgoing || deliveryState == LoomDeliveryState.SENT || deliveryState == LoomDeliveryState.DELIVERED || deliveryState == LoomDeliveryState.READ);
             this.deliveryState = outgoing ? deliveryState : LoomDeliveryState.NONE;
             this.audio = audio;
             if (audio != null && attachment != null && (attachment.kind == LoomAttachmentKind.PHOTO || attachment.kind == LoomAttachmentKind.VIDEO))
                 throw new IllegalArgumentException("Audio cannot be a photo");
         }
         LoomMessageRow withAudio(LoomAudioRow value) {
-            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence);
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence, forwarded, canForward);
         }
     }
 
@@ -3123,6 +3135,14 @@ public class ChatActivity extends BaseFragment implements
         try { dialog.show(); } catch (RuntimeException unavailableWindow) { loomReceivedPhotoDialog = null; }
     }
 
+    private boolean loomCanForward(LoomMessageRow row) {
+        return row != null && row.canForward && !row.group && loomChatSource != null
+                && loomChatSource.supportsForward(this, loomConversationId());
+    }
+    private void selectLoomForward(String opaqueId) {
+        LoomMessageRow row = findLoomMessageRow(opaqueId);
+        if (loomCanForward(row)) loomChatSource.requestForward(this, loomConversationId(), row.id);
+    }
     private boolean loomCanReplyTo(LoomMessageRow row) {
         return row != null && row.canReply && loomChatSource != null && loomChatCanSend
                 && loomChatSource.supportsReplies(this, loomConversationId()) && loomAttachmentDraft == null && loomVoiceDraft == null
@@ -3169,6 +3189,8 @@ public class ChatActivity extends BaseFragment implements
                 .setLongPressSelectionEnabled(false);
         if (loomCanReplyTo(row))
             options.add(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), () -> selectLoomReply(opaqueId));
+        if (loomCanForward(row))
+            options.add(R.drawable.msg_forward, LocaleController.getString(R.string.Forward), () -> selectLoomForward(opaqueId));
         if (!TextUtils.isEmpty(row.text))
             options.add(R.drawable.msg_copy, LocaleController.getString(R.string.Copy), () -> copyLoomMessageText(opaqueId));
         if (loomCanOpenPhoto(row) || loomCanOpenVideo(row) || loomCanExportAudio(row))
@@ -40248,6 +40270,7 @@ public class ChatActivity extends BaseFragment implements
                         loomChatSource.seekAudio(ChatActivity.this, loomConversationId(), current.id, progress);
                 } : null);
                 cell.setLoomPresentationState(row.deliveryState, rendered.pinnedTop, rendered.pinnedBottom);
+                cell.setLoomForwarded(row.forwarded);
                 cell.setLoomGroupSender(row, !rendered.pinnedTop);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
