@@ -101,7 +101,7 @@ public final class NodeActivity extends ComponentActivity {
     private void render(AccountEnrollment.State state,String username){
         if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED || state==AccountEnrollment.State.SIGNED_OUT){
             view.showAccountAfterVerifiedChallenge(true,true);
-            view.configureAccount(username,state==AccountEnrollment.State.PREPARED,state!=null);
+            view.configureAccount(username,state==AccountEnrollment.State.PREPARED,state!=null,state!=AccountEnrollment.State.RESTORE_PREPARED);
             if(state==AccountEnrollment.State.APPROVED)view.showStatus(getString(R.string.loom_approved));
             if(state==AccountEnrollment.State.REGISTRATION_REQUESTED)view.showStatus(getString(R.string.loom_registration_unknown));
             return;

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bootstrap:
-    name: Native node probe tests and build
+    name: Native messenger tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -26,26 +26,26 @@ jobs:
       - name: Install exact Android SDK components on hosted runner
         run: >-
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-      - name: Test, lint and build experimental probe
+      - name: Test, lint and build native messenger
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew -p loom-android :node-transport:test :node-identity:test :device-auth:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace | tee bootstrap-build.log
+          ./gradlew -p loom-android :node-transport:test :node-identity:test :device-auth:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace | tee native-build.log
       - name: Compute checksums
         run: find loom-android/app/build/outputs/apk -name '*.apk' -print0 | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: loom-next-node-probe-debug-${{ github.sha }}
+          name: loom-next-native-debug-${{ github.sha }}
           path: |
             loom-android/app/build/outputs/apk/debug/*.apk
             SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bootstrap-check-logs
+          name: native-check-logs
           path: |
-            bootstrap-build.log
+            native-build.log
             loom-android/app/build/reports/
             loom-android/node-transport/build/reports/
             loom-android/node-identity/build/reports/

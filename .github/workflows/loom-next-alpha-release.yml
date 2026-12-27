@@ -82,7 +82,7 @@ jobs:
           mkdir -p release
           cp "$apk" release/Loom-0.0.1-alpha-unsigned.apk
           "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging "$apk" > release/apk-metadata.txt
-          grep -F "package: name='io.loom.next.bootstrap'" release/apk-metadata.txt
+          grep -F "package: name='io.loom.next'" release/apk-metadata.txt
           grep -F "versionName='0.0.1-alpha'" release/apk-metadata.txt
           grep -Eq "versionCode='([3-9]|[1-9][0-9]+)'" release/apk-metadata.txt
           # Refuse pre-signed ZIP or mislabeled debug APK.
@@ -163,7 +163,7 @@ jobs:
           "$btools/zipalign" -c -P 16 -v 4 signed/Loom-0.0.1-alpha.apk
           "$btools/aapt" dump badging signed/Loom-0.0.1-alpha.apk > signed/APK-METADATA.txt
           grep -F "versionName='0.0.1-alpha'" signed/APK-METADATA.txt
-          grep -F "package: name='io.loom.next.bootstrap'" signed/APK-METADATA.txt
+          grep -F "package: name='io.loom.next'" signed/APK-METADATA.txt
           cp gates/release-gates.json signed/RELEASE-GATES.json
           printf '%s\n' "$RELEASE_SHA" > signed/COMMIT.txt
           (cd signed && sha256sum Loom-0.0.1-alpha.apk APK-SIGNATURE.txt APK-METADATA.txt RELEASE-GATES.json COMMIT.txt > SHA256SUMS)

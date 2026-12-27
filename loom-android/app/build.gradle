@@ -3,7 +3,7 @@ android {
     namespace 'io.loom.next.bootstrap'
     compileSdk 36
     defaultConfig {
-        applicationId 'io.loom.next.bootstrap'
+        applicationId 'io.loom.next'
         minSdk 23
         targetSdk 36
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'

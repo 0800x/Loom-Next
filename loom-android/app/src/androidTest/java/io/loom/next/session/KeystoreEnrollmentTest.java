@@ -96,4 +96,28 @@ public class KeystoreEnrollmentTest {
         assertEquals("refresh-second",afterRestart.session().refreshToken);assertEquals(1,refreshes[0]);
         try(AccountEnrollment.DeviceContext device=afterRestart.openDeviceContext()){assertEquals(afterRestart.session().deviceId,device.local.deviceId);}
     }
+
+    private static String phrase(byte[] entropy){
+        StringBuilder p=new StringBuilder();for(String w:io.loom.next.auth.RecoveryPhrase.encode(entropy)){if(p.length()>0)p.append(' ');p.append(w);}return p.toString();
+    }
+    @Test public void incorrectUnconfirmedRestoreCanBeCorrectedWithoutReplacingConfirmedIdentity()throws Exception{
+        KeystoreVault vault=new KeystoreVault(context(),namespace(),"restore-test",64*1024);
+        DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,ORIGIN,DiscoveryVerifier.PROTOCOL,PIN,KEY,SIG);
+        byte[] correct=new byte[32],wrong=new byte[32];wrong[0]=1;
+        String id=AccountIdentity.fromEntropy(correct).identityId;
+        AccountApi api=new AccountApi(n,PIN,(method,uri,body,h,created)->{
+            if(uri.getPath().endsWith("/challenge")){try{return challenge(body);}catch(Exception e){throw new IOException(e);}}
+            if(uri.getPath().endsWith("/login"))return new AccountApi.Response(200,response("access","refresh").put("identityId",id));
+            if(uri.getPath().endsWith("/key-bundle"))return new AccountApi.Response(200,new JSONObject());
+            throw new IOException("Unexpected operation");
+        });
+        AccountEnrollment enrollment=new AccountEnrollment(vault,api);
+        try{enrollment.login("alice","correct-password".toCharArray(),"Android",phrase(wrong));fail("Incorrect recovery accepted");}
+        catch(SecurityException expected){}
+        assertEquals(AccountEnrollment.State.RESTORE_PREPARED,enrollment.state());
+        assertEquals(AccountEnrollment.State.ENROLLED,enrollment.login("alice","correct-password".toCharArray(),"Android",phrase(correct)).state);
+        assertEquals(id,enrollment.session().identityId);
+        try{enrollment.login("alice","correct-password".toCharArray(),"Android",phrase(wrong));fail("Confirmed identity overwritten");}
+        catch(IllegalStateException expected){}
+    }
 }

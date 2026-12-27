@@ -76,6 +76,9 @@ public final class AccountEnrollment {
                     throw new IllegalArgumentException("Invalid registration data");
                 local=entropy(record);confirmed=RecoveryPhrase.decode(confirmedPhrase);
                 if(!MessageDigest.isEqual(local,confirmed))throw new SecurityException("Recovery confirmation does not match");
+                // Challenge before the durable intent as well as inside the credential
+                // request; a definite preflight failure must not mark registration ambiguous.
+                api.verifyLiveNode();
                 record.put("state",State.REGISTRATION_REQUESTED.name()); save(record);
                 AccountApi.Registration response=api.register(username,displayName,new String(password),deviceName,AccountIdentity.fromEntropy(local));
                 if(response.session==null){
@@ -109,6 +112,8 @@ public final class AccountEnrollment {
             byte[] secret=null, prior=null;
             try{
                 String normalized=username.trim().toLowerCase(Locale.ROOT);
+                if(!normalized.matches("[a-z0-9_][a-z0-9_.-]{2,31}")||password==null||password.length<10||password.length>512)
+                    throw new IllegalArgumentException("Invalid login data");
                 secret=RecoveryPhrase.decode(recoveryPhrase);
                 JSONObject record=read();
                 if(record!=null){
@@ -116,8 +121,12 @@ public final class AccountEnrollment {
                     if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state) && !State.SIGNED_OUT.name().equals(state))
                         throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
                     prior=entropy(record);
-                    if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret))
-                        throw new SecurityException("Recovery does not match saved account");
+                    if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret)){
+                        // Only an explicitly unconfirmed restoration can be corrected
+                        // by the user. Never replace a generated/confirmed identity.
+                        if(!State.RESTORE_PREPARED.name().equals(state))throw new SecurityException("Recovery does not match saved account");
+                        record.put("username",normalized).put("identityEntropy",encode(secret));save(record);
+                    }
                     if(State.PENDING_APPROVAL.name().equals(state) && poll(record).state!=State.APPROVED)
                         throw new IllegalStateException("Operator approval not granted");
                 }else{

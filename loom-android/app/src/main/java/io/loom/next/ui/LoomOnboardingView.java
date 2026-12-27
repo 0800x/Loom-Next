@@ -159,8 +159,8 @@ public final class LoomOnboardingView extends ScrollView {
         message.setText(R.string.loom_verified_node);
         setBusy(false);
     }
-    public void configureAccount(String savedUsername,boolean register,boolean lockMode){
-        usernameLocked=savedUsername!=null;
+    public void configureAccount(String savedUsername,boolean register,boolean lockMode,boolean lockUsername){
+        usernameLocked=lockUsername&&savedUsername!=null;
         if(savedUsername!=null)username.setText(savedUsername);
         username.setEnabled(!usernameLocked&&!busy);
         switchMode.setVisibility(lockMode?GONE:VISIBLE);

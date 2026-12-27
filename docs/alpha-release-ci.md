@@ -5,7 +5,7 @@ The workflow **Loom Next signed alpha release** runs only on the explicit `v0.0.
 ## Candidate preconditions
 
 1. Candidate must be on the existing develop lineage; no force-push or branch replacement.
-2. Set Android versionName to `0.0.1-alpha`, versionCode to at least 3, keep current package ID `io.loom.next.bootstrap` and preserve existing app data/key policies.
+2. Set Android versionName to `0.0.1-alpha`, versionCode to at least 3, use clean release package ID `io.loom.next` (distinct from internal diagnostic `io.loom.next.bootstrap` and original Loom `app.loom.messenger`); preserve data/key policies for this release identity.
 3. Confirm native controller actually supports onboarding, actual authenticated account/device enrollment, real conversation and encrypted direct text send/receive, and real persistent restart, not mock-returned data. Confirm required emulator test `io.loom.next.session.LoomMessengerEndToEndTest.nativeOnboardingAndBidirectionalDirectText` exists and passes. Do not rename or waive the gate in lieu of implementing the test.
 4. Existing workflows must remain active on tag pushes: development checks, the genuine Node 0.10.18/0.10.19 pinned-version matrix and Android API 35 emulator. The tag release verifies all three companion runs match the exact tag and SHA. It inspects specific job steps and actual non-skipped JUnit XML from current-attempt artifacts, including both Node matrix runs, two Android Keystore methods, and the real Android native end-to-end method. The signed release build additionally runs release-unit tests, release lint, and assembleRelease; the uploaded debug probe artifacts are **never** released.
 
