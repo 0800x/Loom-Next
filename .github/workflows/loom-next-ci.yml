@@ -30,15 +30,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew -p loom-next-bootstrap testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace | tee bootstrap-build.log
+          ./gradlew -p loom-android :node-transport:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace | tee bootstrap-build.log
       - name: Compute checksums
-        run: find loom-next-bootstrap/build/outputs/apk -name '*.apk' -print0 | xargs -0 sha256sum > SHA256SUMS
+        run: find loom-android/app/build/outputs/apk -name '*.apk' -print0 | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: loom-next-node-probe-debug-${{ github.sha }}
           path: |
-            loom-next-bootstrap/build/outputs/apk/debug/*.apk
+            loom-android/app/build/outputs/apk/debug/*.apk
             SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
@@ -46,7 +46,8 @@ jobs:
           name: bootstrap-check-logs
           path: |
             bootstrap-build.log
-            loom-next-bootstrap/build/reports/
+            loom-android/app/build/reports/
+            loom-android/node-transport/build/reports/
   baseline:
     name: Untouched upstream baseline compile (not distributed)
     # This pinned, expensive baseline runs on first workflow addition and explicit requests, not every bootstrap edit.

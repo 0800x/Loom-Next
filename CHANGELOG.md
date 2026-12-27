@@ -3,3 +3,5 @@
 - Preserved source baseline in upstream/master and created develop.
 - Added architecture, licensing, build, migration, security, roadmap and verification checkpoints.
 - Baseline build attempted; blocked before compilation. No release yet.
+
+- Separate `loom-android/app` and pure Java `loom-android/node-transport` modules; CI checks renamed targets.

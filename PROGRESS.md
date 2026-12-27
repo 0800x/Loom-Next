@@ -4,3 +4,7 @@
 Implemented isolated Java/Android node metadata probe under `loom-next-bootstrap`, independent of Telegram runtime; HTTPS only, bounded response, no redirects and no credentials. Added tests for origin validation and bounded reads; CI build/test pending. This does not verify signed discovery, auth or messaging.
 
 Integrated original emerald branding into independent probe resources only. First GitHub run 52107205568: bootstrap failed before compilation because android-actions/setup-android@v3 attempts obsolete SDK package `tools` (not found); switched to hosted runner SDK manager. Baseline job was still in checkout at the check. No compiled APK yet.
+
+Run #52107472570: bootstrap job 161122502118 completed successfully (unit tests, lint, APK build, checksum, artifact upload). Upstream baseline job 161122501659 pending checkout at last check. Renamed Loom-owned harness to `loom-android`: `:app` and pure Java `:node-transport`; moved existing tests to the transport library, retained experimental package/app ID and all unmodified upstream directories. New module CI pending; no messaging parity or release.
+
+Replaced previous glyph with original Warp/Weft woven mesh identity, deep emerald and mint; nine vector/adaptive/notification/splash resources plus ten legacy icon PNGs and README assets. Brand SVG/XML parsed and PNG density/alpha checked; integrated app build still pending.
