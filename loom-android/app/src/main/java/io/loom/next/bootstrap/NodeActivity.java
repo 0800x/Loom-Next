@@ -1,6 +1,10 @@
 package io.loom.next.bootstrap;
 
 import io.loom.next.transport.NodeTransport;
+import io.loom.next.identity.DiscoveryVerifier;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import org.json.JSONObject;
 
 import android.app.Activity;
 import android.os.Bundle;
@@ -56,19 +60,37 @@ public final class NodeActivity extends Activity {
         check.setEnabled(false);
         result.setText(R.string.checking);
         worker.submit(() -> {
-            String message;
             try {
-                NodeInfo info = new NodeInfo(NodeTransport.fetch(address));
-                message = getString(R.string.unverified) + "\n\n" + info.display();
+                JSONObject doc = new JSONObject(NodeTransport.fetchDiscovery(address));
+                DiscoveryVerifier.Verified verified = DiscoveryVerifier.verify(address,
+                        doc.getString("endpoint"), doc.getString("protocol"),
+                        doc.getString("nodeId"), doc.getString("publicKey"), doc.getString("signature"));
+                SharedPreferences pins = getSharedPreferences("loom_public_node_pins", MODE_PRIVATE);
+                boolean pinned = DiscoveryVerifier.matchesPin(verified, pins.getString(verified.authority, null));
+                NodeInfo info = new NodeInfo(NodeTransport.fetch(verified.endpoint));
+                if (!verified.nodeId.equals(info.nodeId)) throw new SecurityException("Metadata identity mismatch");
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    String summary = info.display() + "\n\n" + verified.fingerprint;
+                    result.setText(getString(pinned ? R.string.pinned : R.string.not_pinned) + "\n\n" + summary);
+                    if (pinned) { check.setEnabled(true); return; }
+                    new AlertDialog.Builder(this).setTitle(R.string.confirm_pin)
+                            .setMessage(getString(R.string.compare_fingerprint) + "\n\n" + verified.authority + "\n" + verified.fingerprint)
+                            .setPositiveButton(R.string.trust_node, (dialog, which) -> {
+                                if (pins.getString(verified.authority, null) != null) {
+                                    result.setText(R.string.identity_changed);
+                                    return;
+                                }
+                                boolean saved = pins.edit().putString(verified.authority, verified.nodeId).commit();
+                                result.setText(getString(saved ? R.string.pinned : R.string.failed) + "\n\n" + summary);
+                            }).setNegativeButton(android.R.string.cancel, null)
+                            .setOnDismissListener(dialog -> check.setEnabled(true)).show();
+                });
+            } catch (SecurityException error) {
+                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) { result.setText(R.string.identity_changed); check.setEnabled(true); } });
             } catch (Exception error) {
-                message = getString(R.string.failed);
+                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) { result.setText(R.string.failed); check.setEnabled(true); } });
             }
-            final String output = message;
-            runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                result.setText(output);
-                check.setEnabled(true);
-            });
         });
     }
     @Override protected void onDestroy() { worker.shutdownNow(); super.onDestroy(); }

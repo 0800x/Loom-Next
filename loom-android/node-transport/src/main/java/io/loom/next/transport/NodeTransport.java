@@ -21,18 +21,25 @@ public final class NodeTransport {
         }
         return base.resolve("/api/v1/server/info");
     }
-    static String readBounded(InputStream stream) throws IOException {
+    static String readBounded(InputStream stream) throws IOException { return readBounded(stream, MAX_BYTES); }
+    private static String readBounded(InputStream stream, int maxBytes) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
         int n;
         while ((n = stream.read(buffer)) != -1) {
-            if (n > MAX_BYTES - out.size()) throw new IOException("Response too large");
+            if (n > maxBytes - out.size()) throw new IOException("Response too large");
             out.write(buffer, 0, n);
         }
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
     public static String fetch(String origin) throws IOException {
-        HttpsURLConnection conn = (HttpsURLConnection) infoUri(origin).toURL().openConnection();
+        return fetchUri(infoUri(origin), MAX_BYTES);
+    }
+    public static String fetchDiscovery(String origin) throws IOException {
+        return fetchUri(infoUri(origin).resolve("/.well-known/loom/server"), 64 * 1024);
+    }
+    private static String fetchUri(URI uri, int maxBytes) throws IOException {
+        HttpsURLConnection conn = (HttpsURLConnection) uri.toURL().openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(12000);
         conn.setInstanceFollowRedirects(false);
@@ -45,8 +52,8 @@ public final class NodeTransport {
             String type = conn.getContentType();
             if (type == null || !type.split(";", 2)[0].trim().equalsIgnoreCase("application/json"))
                 throw new IOException("Unexpected content type");
-            if (conn.getContentLength() > MAX_BYTES) throw new IOException("Response too large");
-            try (InputStream stream = conn.getInputStream()) { return readBounded(stream); }
+            if (conn.getContentLength() > maxBytes) throw new IOException("Response too large");
+            try (InputStream stream = conn.getInputStream()) { return readBounded(stream, maxBytes); }
         } finally { conn.disconnect(); }
     }
 }

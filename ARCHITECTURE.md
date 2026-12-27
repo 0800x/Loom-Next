@@ -9,3 +9,7 @@ Node metadata GET `/.well-known/loom/server` (signed federation discovery), `/ap
 
 ## Current Loom-owned source
 `loom-android/app` (Android UI and metadata projection) depends on `loom-android/node-transport` (pure Java HTTPS transport). Transport defines no Telegram dependencies; future protocol/identity/storage modules are separate milestones, not empty folders. Experimental package `io.loom.next.bootstrap` is deliberately retained for install continuity; transport package is now `io.loom.next.transport`.
+
+`loom-android/node-identity` verifies signed federation discovery using independently written Java and the Bouncy Castle lightweight implementation. NodeTransport performs HTTPS-only `/.well-known/loom/server` (64 KiB), then `/api/v1/server/info` (128 KiB). The app explicitly confirms public fingerprint before local trust pin; no login/credentials until device authentication is implemented and tested.
+
+`loom-android/device-auth` starts the independent Loom signed request contract with canonical payload generation, strict field validation and fixture tests; no sign-in/session state, signing key or network request yet.

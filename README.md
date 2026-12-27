@@ -8,7 +8,7 @@ Native Android client under development for the independent [Loom network](https
 | Feature | State |
 |---|---|
 | Upstream source baseline | pinned; compilation blocked locally at Gradle download |
-| Native node setup | isolated read-only HTTPS metadata probe; build unverified |
+| Native node setup | isolated HTTPS metadata and signed node discovery/pinning; newest build pending |
 | Identity, device linking, direct encrypted messaging | not implemented |
 | MLS groups, federation, DTN, calls | not implemented |
 | Desktop | future after Android interoperability |
@@ -20,7 +20,10 @@ The upstream source is derived from [Telegram Android](https://github.com/Telegr
 
 ## Source layout
 - `loom-android/app`: native Android entry point, node-setup UI, localization and visual assets; currently an experimental metadata probe, not a messenger.
+- `loom-android/node-identity`: verifies Loom federation discovery signatures and node ID, with independent known-answer fixtures. No account keys.
 - `loom-android/node-transport`: independent Java library for HTTPS node requests and transport tests. No Android or Telegram dependencies.
 - `TMessagesProj*`, `TMessagesProj_Modules`: preserved upstream reference for staged reuse. See [migration map](MIGRATION.md).
 
-Brand: Warp/Weft is an original woven mesh mark representing redundant paths and secure connection, not a feature-completion claim. Master assets under `assets/brand/`.
+Node verification uses first-use explicit fingerprint comparison, then rejects changed saved node IDs. This is a public identity pin, not TLS certificate pinning or proof of account authentication.
+
+`loom-android/device-auth`: canonical device-request proof payload and tests only; not account authentication.

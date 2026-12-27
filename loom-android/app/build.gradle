@@ -6,10 +6,10 @@ android {
         applicationId 'io.loom.next.bootstrap'
         minSdk 23
         targetSdk 36
-        versionCode 1
-        versionName '2.0.0-alpha.1-node-probe'
+        versionCode 2
+        versionName '2.0.0-alpha.2-node-verification'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     lint { abortOnError true }
 }
-dependencies { implementation project(':node-transport');  testImplementation 'junit:junit:4.13.2' }
+dependencies { implementation project(':node-transport'); implementation project(':node-identity');  testImplementation 'junit:junit:4.13.2' }

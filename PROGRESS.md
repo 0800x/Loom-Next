@@ -7,4 +7,6 @@ Integrated original emerald branding into independent probe resources only. Firs
 
 Run #52107472570: bootstrap job 161122502118 completed successfully (unit tests, lint, APK build, checksum, artifact upload). Upstream baseline job 161122501659 pending checkout at last check. Renamed Loom-owned harness to `loom-android`: `:app` and pure Java `:node-transport`; moved existing tests to the transport library, retained experimental package/app ID and all unmodified upstream directories. New module CI pending; no messaging parity or release.
 
-Replaced previous glyph with original Warp/Weft woven mesh identity, deep emerald and mint; nine vector/adaptive/notification/splash resources plus ten legacy icon PNGs and README assets. Brand SVG/XML parsed and PNG density/alpha checked; integrated app build still pending.
+Run #52108016938 on d728ecc succeeded: renamed modules tests, lint, assembleDebug, SHA256, artifact upload. Artifact 17975767233 ZIP digest verified; APK SHA256 1e39b70a6264a7f1dc9f3e2c6676e9acaf8d75b368f4028eeba90a2a58132ff7, existing Android Debug v1 signature and 34 signed entries verified; device installation and v2/v3 not independently checked. Signed discovery/pinning implementation now ready for CI on next commit; no auth or messaging.
+
+Added pure Java device-proof canonical payload groundwork and independent fixture; no secret handling or auth requests enabled.
