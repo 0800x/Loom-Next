@@ -138,7 +138,7 @@ cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and all
-# six explicit genuine E2E PASS markers. No test waiver.
+# seven explicit genuine E2E PASS markers. No test waiver.
 python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
 adb shell am force-stop "$PACKAGE"
 counters e2e

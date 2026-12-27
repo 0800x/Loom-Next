@@ -3933,12 +3933,25 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
     }
 
-    // Genuine upstream composer, with only the text controls enabled for Loom direct-v1.
+    // Genuine upstream composer, with only implemented Loom direct-v1 controls enabled.
     public interface LoomTextSender { void send(String text); }
+    public interface LoomAttachmentActions {
+        void pick();
+        void clear();
+        void send(String caption);
+    }
     private final boolean loomTextOnly;
     private LoomTextSender loomSender;
     private boolean loomCanSend;
     private String loomPendingDraft;
+    private LoomAttachmentActions loomAttachmentActions;
+    private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
+    private boolean loomAttachmentSupported;
+    private ImageView loomAttachButton;
+    private LinearLayout loomAttachmentPreview;
+    private org.telegram.ui.Cells.TextDetailSettingsCell loomAttachmentDetails;
+    private TextView loomRemoveAttachment;
+    private BottomSheet loomAttachmentSheet;
 
     public static ChatActivityEnterView forLoom(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment,
                                                 Theme.ResourcesProvider resourcesProvider, LoomTextSender sender) {
@@ -3950,9 +3963,52 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomSender = sender;
         setClipChildren(false);
         setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        loomAttachmentPreview = new LinearLayout(context);
+        loomAttachmentPreview.setGravity(Gravity.CENTER_VERTICAL);
+        loomAttachmentPreview.setVisibility(GONE);
+        loomAttachmentDetails = new org.telegram.ui.Cells.TextDetailSettingsCell(context);
+        loomAttachmentPreview.addView(loomAttachmentDetails, new LinearLayout.LayoutParams(0, dp(64), 1));
+        loomRemoveAttachment = new TextView(context);
+        loomRemoveAttachment.setText(getString(R.string.Remove));
+        loomRemoveAttachment.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
+        loomRemoveAttachment.setGravity(Gravity.CENTER);
+        loomRemoveAttachment.setPaddingRelative(dp(12), 0, dp(12), 0);
+        loomRemoveAttachment.setMinWidth(dp(48));
+        loomRemoveAttachment.setFocusable(true);
+        loomRemoveAttachment.setOnClickListener(v -> {
+            if (loomAttachmentActions != null && loomAttachmentDraft != null && !loomAttachmentDraft.busy
+                    && loomPendingDraft == null) loomAttachmentActions.clear();
+        });
+        loomAttachmentPreview.addView(loomRemoveAttachment, new LinearLayout.LayoutParams(LayoutHelper.WRAP_CONTENT, dp(48)));
+        column.addView(loomAttachmentPreview, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.BOTTOM);
         row.setPaddingRelative(dp(8), dp(4), dp(8), dp(4));
+        // Original upstream attach icon and theme selector. Disabled until the real host enables file support.
+        loomAttachButton = new ImageView(context);
+        loomAttachButton.setScaleType(ImageView.ScaleType.CENTER);
+        ThemeBind.colorFilter(loomAttachButton, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+        loomAttachButton.setImageResource(R.drawable.msg_input_attach2);
+        loomAttachButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        loomAttachButton.setContentDescription(getString(R.string.AccDescrAttachButton));
+        loomAttachButton.setFocusable(true);
+        loomAttachButton.setVisibility(GONE);
+        loomAttachButton.setOnClickListener(v -> {
+            if (loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
+                    || loomAttachmentDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
+            BottomSheet.Builder sheet = new BottomSheet.Builder(parentActivity, false, resourcesProvider);
+            sheet.setItems(new CharSequence[] { getString(R.string.Files) }, new int[] { R.drawable.msg_input_attach2 }, (dialog, which) -> {
+                if (which == 0 && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend
+                        && loomAttachmentDraft == null && loomPendingDraft == null) loomAttachmentActions.pick();
+            });
+            loomAttachmentSheet = sheet.create();
+            loomAttachmentSheet.setOnDismissListener(dialog -> loomAttachmentSheet = null);
+            loomAttachmentSheet.show();
+        });
+        row.addView(loomAttachButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         messageEditText = new EditTextCaption(context, resourcesProvider);
         messageEditText.setTextSize(17);
         messageEditText.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
@@ -3978,17 +4034,20 @@ public class ChatActivityEnterView extends FrameLayout implements
         sendButton.setOnClickListener(v -> {
             if (!loomCanSend || loomPendingDraft != null) return;
             String value = messageEditText.getText().toString();
-            if (value.trim().isEmpty()) return;
+            if (loomAttachmentDraft == null && value.trim().isEmpty()) return;
+            if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null)) return;
             loomPendingDraft = value;
             updateLoomSendButton();
             try {
-                loomSender.send(value);
+                if (loomAttachmentDraft != null) loomAttachmentActions.send(value);
+                else loomSender.send(value);
             } catch (RuntimeException error) {
                 finishLoomSend(false);
             }
         });
         row.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        addView(row, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        column.addView(row, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addView(column, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         messageEditText.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { updateLoomSendButton(); }
@@ -3999,10 +4058,49 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private void updateLoomSendButton() {
         if (!loomTextOnly || messageEditText == null || sendButton == null) return;
-        boolean enabled = loomCanSend && loomPendingDraft == null && !messageEditText.getText().toString().trim().isEmpty();
+        boolean enabled = loomCanSend && loomPendingDraft == null && (loomAttachmentDraft == null
+                ? !messageEditText.getText().toString().trim().isEmpty()
+                : loomAttachmentSupported && !loomAttachmentDraft.busy && loomAttachmentActions != null);
         sendButton.setEnabled(enabled);
         sendButton.setIconDimmed(!enabled);
         messageEditText.setEnabled(loomCanSend);
+        if (loomAttachButton != null) {
+            boolean pickAllowed = loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomPendingDraft == null;
+            loomAttachButton.setVisibility(loomAttachmentSupported ? VISIBLE : GONE);
+            loomAttachButton.setEnabled(pickAllowed);
+            loomAttachButton.setAlpha(pickAllowed ? 1f : .45f);
+        }
+        if (loomAttachmentPreview != null) {
+            boolean hasDraft = loomAttachmentSupported && loomAttachmentDraft != null;
+            loomAttachmentPreview.setVisibility(hasDraft ? VISIBLE : GONE);
+            if (hasDraft) {
+                String details = loomAttachmentDraft.sizeBytes < 0 ? "" : AndroidUtilities.formatFileSize(loomAttachmentDraft.sizeBytes);
+                if (!TextUtils.isEmpty(loomAttachmentDraft.status)) details += (details.isEmpty() ? "" : " · ") + loomAttachmentDraft.status;
+                loomAttachmentDetails.setTextAndValueAndIcon(loomAttachmentDraft.displayName, details, R.drawable.msg_input_attach2, false);
+                loomRemoveAttachment.setEnabled(!loomAttachmentDraft.busy && loomPendingDraft == null);
+                loomRemoveAttachment.setAlpha(loomRemoveAttachment.isEnabled() ? 1f : .45f);
+            } else {
+                loomAttachmentDetails.setTextAndValue("", "", false);
+            }
+        }
+
+    }
+
+    public void setLoomAttachmentActions(LoomAttachmentActions actions) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomAttachmentActions = actions;
+        updateLoomSendButton();
+    }
+
+    public void setLoomAttachmentState(boolean supported, ChatActivity.LoomAttachmentDraft draft) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomAttachmentSupported = supported;
+        loomAttachmentDraft = supported ? draft : null;
+        if (!supported && loomAttachmentSheet != null) {
+            loomAttachmentSheet.dismiss();
+            loomAttachmentSheet = null;
+        }
+        updateLoomSendButton();
     }
 
     public void setLoomSendAllowed(boolean allowed) {
@@ -10972,7 +11070,15 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomCanSend = false;
             loomSender = null;
             loomPendingDraft = null;
+            loomAttachmentSupported = false;
+            loomAttachmentDraft = null;
+            loomAttachmentActions = null;
+            if (loomAttachmentSheet != null) {
+                loomAttachmentSheet.dismiss();
+                loomAttachmentSheet = null;
+            }
             if (messageEditText != null) messageEditText.setText("");
+            updateLoomSendButton();
             return;
         }
         aiAlwaysCancel(false); // [AI-ALWAYS]

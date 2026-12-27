@@ -1,6 +1,14 @@
 package org.telegram.ui;
 
 import android.os.Bundle;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
 import android.widget.TextView;
@@ -8,14 +16,21 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.espresso.UiController;
+import androidx.test.espresso.intent.Intents;
+import static androidx.test.espresso.intent.Intents.intending;
+import static androidx.test.espresso.intent.Intents.intended;
+import static androidx.test.espresso.intent.matcher.IntentMatchers.hasAction;
 import androidx.test.espresso.ViewAction;
 import androidx.test.espresso.ViewInteraction;
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
 import io.loom.next.auth.RecoveryPhrase;
+import io.loom.next.auth.MediaCipher;
+import io.loom.next.auth.VerifiedFileAttachment;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.session.AccountApi;
 import io.loom.next.session.ChatApi;
+import io.loom.next.session.FileAttachmentApi;
 import io.loom.next.transport.NodeTransport;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
@@ -26,6 +41,9 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
@@ -101,6 +119,108 @@ public class LoomTelegramEndToEndTest {
             Thread.sleep(250);
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("No real incoming message");
+    }
+    private static Uri document(Context context,String name,byte[] content)throws Exception{
+        ContentResolver resolver=context.getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME,name);
+        values.put(MediaStore.Downloads.MIME_TYPE,"application/octet-stream");
+        values.put(MediaStore.Downloads.RELATIVE_PATH,"Download/LoomCI");
+        values.put(MediaStore.Downloads.IS_PENDING,1);
+        Uri uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+        assertNotNull(uri);
+        try(OutputStream out=resolver.openOutputStream(uri,"w")){assertNotNull(out);out.write(content);}
+        ContentValues published=new ContentValues();published.put(MediaStore.Downloads.IS_PENDING,0);resolver.update(uri,published,null,null);
+        return uri;
+    }
+    private static byte[] readDocument(Context context,Uri uri)throws Exception{
+        try(InputStream in=context.getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            assertNotNull(in);byte[] block=new byte[4096];int n;
+            while((n=in.read(block))!=-1){if(n==0)continue;out.write(block,0,n);if(out.size()>MediaCipher.MAX_CLEAR_BYTES)throw new AssertionError("Unexpected export size");}
+            return out.toByteArray();
+        }
+    }
+    private static void chooseFile(int resultCode,Uri uri)throws Exception{
+        Intents.init();
+        try{
+            Intent result=uri==null?null:new Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(resultCode,result));
+            visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());
+            visible(withText(org.telegram.messenger.R.string.Files)).perform(click());
+            intended(hasAction(Intent.ACTION_OPEN_DOCUMENT));
+        }finally{Intents.release();}
+    }
+    private static ChatApi.Event awaitAnotherIncoming(ChatApi api,String sender,String previousClientId)throws Exception{
+        long deadline=System.currentTimeMillis()+90000;
+        do{
+            for(ChatApi.Event e:api.sync(null,200).events)
+                if("message.created".equals(e.kind)&&sender.equals(e.payload.optString("senderAddress"))&&!previousClientId.equals(e.payload.optString("clientId")))return e;
+            Thread.sleep(250);
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("No real file message after leaving conversation");
+    }
+    /** The chooser result is OS-intent-stubbed against a real MediaStore URI,
+     * not the Node, encryption, file I/O, actual Telegram controls or chat cells. */
+    private static void fileRoundtrip(ActivityScenario<LaunchActivity> app,DiscoveryVerifier.Verified n,
+            AccountApi.Session remote,byte[] remoteSign,byte[] remoteAgree,ChatApi peerApi,
+            ChatApi.Peer own,ChatApi.Peer nativePeer,String nativeAddress,String conversation,String previousClientId)throws Exception{
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        byte[] file=new byte[2*1024*1024+71];for(int i=0;i<file.length;i++)file[i]=(byte)(i*31+17);
+        byte[] incomingFile=new byte[73129];for(int i=0;i<incomingFile.length;i++)incomingFile[i]=(byte)(i*13+3);
+        String name="loom-ci-out-"+UUID.randomUUID()+".bin",incomingName="loom-ci-in-"+UUID.randomUUID()+".bin";
+        Uri selected=null,exported=null;
+        try(FileAttachmentApi media=new FileAttachmentApi(n,n.nodeId,remote,remoteSign)){
+            selected=document(context,name,file);
+            // Real attachment menu must issue the real Android SAF action; a
+            // cancellation must leave the original text composer available.
+            chooseFile(Activity.RESULT_CANCELED,null);
+            waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton),true);
+            chooseFile(Activity.RESULT_OK,selected);
+            visible(withText(name));
+            waitFor(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(ChatActivityEnterView.class))),true).perform(replaceText("CI file caption"),closeSoftKeyboard());
+            waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
+            // Leave the actual ChatActivity while upload/send can continue.
+            androidx.test.espresso.Espresso.pressBack();fragment(app,DialogsActivity.class);
+            ChatApi.Event event=awaitAnotherIncoming(peerApi,nativeAddress,previousClientId);
+            String content=peerApi.decryptText(event,own,nativePeer,remoteAgree);
+            assertFalse(event.payload.toString().contains(name));
+            try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parse(content,n.authority)){
+                assertEquals(name,descriptor.name());assertEquals("CI file caption",descriptor.caption());
+                byte[] encrypted=media.download(descriptor),clear=null;
+                try{clear=MediaCipher.decrypt(descriptor,encrypted);assertArrayEquals(file,clear);}
+                finally{Arrays.fill(encrypted,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);}
+            }
+            visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
+            visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(name))));
+            try(MediaCipher.Sealed sealed=MediaCipher.encrypt(incomingFile)){
+                byte[] encrypted=sealed.ciphertext();
+                try{
+                    FileAttachmentApi.Receipt receipt=media.upload(conversation,encrypted,sealed.clearBytes());
+                    String wire=VerifiedFileAttachment.encode("incoming file",incomingName,receipt.url,n.authority,sealed);
+                    peerApi.send(peerApi.prepareText(conversation,own,nativePeer,wire,UUID.randomUUID().toString(),null));
+                }finally{Arrays.fill(encrypted,(byte)0);}
+            }
+            ViewInteraction cell=visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incomingName))));
+            exported=document(context,"loom-ci-export-"+UUID.randomUUID()+".bin",new byte[0]);
+            Intents.init();
+            try{
+                Intent result=new Intent().setData(exported).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));
+                cell.perform(click());intended(hasAction(Intent.ACTION_CREATE_DOCUMENT));
+            }finally{Intents.release();}
+            String saved=context.getString(io.loom.next.session.core.R.string.loom_file_saved);
+            visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incomingName)),withContentDescription(containsString(saved))));
+            byte[] clear=readDocument(context,exported);
+            try{assertArrayEquals(incomingFile,clear);}finally{Arrays.fill(clear,(byte)0);}
+            app.recreate();fragment(app,DialogsActivity.class);
+            visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
+            visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(name))));
+            visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incomingName))));
+        }finally{
+            Arrays.fill(file,(byte)0);Arrays.fill(incomingFile,(byte)0);
+            if(selected!=null)context.getContentResolver().delete(selected,null,null);
+            if(exported!=null)context.getContentResolver().delete(exported,null,null);
+        }
     }
     private static void fragment(ActivityScenario<LaunchActivity> app,Class<?> expected)throws Exception{
         long deadline=System.currentTimeMillis()+90000;
@@ -178,6 +298,7 @@ public class LoomTelegramEndToEndTest {
                 peerApi.send(peerApi.prepareText(conversation,own,nativePeer,INCOMING,UUID.randomUUID().toString(),null));
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(INCOMING))));
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(OUTGOING))));
+                fileRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation,cid);
                 app.recreate();fragment(app,DialogsActivity.class);
                 visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(INCOMING))));
@@ -185,7 +306,7 @@ public class LoomTelegramEndToEndTest {
                 assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
                     peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
                 Bundle markers=new Bundle();
-                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart"})markers.putString(marker,"pass");
+                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
             }
         }finally{HttpsURLConnection.setDefaultSSLSocketFactory(prior);Arrays.fill(remoteIdentity,(byte)0);Arrays.fill(remoteSign,(byte)0);Arrays.fill(remoteAgree,(byte)0);}

@@ -3,8 +3,10 @@ package io.loom.next.session;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Handler;
+import android.net.Uri;
 import android.os.Looper;
 import io.loom.next.auth.DirectMessageCodec;
+import io.loom.next.auth.VerifiedFileAttachment;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.session.core.R;
 import java.io.IOException;
@@ -32,9 +34,19 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         public final String id,title,preview;public final long epochMillis;public final int unreadCount;
         public ChatRow(String id,String title,String preview,long epochMillis,int unreadCount){this.id=id;this.title=title;this.preview=preview;this.epochMillis=epochMillis;this.unreadCount=unreadCount;}
     }
+    public enum AttachmentState { AVAILABLE,TRANSFERRING,FAILED,SAVED,UNAVAILABLE }
+    /** Presentation metadata only: no capability URL, file key or raw content. */
+    public static final class AttachmentRow {
+        public final String displayName,status;public final long sizeBytes;public final AttachmentState state;
+        public final int progressPercent;
+        AttachmentRow(String displayName,long sizeBytes,AttachmentState state,int progressPercent,String status){
+            this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;
+        }
+    }
     public static final class MessageRow {
-        public final String id,text;public final long epochMillis;public final boolean outgoing;public final Status status;
-        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status){this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;}
+        public final String id,text;public final long epochMillis;public final boolean outgoing;public final Status status;public final AttachmentRow attachment;
+        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status){this(id,text,epochMillis,outgoing,status,null);}
+        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment){this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;}
     }
     public interface Port {
         void showChats(List<ChatRow> chats,boolean loading,CharSequence error);
@@ -42,6 +54,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void navigateToConversation(String id,CharSequence title);
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
+        default void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error) {}
     }
     private final Activity activity;
     private final DiscoveryVerifier.Verified node;
@@ -49,6 +62,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final AccountEnrollment enrollment;
     private final Runnable signedOut;
     private final Port view;
+    private final LoomFileTransfers files;
+    private MediaDraftStore mediaStore;
+    private LoomFileTransfers.Binding binding;
+    private final java.util.HashMap<String,AttachmentState> exportStates=new java.util.HashMap<>();
     // A process-global serialized worker ensures an activity being recreated cannot
     // race its replacement's encrypted store snapshot. Old operations may finish,
     // but no new controller reads until the previous mutation is durably complete.
@@ -62,14 +79,29 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final Runnable tick=new Runnable(){@Override public void run(){if(active&&!closed){synchronize();main.postDelayed(this,8000);}}};
     public LoomMessengerCoordinator(Activity activity,DiscoveryVerifier.Verified node,String pin,AccountEnrollment enrollment,Runnable signedOut,Port view){
         this.activity=activity;this.node=node;this.pin=pin;this.enrollment=enrollment;this.signedOut=signedOut;this.view=java.util.Objects.requireNonNull(view);
+        files=new LoomFileTransfers(activity,node,pin,enrollment,new LoomFileTransfers.Port(){
+            @Override public void stageResult(String conversation,LoomFileTransfers.StageResult result){ui(()->view.fileDraftFinished(conversation,result==LoomFileTransfers.StageResult.ACCEPTED,result!=LoomFileTransfers.StageResult.REJECTED,result==LoomFileTransfers.StageResult.ACCEPTED?null:label(result==LoomFileTransfers.StageResult.UNCERTAIN?R.string.loom_file_stage_uncertain:R.string.loom_file_failed)));}
+            @Override public void changed(){submit(()->safeRender(null));}
+            @Override public void ready(String id,String conversation){submit(()->queueUploaded(id,conversation));}
+            @Override public void transferError(String conversation){submit(()->safeRender(label(R.string.loom_file_failed)));}
+            @Override public void exportResult(String conversation,String messageId,boolean accepted){submit(()->{
+                setExportState(messageId,accepted?AttachmentState.SAVED:AttachmentState.FAILED);
+                safeRender(accepted?null:label(R.string.loom_file_export_failed));
+            });}
+        });
     }
-    public void start(){active=true;main.removeCallbacks(tick);main.post(tick);}
+    public void start(){active=true;main.removeCallbacks(tick);main.post(tick);submit(()->{
+        try{store(enrollment.localSessionForCustody());files.resume(binding);}catch(Exception ignored){}
+    });}
     public void pause(){active=false;main.removeCallbacks(tick);}
     private void ui(Runnable r){main.post(()->{if(!closed&&!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
     private String label(int res){return activity.getString(res);}
     private void submit(Runnable r){if(!closed)WORKER.submit(()->{if(!closed)r.run();});}
     private EncryptedChatStore store(AccountApi.Session session)throws Exception{
-        if(store==null)store=new EncryptedChatStore(activity,session);return store;
+        if(binding==null)binding=new LoomFileTransfers.Binding(session);else binding.require(session);
+        if(store==null)store=new EncryptedChatStore(activity,session);
+        if(mediaStore==null){try{mediaStore=new MediaDraftStore(activity,session);}catch(Exception ignored){}}
+        return store;
     }
     private ChatApi api(AccountEnrollment.DeviceContext context){return new ChatApi(node,pin,context.session,context.signingSeed);}
     private ChatApi.Peer own(ChatApi api,AccountEnrollment.DeviceContext context)throws Exception{
@@ -130,7 +162,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     String id=selected;
                     if(active&&id!=null)markRead(api,id);
                 }
-                render(null);
+                render(null);files.resume(binding);
             }catch(EncryptedChatStore.StorageFull e){safeRender(label(R.string.loom_chat_storage_full));}
             catch(SecurityException e){safeRender(label(R.string.loom_chat_security_blocked));}
             catch(Exception e){safeRender(label(R.string.loom_chat_connection_error));}
@@ -275,6 +307,103 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             }
         });
     }
+    public void sendAttachment(String conversationId,Uri source,String fileName,long declared,String caption){
+        if(!active||closed){ui(()->view.fileDraftFinished(conversationId,false,false,label(R.string.loom_chat_connection_error)));return;}
+        submit(()->{
+            try{
+                store(enrollment.localSessionForCustody());JSONObject c=store.conversation(conversationId);
+                if(c==null||store.pinFor(c.getString("peer"))==null||mediaStore==null)
+                    throw new SecurityException("Verified conversation and media custody required");
+                files.stage(binding,conversationId,source,fileName,declared,caption);
+            }catch(Exception e){ui(()->view.fileDraftFinished(conversationId,false,false,label(R.string.loom_file_failed)));}
+        });
+    }
+    private MediaDraftStore.Draft draft(String id)throws Exception{
+        if(mediaStore==null)return null;
+        for(MediaDraftStore.Draft draft:mediaStore.drafts())if(id.equals(draft.id))return draft;
+        return null;
+    }
+    private void queueUploaded(String id,String conversation){
+        boolean queued=false;
+        try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
+            store(context.session);MediaDraftStore.Draft draft=draft(id);
+            if(draft==null||draft.content==null||!conversation.equals(draft.conversation))return;
+            try(VerifiedFileAttachment file=VerifiedFileAttachment.parse(draft.content,node.authority)){
+                if(file.clearBytes()!=draft.clearBytes||!file.name().equals(draft.name))throw new SecurityException("File draft does not match verified descriptor");
+            }
+            JSONObject existing=store.outgoing(id);
+            if(existing!=null){
+                if(!conversation.equals(existing.getString("conversation"))||!draft.content.equals(existing.getString("text")))
+                    throw new SecurityException("File draft client identifier reused");
+                mediaStore.complete(id);safeRender(null);return;
+            }
+            JSONObject c=store.conversation(conversation);
+            if(c==null)throw new SecurityException("Unknown conversation");
+            ChatApi.Peer own=own(api,context),peer=trusted(api,c.getString("peer"));
+            // This typed, validated content document is intentionally NOT escaped
+            // as literal user text. The existing Direct-v1 envelope protects key+URL.
+            ChatApi.PendingMessage pending=api.prepareText(conversation,own,peer,draft.content,id,null);
+            if(pending.deviceSet==null)throw new SecurityException("Missing recipient snapshot");
+            DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
+            String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
+            if(!draft.content.equals(canonical))throw new SecurityException("Attachment document changed");
+            store.queue(conversation,pending.clientId,pending.ciphertext,header.signature,canonical,pending.deviceSet,null,draft.createdAt);
+            queued=true;mediaStore.complete(id);safeRender(null);flush(api,own,context);safeRender(null);
+        }catch(Exception e){
+            if(!queued&&mediaStore!=null)try{mediaStore.setFailed(id,true);}catch(Exception ignored){}
+            safeRender(label(R.string.loom_file_failed));
+        }
+    }
+    public void retryAttachment(String conversation,String messageId){
+        if(closed||!active||messageId==null||!messageId.startsWith("draft:"))return;
+        submit(()->{
+            try{
+                MediaDraftStore.Draft draft=draft(messageId.substring("draft:".length()));
+                if(draft==null||!conversation.equals(draft.conversation)||!draft.failed)throw new SecurityException("Unknown failed file transfer");
+                JSONObject c=store.conversation(conversation);if(c==null||store.pinFor(c.getString("peer"))==null||blockedPeers.contains(c.getString("peer")))throw new SecurityException("Verify peer before retry");
+                files.retry(binding,draft.id);
+            }catch(Exception e){safeRender(label(R.string.loom_file_failed));}
+        });
+    }
+    public void discardAttachment(String conversation,String messageId){
+        if(closed||!active||messageId==null||!messageId.startsWith("draft:"))return;
+        submit(()->{
+            try{
+                store(enrollment.localSessionForCustody());
+                MediaDraftStore.Draft draft=draft(messageId.substring("draft:".length()));
+                if(draft==null||!conversation.equals(draft.conversation)||!draft.failed||store.outgoing(draft.id)!=null)
+                    throw new SecurityException("Cannot discard an existing message or active transfer");
+                mediaStore.discardFailed(draft.id);safeRender(null);
+            }catch(Exception e){safeRender(label(R.string.loom_file_failed));}
+        });
+    }
+    private void setExportState(String messageId,AttachmentState state){
+        if(exportStates.size()>=128&&!exportStates.containsKey(messageId))exportStates.clear();
+        exportStates.put(messageId,state);
+    }
+    public void exportAttachment(String conversation,String messageId,Uri destination){
+        if(closed)return; // SAF result can arrive just before Activity.onResume
+        submit(()->{
+            try{
+                JSONObject message=store==null?null:store.message(messageId);
+                if(message==null||!conversation.equals(message.getString("conversation")))
+                    throw new SecurityException("Unknown authenticated file");
+                String content=message.getString("text");
+                try(VerifiedFileAttachment ignored=VerifiedFileAttachment.parse(content,node.authority)){}
+                setExportState(messageId,AttachmentState.TRANSFERRING);safeRender(null);
+                files.export(binding,conversation,messageId,content,destination);
+            }catch(Exception e){setExportState(messageId,AttachmentState.FAILED);safeRender(label(R.string.loom_file_export_failed));}
+        });
+    }
+    private String attachmentStatus(AttachmentState state){
+        switch(state){
+            case TRANSFERRING:return label(R.string.loom_file_transferring);
+            case FAILED:return label(R.string.loom_file_failed);
+            case SAVED:return label(R.string.loom_file_saved);
+            case UNAVAILABLE:return label(R.string.loom_file_unavailable);
+            default:return label(R.string.loom_file_available);
+        }
+    }
     private void markRead(ChatApi api,String conversation)throws Exception{
         if(store.conversation(conversation)==null)return;
         // Never skip over a staged, unverified message in the same conversation.
@@ -286,6 +415,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private void render(String error)throws Exception{
         if(store==null){ui(()->view.showChats(Collections.emptyList(),false,error));return;}
         List<JSONObject> conversations=store.conversations(),messages=store.messages(),events=store.events();
+        List<MediaDraftStore.Draft> drafts=Collections.emptyList();
+        if(mediaStore!=null){try{drafts=mediaStore.drafts();}catch(Exception ignored){}}
         List<ChatRow> chats=new ArrayList<>();
         List<MessageRow> visible=new ArrayList<>();
         String id=selected;String title=null;boolean canSend=false;String reason=error;
@@ -297,17 +428,35 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             for(JSONObject m:messages){
                 if(!conversation.equals(m.getString("conversation")))continue;
                 long time=m.getLong("time");boolean outgoing=m.getBoolean("outgoing");
-                String projected=LoomContentProjection.display(m.getString("text"),label(R.string.loom_content_attachment),label(R.string.loom_content_location),label(R.string.loom_content_unsupported));
+                String raw=m.getString("text"),mid=m.getString("id");
+                String projected=LoomContentProjection.display(raw,label(R.string.loom_content_attachment),label(R.string.loom_content_location),label(R.string.loom_content_unsupported));
                 if(projected==null)continue; // original Flutter controls are not chat bubbles
-                if(time>=latest){latest=time;preview=projected;}
+                AttachmentRow attachment=null;
+                if(raw.startsWith(VerifiedFileAttachment.PREFIX)){
+                    try(VerifiedFileAttachment file=VerifiedFileAttachment.parse(raw,node.authority)){
+                        AttachmentState state=exportStates.get(mid);
+                        if(state==null)state=AttachmentState.AVAILABLE;
+                        attachment=new AttachmentRow(file.name(),file.clearBytes(),state,-1,attachmentStatus(state));
+                        projected=file.caption();
+                    }catch(IllegalArgumentException|SecurityException ignored){}
+                }
+                if(time>=latest){latest=time;preview=attachment==null?projected:label(R.string.loom_content_attachment)+" "+attachment.displayName;}
                 if(!outgoing&&m.getLong("order")>read)unread++;
-                if(conversation.equals(id))visible.add(new MessageRow(m.getString("id"),projected,time,outgoing,Status.valueOf(m.getString("status"))));
+                if(conversation.equals(id))visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment));
+            }
+            for(MediaDraftStore.Draft draft:drafts){
+                if(!conversation.equals(draft.conversation)||store.outgoing(draft.id)!=null)continue;
+                AttachmentState state=draft.failed?AttachmentState.FAILED:AttachmentState.TRANSFERRING;
+                AttachmentRow attachment=new AttachmentRow(draft.name,draft.clearBytes,state,-1,draft.failed?attachmentStatus(state):label(R.string.loom_file_queued));
+                if(draft.createdAt>=latest){latest=draft.createdAt;preview=label(R.string.loom_content_attachment)+" "+draft.name;}
+                if(conversation.equals(id))visible.add(new MessageRow("draft:"+draft.id,draft.caption,draft.createdAt,true,draft.failed?Status.FAILED:Status.QUEUED,attachment));
             }
             if(!verified){for(JSONObject e:events)if(conversation.equals(e.getJSONObject("payload").optString("conversationId"))){preview=label(R.string.loom_chat_verify_peer);break;}}
             chats.add(new ChatRow(conversation,name,preview,latest,unread));
             if(conversation.equals(id)){title=name;canSend=verified&&!blockedPeers.contains(peer);if(!verified)reason=label(R.string.loom_chat_verify_peer);else if(!canSend)reason=label(R.string.loom_chat_security_blocked);else if(reason==null&&store.hasQuarantine(conversation))reason=label(R.string.loom_chat_quarantined);}
         }
         Collections.sort(chats,(a,b)->Long.compare(b.epochMillis,a.epochMillis));
+        Collections.sort(visible,(a,b)->Long.compare(a.epochMillis,b.epochMillis));
         String currentTitle=title,currentReason=reason;boolean ready=canSend;
         ui(()->{view.showChats(chats,false,error);if(id!=null)view.showConversation(id,currentTitle,visible,false,currentReason,ready);});
     }
@@ -335,7 +484,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session)
              .setMessage(R.string.loom_chat_recovery_confirm)
              .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->submit(()->{
-                 try{enrollment.prepareDeviceRecovery();ui(()->{view.clearSensitiveState();signedOut.run();});}
+                 try{files.revokeAuthorization();enrollment.prepareDeviceRecovery();ui(()->{view.clearSensitiveState();signedOut.run();});}
                  catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
              })).setNegativeButton(android.R.string.cancel,null).show();
     }
@@ -345,12 +494,15 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         new AlertDialog.Builder(activity).setTitle(R.string.loom_msg_sign_out)
              .setMessage(R.string.loom_chat_revoke_confirm)
              .setPositiveButton(R.string.loom_chat_revoke,(d,w)->submit(()->{
-                 try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
-                     api.revokeCurrentDevice();enrollment.finishSignOut(context.session.deviceId);
+                 try{
+                     files.revokeAuthorization();
+                     try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
+                         api.revokeCurrentDevice();enrollment.finishSignOut(context.session.deviceId);
+                     }
                      ui(()->{view.clearSensitiveState();signedOut.run();});
                  }catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
              }))
              .setNegativeButton(android.R.string.cancel,null).show();
     }
-    @Override public void close(){closed=true;pause();}
+    @Override public void close(){closed=true;files.close();pause();}
 }

@@ -7,7 +7,11 @@ import android.content.Intent;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +23,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import io.loom.next.identity.DiscoveryVerifier;
+import io.loom.next.auth.MediaCipher;
+import io.loom.next.auth.VerifiedFileAttachment;
 import io.loom.next.session.AccountApi;
 import io.loom.next.session.AccountEnrollment;
 import io.loom.next.session.KeystoreVault;
@@ -60,7 +66,16 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private boolean destroyed,foreground,revealWhenResumed;
     private AlertDialog sensitiveDialog;
     private boolean awaitingRecoveryAuthentication;
-    private static final int RECOVERY_AUTH_REQUEST=7401;
+    private static final int RECOVERY_AUTH_REQUEST=7401, FILE_PICK_REQUEST=7402, FILE_EXPORT_REQUEST=7403;
+    private Uri selectedFile;
+    private String selectedFileName,selectedFileConversation,pendingPickConversation,pendingExportConversation,pendingExportMessage;
+    private long selectedFileSize=-1;
+    private boolean fileBusy,fileAllowed;
+    private long fileSelectionGeneration;
+    private CancellationSignal fileInfoSignal;
+    private static final java.util.concurrent.ExecutorService FILE_INFO=new java.util.concurrent.ThreadPoolExecutor(0,2,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<Runnable>(),r->{Thread t=new Thread(r,"Loom file metadata");t.setDaemon(true);return t;});
+    private static final java.util.concurrent.ScheduledExecutorService FILE_INFO_DEADLINES=java.util.concurrent.Executors.newScheduledThreadPool(2,r->{Thread t=new Thread(r,"Loom file metadata deadline");t.setDaemon(true);return t;});
+    private final java.util.HashMap<String,LoomMessengerCoordinator.AttachmentRow> latestAttachments=new java.util.HashMap<>();
     private String listStatus="";
     private List<LoomMessengerCoordinator.ChatRow> latestChats=Collections.emptyList();
 
@@ -93,7 +108,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
-        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;
+        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         login=new LoginFragment(this);replace(login);
         String selected=pins.getString("selected_endpoint",null);
         if(selected!=null){login.setAddress(selected);checkNode(selected);}
@@ -286,6 +301,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else showRecoveryWords();
     }
     @Override public void activityResult(int requestCode,int resultCode,Intent data){
+        if(requestCode==FILE_PICK_REQUEST){String conversation=pendingPickConversation;pendingPickConversation=null;if(conversation!=null&&resultCode==Activity.RESULT_OK&&data!=null)selectedDocument(conversation,data.getData());return;}
+        if(requestCode==FILE_EXPORT_REQUEST){String conversation=pendingExportConversation,message=pendingExportMessage;pendingExportConversation=null;pendingExportMessage=null;if(conversation!=null&&message!=null&&resultCode==Activity.RESULT_OK&&data!=null&&data.getData()!=null&&coordinator!=null)coordinator.exportAttachment(conversation,message,data.getData());return;}
         if(requestCode==RECOVERY_AUTH_REQUEST&&awaitingRecoveryAuthentication){awaitingRecoveryAuthentication=false;
             if(resultCode==Activity.RESULT_OK){if(foreground)showRecoveryWords();else revealWhenResumed=true;}}
     }
@@ -313,6 +330,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void navigateToConversation(String id,CharSequence title){
         if(coordinator==null||dialogs==null)return;
         if(chat!=null&&id.equals(chat.loomConversationId())){coordinator.openChat(id);return;}
+        if(!fileBusy)clearFileSelection();latestAttachments.clear();fileAllowed=false;
         ChatActivity next=ChatActivity.forLoom(id,title,this);
         chat=next;
         if(!layout.presentFragment(next,false,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
@@ -320,7 +338,115 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void refresh(ChatActivity screen,String id){if(screen==chat&&coordinator!=null)coordinator.refreshMessages(id);}
     @Override public void sendText(ChatActivity screen,String id,String message){if(screen==chat&&coordinator!=null)coordinator.sendText(id,message);}
-    @Override public void closed(ChatActivity screen,String id){if(screen==chat){chat=null;if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
+        return coordinator!=null&&chat==screen&&conversation.equals(screen.loomConversationId());
+    }
+    private void fileMessage(int res){
+        if(!alive())return;
+        new AlertDialog.Builder(activity).setMessage(res).setPositiveButton(android.R.string.ok,null).show();
+    }
+    private void clearFileSelection(){
+        fileSelectionGeneration++;
+        CancellationSignal signal=fileInfoSignal;fileInfoSignal=null;if(signal!=null)FILE_INFO_DEADLINES.execute(()->{try{signal.cancel();}catch(RuntimeException ignored){}});
+        selectedFile=null;selectedFileName=null;selectedFileConversation=null;selectedFileSize=-1;fileBusy=false;
+    }
+    @Override public void requestAttachment(ChatActivity screen,String conversation){
+        if(!supportsAttachments(screen,conversation)||!fileAllowed||!foreground||pendingPickConversation!=null)return;
+        if(fileBusy){fileMessage(io.loom.next.session.core.R.string.loom_file_transferring);return;}
+        pendingPickConversation=conversation;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{activity.startActivityForResult(intent,FILE_PICK_REQUEST);}
+        catch(Exception e){pendingPickConversation=null;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
+    }
+    private void selectedDocument(String conversation,Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())){fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
+        clearFileSelection();
+        final long generation=fileSelectionGeneration;
+        final CancellationSignal signal=new CancellationSignal();fileInfoSignal=signal;
+        final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.ScheduledFuture<?> timeout=FILE_INFO_DEADLINES.schedule(()->{
+            if(done.compareAndSet(false,true)){
+                ui(()->{if(generation==fileSelectionGeneration)fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);});
+                try{signal.cancel();}catch(RuntimeException ignored){}
+            }
+        },10,java.util.concurrent.TimeUnit.SECONDS);
+        try{FILE_INFO.execute(()->{
+            String name="file";long size=-1;int error=0;
+            try(Cursor c=activity.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null,signal)){
+                if(c!=null&&c.moveToFirst()){
+                    int n=c.getColumnIndex(OpenableColumns.DISPLAY_NAME),l=c.getColumnIndex(OpenableColumns.SIZE);
+                    if(n>=0&&!c.isNull(n))name=c.getString(n);
+                    if(l>=0&&!c.isNull(l))size=c.getLong(l);
+                }
+                name=VerifiedFileAttachment.sanitizeName(name);
+                if(size>MediaCipher.MAX_CLEAR_BYTES||size==0)error=io.loom.next.session.core.R.string.loom_file_size_limit;
+            }catch(Exception e){error=io.loom.next.session.core.R.string.loom_file_selection_failed;}
+            if(!done.compareAndSet(false,true))return;
+            timeout.cancel(false);
+            final String safeName=name;final long reported=size<0?-1:size;final int failure=error;
+            ui(()->{
+                if(generation!=fileSelectionGeneration)return;
+                fileInfoSignal=null;
+                if(chat==null||!supportsAttachments(chat,conversation)||!fileAllowed)return;
+                if(failure!=0){fileMessage(failure);return;}
+                selectedFile=uri;selectedFileConversation=conversation;selectedFileName=safeName;selectedFileSize=reported;
+                chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(safeName,reported,false,reported<0?activity.getString(io.loom.next.session.core.R.string.loom_file_size_unknown):""));
+            });
+        });}catch(java.util.concurrent.RejectedExecutionException e){done.set(true);timeout.cancel(false);fileInfoSignal=null;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
+    }
+    @Override public void clearAttachment(ChatActivity screen,String conversation){
+        if(screen!=chat||fileBusy||!conversation.equals(selectedFileConversation))return;
+        clearFileSelection();screen.setLoomAttachmentDraft(conversation,null);
+    }
+    @Override public void sendAttachment(ChatActivity screen,String conversation,String caption){
+        if(!supportsAttachments(screen,conversation)||!fileAllowed||selectedFile==null||fileBusy||!conversation.equals(selectedFileConversation)){
+            if(screen==chat)screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_unavailable));return;
+        }
+        if(caption!=null&&caption.length()>4096){
+            screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_caption_limit));return;
+        }
+        fileBusy=true;
+        screen.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,true,activity.getString(io.loom.next.session.core.R.string.loom_file_transferring)));
+        coordinator.sendAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption);
+    }
+    @Override public void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error){
+        if(!conversation.equals(selectedFileConversation))return;
+        fileBusy=false;
+        if(clearSelection)clearFileSelection();
+        if(chat!=null&&conversation.equals(chat.loomConversationId())){
+            chat.finishLoomAttachmentSend(conversation,accepted,error);
+            if(clearSelection&&!accepted)chat.setLoomAttachmentDraft(conversation,null);
+            if(!accepted&&selectedFile!=null)chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,error));
+        }else if(!accepted)clearFileSelection();
+    }
+    @Override public void downloadAttachment(ChatActivity screen,String conversation,String messageId){
+        if(screen!=chat||coordinator==null||!conversation.equals(screen.loomConversationId())||pendingExportMessage!=null)return;
+        LoomMessengerCoordinator.AttachmentRow attachment=latestAttachments.get(messageId);
+        if(attachment==null)return;
+        if(messageId.startsWith("draft:")){
+            if(attachment.state!=LoomMessengerCoordinator.AttachmentState.FAILED)return;
+            CharSequence retry=activity.getString(io.loom.next.session.core.R.string.loom_file_retry);
+            CharSequence discard=activity.getString(io.loom.next.session.core.R.string.loom_file_discard);
+            boolean retryAllowed=fileAllowed;
+            CharSequence[] actions=retryAllowed?new CharSequence[]{retry,discard}:new CharSequence[]{discard};
+            new AlertDialog.Builder(activity).setTitle(attachment.displayName).setItems(actions,(d,w)->{
+                if(chat!=screen||coordinator==null||!conversation.equals(screen.loomConversationId()))return;
+                if(retryAllowed&&w==0){if(fileAllowed)coordinator.retryAttachment(conversation,messageId);else fileMessage(io.loom.next.session.core.R.string.loom_file_unavailable);return;}
+                new AlertDialog.Builder(activity).setMessage(io.loom.next.session.core.R.string.loom_file_discard_confirm)
+                    .setPositiveButton(io.loom.next.session.core.R.string.loom_file_discard,(confirm,which)->{
+                        if(chat==screen&&coordinator!=null)coordinator.discardAttachment(conversation,messageId);
+                    }).setNegativeButton(android.R.string.cancel,null).show();
+            }).show();return;
+        }
+        if(attachment.state==LoomMessengerCoordinator.AttachmentState.TRANSFERRING||attachment.state==LoomMessengerCoordinator.AttachmentState.UNAVAILABLE)return;
+        pendingExportConversation=conversation;pendingExportMessage=messageId;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try{activity.startActivityForResult(intent,FILE_EXPORT_REQUEST);}
+        catch(Exception e){pendingExportConversation=null;pendingExportMessage=null;fileMessage(io.loom.next.session.core.R.string.loom_file_export_failed);}
+    }
     private CharSequence delivery(LoomMessengerCoordinator.Status status){
         switch(status){
             case QUEUED:return text(R.string.loom_msg_queued);
@@ -334,20 +460,29 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void showConversation(String id,CharSequence title,List<LoomMessengerCoordinator.MessageRow> messages,boolean loading,CharSequence error,boolean canSend){
         if(chat==null||!id.equals(chat.loomConversationId()))return;
+        fileAllowed=canSend;
         List<ChatActivity.LoomMessageRow> rows=null;
-        if(messages!=null){rows=new ArrayList<>();for(LoomMessengerCoordinator.MessageRow m:messages)
-            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):""));}
+        if(messages!=null){rows=new ArrayList<>();latestAttachments.clear();for(LoomMessengerCoordinator.MessageRow m:messages){
+            ChatActivity.LoomAttachment attachment=null;
+            if(m.attachment!=null){
+                latestAttachments.put(m.id,m.attachment);
+                attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
+                    ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status);
+            }
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment));
+        }}
         CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
         chat.showLoomMessages(id,title,rows,status,canSend);
     }
     @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
     @Override public void clearSensitiveState(){
+        clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
     @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){destroyed=true;foreground=false;awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();layout.removeAllFragments();}
+    @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();layout.removeAllFragments();}
     @Override public boolean back(){if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 

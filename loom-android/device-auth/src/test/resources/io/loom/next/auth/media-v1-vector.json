@@ -1,0 +1,12 @@
+{
+  "authority": "node.example:8443",
+  "content": "⁣loom.content.v1:{\"v\":1,\"text\":\"caption فارسی\",\"attachment\":{\"kind\":\"file\",\"url\":\"https://node.example:8443/api/v1/attachments/att_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"bytes\":36,\"name\":\"سند 📎.txt\"}}",
+  "clear": "2LPZhNin2YUgTG9vbSEKUG9ydGFibGUgbWVkaWEg8J+UkgAB",
+  "encrypted": "AAECAwQFBgcICQoLn7EPnx1CG56tDfjk3MhyPeyk81WSFzpcVQKB7HxJ8C2Vgq79FIOLqGPRkZQ7gpzplTIR5Q==",
+  "vault": {
+    "v": 1,
+    "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "clearBytes": 36,
+    "sha256": "fc9ecb5e0958cc833eeac0ecd9b871c4efc472808acc045b1c1be64125439b54"
+  }
+}

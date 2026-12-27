@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_file_available">ذخیرهٔ فایل</string>
+    <string name="loom_file_transferring">در حال انتقال فایل رمزگذاری‌شده…</string>
+    <string name="loom_file_failed">انتقال فایل ناموفق بود. برای تلاش دوباره لمس کنید.</string>
+    <string name="loom_file_saved">فایل ذخیره شد</string>
+    <string name="loom_file_unavailable">فایل در دسترس نیست</string>
+    <string name="loom_file_export_failed">تأیید یا ذخیرهٔ فایل ممکن نبود.</string>
+    <string name="loom_file_size_limit">در این پیش‌نمایش فایل‌های تا ۸ مگابایت پشتیبانی می‌شوند.</string>
+    <string name="loom_file_selected">فایل انتخاب شد</string>
+    <string name="loom_file_selection_failed">خواندن فایل انتخاب‌شده ممکن نبود.</string>
+    <string name="loom_file_export">ذخیرهٔ پیوست رمزگذاری‌شده</string>
+    <string name="loom_file_size_unknown">اندازه هنگام خواندن فایل بررسی می‌شود.</string>
+
+    <string name="loom_file_queued">فایل رمزگذاری‌شده در صف انتقال…</string>
+    <string name="loom_file_retry">تلاش دوباره برای انتقال فایل</string>
+    <string name="loom_file_discard">حذف پیش‌نویس فایل</string>
+    <string name="loom_file_discard_confirm">این پیش‌نویس ناموفق حذف شود؟ هیچ پیام موجودی حذف نمی‌شود. ممکن است فایل رمزگذاری‌شده‌ای قبلاً در نود ایجاد شده باشد.</string>
+    <string name="loom_file_caption_limit">در این پیش‌نمایش توضیح فایل حداکثر ۴۰۹۶ نویسه است.</string>
+    <string name="loom_file_stage_uncertain">ذخیرهٔ پیش‌نویس فایل قطع شد. پیش از انتخاب یا ارسال دوباره، گفتگو را بررسی کنید.</string>
+</resources>

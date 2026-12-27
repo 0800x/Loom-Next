@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_file_available">Save file</string>
+    <string name="loom_file_transferring">Transferring encrypted file…</string>
+    <string name="loom_file_failed">File transfer failed. Tap to retry.</string>
+    <string name="loom_file_saved">File saved</string>
+    <string name="loom_file_unavailable">File unavailable</string>
+    <string name="loom_file_export_failed">Could not verify or save the file.</string>
+    <string name="loom_file_size_limit">Files up to 8 MiB are supported in this preview.</string>
+    <string name="loom_file_selected">File selected</string>
+    <string name="loom_file_selection_failed">Could not read the selected file.</string>
+    <string name="loom_file_export">Save encrypted attachment</string>
+    <string name="loom_file_size_unknown">Size will be verified when reading the file.</string>
+
+    <string name="loom_file_queued">Encrypted file queued for transfer…</string>
+    <string name="loom_file_retry">Retry file transfer</string>
+    <string name="loom_file_discard">Discard file draft</string>
+    <string name="loom_file_discard_confirm">Discard this failed file draft? No existing chat message will be removed. An encrypted upload may already exist on the node.</string>
+    <string name="loom_file_caption_limit">File captions can contain up to 4096 characters in this preview.</string>
+    <string name="loom_file_stage_uncertain">File draft was interrupted. Check the conversation before selecting or sending the file again.</string>
+</resources>

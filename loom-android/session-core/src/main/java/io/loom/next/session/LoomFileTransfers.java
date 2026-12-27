@@ -1,0 +1,233 @@
+package io.loom.next.session;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import io.loom.next.auth.MediaCipher;
+import io.loom.next.auth.VerifiedFileAttachment;
+import io.loom.next.identity.DiscoveryVerifier;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+
+/** File-only Loom content-v1 worker. No clear file is persisted. Account/device
+ * scoped durable encrypted staging and network transfers do not depend on the
+ * visible chat; explicit signout cancels authorization before credentials change. */
+final class LoomFileTransfers {
+    enum StageResult { ACCEPTED,REJECTED,UNCERTAIN }
+    interface Port {
+        void stageResult(String conversation,StageResult result);
+        void changed();
+        void ready(String draftId,String conversation);
+        void transferError(String conversation);
+        void exportResult(String conversation,String messageId,boolean accepted);
+    }
+    static final class Binding {
+        private final String node,account,device,identity;
+        Binding(AccountApi.Session session){node=session.nodeId;account=session.accountId;device=session.deviceId;identity=session.identityId;}
+        void require(AccountApi.Session session){
+            if(!node.equals(session.nodeId)||!account.equals(session.accountId)||!device.equals(session.deviceId)||!identity.equals(session.identityId))
+                throw new SecurityException("File transfer enrollment changed");
+        }
+    }
+    private static final ExecutorService MEDIA=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"Loom file transfer worker");t.setDaemon(true);return t;});
+    private static final ScheduledExecutorService DEADLINES=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"Loom file deadline");t.setDaemon(true);return t;});
+    private static final ExecutorService CANCELLATIONS=Executors.newCachedThreadPool(r->{Thread t=new Thread(r,"Loom file cancellation");t.setDaemon(true);return t;});
+    private static final long LOCAL_TIMEOUT_SECONDS=30;
+    private static final class Operation implements AutoCloseable {
+        final CancellationSignal signal=new CancellationSignal();
+        private final AtomicBoolean canceled=new AtomicBoolean();
+        private final AtomicReference<Closeable> resource=new AtomicReference<>();
+        private final ScheduledFuture<?> deadline;
+        Operation(){deadline=DEADLINES.schedule(this::cancel,LOCAL_TIMEOUT_SECONDS,TimeUnit.SECONDS);}
+        void attach(Closeable closeable)throws IOException{
+            if(!resource.compareAndSet(null,closeable)){closeQuietly(closeable);throw new IOException("File operation resource changed");}
+            if(canceled.get()){closeQuietly(resource.getAndSet(null));throw new IOException("File operation canceled");}
+        }
+        void check()throws IOException{if(canceled.get())throw new IOException("File operation canceled");}
+        void cancel(){
+            if(canceled.compareAndSet(false,true))CANCELLATIONS.execute(()->{
+                closeQuietly(resource.getAndSet(null));
+                try{signal.cancel();}catch(RuntimeException ignored){}
+            });
+        }
+        private static void closeQuietly(Closeable c){if(c!=null)try{c.close();}catch(Exception ignored){}}
+        @Override public void close(){deadline.cancel(false);closeQuietly(resource.getAndSet(null));}
+    }
+    private final Context app;
+    private final DiscoveryVerifier.Verified node;
+    private final String pin;
+    private final AccountEnrollment enrollment;
+    private final Port port;
+    private final AtomicBoolean closed=new AtomicBoolean(),revoked=new AtomicBoolean(),resumePending=new AtomicBoolean();
+    private final AtomicReference<Operation> localOperation=new AtomicReference<>();
+    private final ReentrantLock exportLock=new ReentrantLock();
+
+    LoomFileTransfers(Context context,DiscoveryVerifier.Verified node,String pin,AccountEnrollment enrollment,Port port){
+        this.app=context.getApplicationContext();this.node=node;this.pin=pin;this.enrollment=enrollment;this.port=port;
+    }
+    static String safeName(String name){return VerifiedFileAttachment.sanitizeName(name);}
+    private static Uri contentUri(Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme()))throw new SecurityException("User document URI required");
+        return uri;
+    }
+    private void requireActive()throws IOException{if(closed.get()||revoked.get())throw new IOException("File transfer authorization ended");}
+    private Operation beginLocal()throws IOException{
+        requireActive();Operation operation=new Operation();
+        if(!localOperation.compareAndSet(null,operation)){operation.close();throw new IOException("File operation already active");}
+        if(closed.get()||revoked.get()){operation.cancel();localOperation.compareAndSet(operation,null);operation.close();throw new IOException("File transfer authorization ended");}
+        return operation;
+    }
+    /** Activity recreation stops a local file operation; durably staged file
+     * transfers can be resumed by the new controller for the same device. */
+    void close(){closed.set(true);Operation op=localOperation.get();if(op!=null)op.cancel();}
+    /** Explicit signout/recovery must not finish while old plaintext can still
+     * be written. Fail without changing account credentials if provider won't stop. */
+    void revokeAuthorization()throws IOException{
+        revoked.set(true);Operation op=localOperation.get();if(op!=null)op.cancel();
+        try{
+            if(!exportLock.tryLock(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
+            exportLock.unlock();
+        }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("File export cancellation interrupted");}
+    }
+    private byte[] read(Uri source,long declared)throws IOException{
+        contentUri(source);
+        if(declared>MediaCipher.MAX_CLEAR_BYTES)throw new IOException("Selected file exceeds supported size");
+        int cap=MediaCipher.MAX_CLEAR_BYTES;byte[] buffer=new byte[cap];int length=0;
+        Operation op=beginLocal();
+        try(Operation ignored=op){
+            ParcelFileDescriptor descriptor=app.getContentResolver().openFileDescriptor(source,"r",op.signal);
+            if(descriptor==null)throw new IOException("File unavailable");
+            op.attach(descriptor);
+            try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)){
+                while(length<cap){
+                    op.check();int n=in.read(buffer,length,cap-length);
+                    if(n<0)break;if(n==0){int next=in.read();if(next<0)break;buffer[length++]=(byte)next;}else length+=n;
+                }
+                op.check();if(in.read()!=-1)throw new IOException("Selected file exceeds supported size");
+                op.check();if(length<1)throw new IOException("Empty file");
+                return Arrays.copyOf(buffer,length);
+            }
+        }finally{localOperation.compareAndSet(op,null);Arrays.fill(buffer,(byte)0);}
+    }
+    void stage(Binding expected,String conversation,Uri source,String fileName,long declared,String caption){
+        MEDIA.execute(()->{
+            byte[] clear=null,ciphertext=null;StageResult result=StageResult.REJECTED;String id=UUID.randomUUID().toString();
+            try{
+                requireActive();
+                AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+                MediaDraftStore store=new MediaDraftStore(app,local);clear=read(source,declared);
+                try(MediaCipher.Sealed sealed=MediaCipher.encrypt(clear)){
+                    requireActive();expected.require(enrollment.localSessionForCustody());
+                    ciphertext=sealed.ciphertext();
+                    store.stage(id,conversation,safeName(fileName),caption==null?"":caption,sealed.clearBytes(),ciphertext,sealed.exportVaultMetadata());
+                }
+                result=StageResult.ACCEPTED;
+            }catch(MediaDraftStore.UncertainStage uncertain){result=StageResult.UNCERTAIN;}
+            catch(Exception ignored){}
+            finally{if(clear!=null)Arrays.fill(clear,(byte)0);if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);}
+            port.stageResult(conversation,result);
+            if(result==StageResult.ACCEPTED){port.changed();drain(expected,id);}
+            else if(result==StageResult.UNCERTAIN)port.changed();
+            else port.transferError(conversation);
+        });
+    }
+    void resume(Binding expected){
+        if(closed.get()||revoked.get()||!resumePending.compareAndSet(false,true))return;
+        MEDIA.execute(()->{try{drain(expected,null);}finally{resumePending.set(false);}});
+    }
+    void retry(Binding expected,String id){
+        MEDIA.execute(()->{
+            try{
+                requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+                MediaDraftStore store=new MediaDraftStore(app,local);store.setFailed(id,false);port.changed();
+            }catch(Exception e){port.transferError(null);return;}
+            drain(expected,id);
+        });
+    }
+    private void drain(Binding expected,String only){
+        try{
+            requireActive();AccountApi.Session local=enrollment.localSessionForCustody();expected.require(local);
+            MediaDraftStore store=new MediaDraftStore(app,local);store.cleanOrphans();
+            for(MediaDraftStore.Draft draft:store.drafts()){
+                if(only!=null&&!only.equals(draft.id)||draft.failed)continue;
+                requireActive();expected.require(enrollment.localSessionForCustody());
+                byte[] ciphertext=null;boolean attempted=false;
+                try{
+                    if(draft.content==null){
+                        // Use fresh scoped credentials for each actual upload. If
+                        // refresh is offline, leave the durable draft pending.
+                        try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+                                FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed)){
+                            expected.require(context.session);requireActive();attempted=true;
+                            ciphertext=store.ciphertext(draft);
+                            try(MediaCipher.Sealed sealed=MediaCipher.restoreFromVault(ciphertext,draft.vaultAuthenticatedSeal())){
+                                FileAttachmentApi.Receipt receipt=api.upload(draft.conversation,ciphertext,draft.clearBytes);
+                                String wire=VerifiedFileAttachment.encode(draft.caption,draft.name,receipt.url,node.authority,sealed);
+                                // A closed Activity may have a successor; preserve
+                                // its confirmed receipt if the device remains enrolled.
+                                if(revoked.get())throw new SecurityException("File transfer authorization ended");
+                                expected.require(enrollment.localSessionForCustody());
+                                store.uploaded(draft.id,wire);
+                            }
+                        }
+                    }
+                    port.ready(draft.id,draft.conversation);
+                }catch(Exception e){
+                    if(attempted&&!revoked.get()){try{expected.require(enrollment.localSessionForCustody());store.setFailed(draft.id,true);}catch(Exception ignored){}}
+                    port.transferError(draft.conversation);
+                }finally{if(ciphertext!=null)Arrays.fill(ciphertext,(byte)0);}
+                port.changed();
+            }
+        }catch(Exception ignored){}
+    }
+    void export(Binding expected,String conversation,String messageId,String authenticatedContent,Uri destination){
+        MEDIA.execute(()->{
+            byte[] encrypted=null,clear=null;boolean ok=false;
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+                    FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed);
+                    VerifiedFileAttachment descriptor=VerifiedFileAttachment.parse(authenticatedContent,node.authority)){
+                requireActive();expected.require(context.session);contentUri(destination);
+                encrypted=api.download(descriptor);clear=MediaCipher.decrypt(descriptor,encrypted);
+                // Recheck local enrollment before touching user-selected
+                // plaintext destination and serialize with explicit signout.
+                expected.require(enrollment.localSessionForCustody());requireActive();
+                exportLock.lock();
+                try{
+                    requireActive();expected.require(enrollment.localSessionForCustody());
+                    Operation op=beginLocal();
+                    try(Operation ignored=op){
+                        ParcelFileDescriptor dest=app.getContentResolver().openFileDescriptor(destination,"wt",op.signal);
+                        if(dest==null)throw new IOException("Export destination unavailable");
+                        op.attach(dest);
+                        try(OutputStream out=new ParcelFileDescriptor.AutoCloseOutputStream(dest)){
+                            for(int offset=0;offset<clear.length;){
+                                op.check();requireActive();int count=Math.min(8192,clear.length-offset);
+                                out.write(clear,offset,count);offset+=count;
+                            }
+                            op.check();requireActive();out.flush();
+                        }
+                        op.check();ok=true;
+                    }finally{localOperation.compareAndSet(op,null);}
+                }finally{exportLock.unlock();}
+            }catch(Exception ignored){}
+            finally{
+                if(clear!=null)Arrays.fill(clear,(byte)0);
+                if(encrypted!=null)Arrays.fill(encrypted,(byte)0);
+                port.exportResult(conversation,messageId,ok);
+            }
+        });
+    }
+}

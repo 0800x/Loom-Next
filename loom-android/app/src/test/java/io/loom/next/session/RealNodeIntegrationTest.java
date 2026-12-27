@@ -2,6 +2,8 @@ package io.loom.next.session;
 
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
+import io.loom.next.auth.MediaCipher;
+import io.loom.next.auth.VerifiedFileAttachment;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.transport.NodeTransport;
 import org.json.JSONObject;
@@ -11,6 +13,10 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.InputStream;
+import java.io.IOException;
+import java.net.URI;
+import java.security.SecureRandom;
+import java.util.Arrays;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -57,6 +63,76 @@ public class RealNodeIntegrationTest {
             if(!page.hasMore)Thread.sleep(150);
         }while(System.nanoTime()<deadline);
         throw new AssertionError("Missing real Node event: "+kind);
+    }
+
+    /** The same actual production binary transport on the real Node used by direct text. */
+    private static void fileRoundTrip(DiscoveryVerifier.Verified node,Person alice,Person bob,
+            ChatApi aliceChat,ChatApi bobChat,ChatApi.Peer aliceOwn,ChatApi.Peer bobPeer,
+            ChatApi.Peer bobOwn,ChatApi.Peer alicePeer,String conversation)throws Exception{
+        // Deliberately larger than the Node JSON message/request cap: only the
+        // small content-v1 manifest is encrypted into the direct text envelope.
+        byte[] source=new byte[2*1024*1024+71];
+        new SecureRandom().nextBytes(source);
+        String filename="پرونده-آزمایشی.bin",caption="فایل رمزگذاری‌شده";
+        try(MediaCipher.Sealed sealed=MediaCipher.encrypt(source);
+            FileAttachmentApi upload=new FileAttachmentApi(node,node.nodeId,alice.session,alice.signing);
+            FileAttachmentApi download=new FileAttachmentApi(node,node.nodeId,bob.session,bob.signing)) {
+            assertTrue(upload.maxMediaBytes()>=source.length);
+            byte[] encrypted=sealed.ciphertext();
+            assertEquals(source.length+MediaCipher.OVERHEAD_BYTES,encrypted.length);
+            try{
+                assertThrows(IllegalArgumentException.class,()->upload.upload(conversation,encrypted,source.length-1));
+                try(FileAttachmentApi wrongSigner=new FileAttachmentApi(node,node.nodeId,alice.session,DeviceBundle.generateSecret())){
+                    assertThrows(IOException.class,()->wrongSigner.upload(conversation,encrypted,source.length));
+                }
+                FileAttachmentApi.Receipt receipt=upload.upload(conversation,encrypted,source.length);
+                assertTrue(receipt.attachmentId.matches("att_[a-f0-9]{64}"));
+                assertTrue(receipt.sha256.matches("[a-f0-9]{64}"));
+                assertEquals(encrypted.length,receipt.sizeBytes);
+                assertEquals("application/octet-stream",receipt.contentType);
+
+                String content=VerifiedFileAttachment.encode(caption,filename,receipt.url,node.authority,sealed);
+                String id=UUID.randomUUID().toString();
+                ChatApi.PendingMessage pending=aliceChat.prepareText(conversation,aliceOwn,bobPeer,content,id,null);
+                ChatApi.SendReceipt sent=aliceChat.send(pending);
+                assertEquals(sent.messageId,aliceChat.send(ChatApi.PendingMessage.restore(new JSONObject(pending.toJson().toString()))).messageId);
+                ChatApi.Event event=awaitEvent(bobChat,"message.created",id);
+                // The raw Node event never exposes the URL, filename, caption or key.
+                String raw=event.payload.toString();
+                assertFalse(raw.contains(receipt.url));assertFalse(raw.contains(filename));assertFalse(raw.contains(caption));
+                assertFalse(raw.contains("attachment"));assertFalse(raw.contains("loom.content.v1"));
+                String decoded=bobChat.decryptText(event,bobOwn,alicePeer,bob.agreement);
+                assertEquals(content,decoded);
+                try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parse(decoded,node.authority)){
+                    assertEquals(filename,descriptor.name());assertEquals(caption,descriptor.caption());
+                    byte[] received=download.download(descriptor);
+                    try{
+                        assertArrayEquals(encrypted,received);
+                        byte[] clear=MediaCipher.decrypt(descriptor,received);
+                        try{assertArrayEquals(source,clear);}finally{Arrays.fill(clear,(byte)0);}
+                        received[received.length-1]^=1;
+                        assertThrows(SecurityException.class,()->MediaCipher.decrypt(descriptor,received));
+                    }finally{Arrays.fill(received,(byte)0);}
+                }
+                String goodPath="/api/v1/attachments/"+receipt.attachmentId;
+                for(String hostile:new String[]{
+                    "http://127.0.0.1:17483"+goodPath,
+                    "https://127.0.0.1:17484"+goodPath,
+                    "https://attacker@127.0.0.1:17483"+goodPath,
+                    ORIGIN+goodPath+"?leak=1",
+                    ORIGIN+goodPath+"#fragment",
+                    ORIGIN+"/api/v1/attachments/%2e%2e/"+receipt.attachmentId
+                }) assertThrows(SecurityException.class,()->download.validateCapability(URI.create(hostile)));
+                String nonexistent=VerifiedFileAttachment.encode(caption,filename,
+                    ORIGIN+"/api/v1/attachments/att_"+"0".repeat(64),node.authority,sealed);
+                try(VerifiedFileAttachment missing=VerifiedFileAttachment.parse(nonexistent,node.authority)){
+                    assertEquals(404,assertThrows(FileAttachmentApi.HttpError.class,()->download.download(missing)).status);
+                }
+                bobChat.ackReceived(List.of(id));awaitEvent(aliceChat,"message.delivered",id);
+                bobChat.markRead(event.payload.getString("conversationId"),event.payload.getLong("serverOrder"));
+                awaitEvent(aliceChat,"message.read",id);
+            }finally{Arrays.fill(encrypted,(byte)0);}
+        }finally{Arrays.fill(source,(byte)0);}
     }
 
     @Test public void signedEnrollmentRefreshAndEncryptedRoundTrip() throws Exception {
@@ -112,6 +188,7 @@ public class RealNodeIntegrationTest {
                 assertEquals("recipient-device",awaitEvent(aliceChat,"message.delivered",clientId).payload.getString("deliveryEvidence"));
                 bobChat.markRead(incoming.payload.getString("conversationId"),incoming.payload.getLong("serverOrder"));
                 awaitEvent(aliceChat,"message.read",clientId);
+                fileRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
                 bobChat.revokeCurrentDevice();
                 assertEquals(0,aliceChat.resolvePeer(bob.session.address).devices.size());
                 assertNotEquals(restored.deviceSet,ChatApi.deviceSet(aliceOwn,aliceChat.resolvePeer(bob.session.address)));

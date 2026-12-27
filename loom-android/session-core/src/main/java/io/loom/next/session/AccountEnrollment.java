@@ -300,6 +300,16 @@ public final class AccountEnrollment {
             }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
         }
     }
+    /** Existing authenticated local enrollment only, without online refresh.
+     * For device-bound encrypted custody/queue staging; NEVER use the returned
+     * potentially expired token for a network request. */
+    AccountApi.Session localSessionForCustody()throws IOException,GeneralSecurityException,JSONException{
+        synchronized(LOCK){
+            JSONObject r=read();
+            if(r==null||!State.ENROLLED.name().equals(r.getString("state")))throw new IllegalStateException("Account not enrolled");
+            return api.restoreSession(r);
+        }
+    }
     /** Scoped credentials for encrypted messages. Never pass to the view or log them. */
     static final class DeviceContext implements AutoCloseable{
         final AccountApi.Session session;final String identityPublicKey,identityFingerprint;final VerifiedDevice local;

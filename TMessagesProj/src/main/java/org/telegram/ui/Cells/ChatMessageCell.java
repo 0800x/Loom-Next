@@ -1854,6 +1854,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private String loomText = "", loomTimestamp = "";
     private CharSequence loomDeliveryStatus = "";
     private boolean loomOutgoing;
+    private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
+    private Drawable loomAttachmentIcon;
+    private CharSequence loomAttachmentDisplay = "";
     private StaticLayout loomTextLayout;
     private final TextPaint loomTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint loomMetaPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1865,8 +1868,37 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     public void setLoomText(String text, long epochMillis, boolean outgoing, CharSequence status) {
+        setLoomMessage(text, epochMillis, outgoing, status, null, null);
+    }
+
+    public void setLoomMessage(String text, long epochMillis, boolean outgoing, CharSequence status,
+                               org.telegram.ui.ChatActivity.LoomAttachment attachment, Runnable onDownload) {
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
+        loomAttachment = attachment;
+        loomAttachmentDisplay = "";
+        loomAttachmentIcon = null;
+        setOnClickListener(null);
+        setClickable(false);
+        setFocusable(false);
+        if (attachment != null) {
+            android.text.BidiFormatter bidi = android.text.BidiFormatter.getInstance();
+            String details = AndroidUtilities.formatFileSize(attachment.sizeBytes);
+            if (!TextUtils.isEmpty(attachment.status)) details += " · " + attachment.status;
+            if (attachment.state == org.telegram.ui.ChatActivity.LoomAttachment.State.TRANSFERRING && attachment.progressPercent >= 0)
+                details += " · " + attachment.progressPercent + "%";
+            String action = "";
+            if (onDownload != null && attachment.canDownload()) {
+                action = LocaleController.getString(attachment.state == org.telegram.ui.ChatActivity.LoomAttachment.State.FAILED
+                        ? R.string.Retry : R.string.Save);
+                setOnClickListener(v -> onDownload.run());
+                setFocusable(true);
+            }
+            loomAttachmentDisplay = bidi.unicodeWrap(attachment.displayName) + "\n" + details
+                    + (action.isEmpty() ? "" : "\n" + action);
+            loomAttachmentIcon = getContext().getDrawable(attachment.canDownload() && onDownload != null
+                    ? R.drawable.msg_download : R.drawable.msg_input_attach2).mutate();
+        }
         loomTimestamp = epochMillis > 0
                 ? android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date(epochMillis))
                 : "";
@@ -1876,7 +1908,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         loomOutgoing = outgoing;
         loomTextLayout = null;
-        setContentDescription(loomText + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
+        setContentDescription((attachment == null ? "" : loomAttachmentDisplay + ". ") + loomText
+                + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
                 + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
         requestLayout();
         invalidate();
@@ -1893,8 +1926,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomTextPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
         loomMetaPaint.set(Theme.chat_timePaint);
         loomMetaPaint.setColor(getThemedColor(loomOutgoing ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText));
-        int available = Math.max(1, Math.min(width - dp(16), Math.round(width * .78f)) - dp(36));
-        CharSequence plain = Emoji.replaceEmoji(loomText, loomTextPaint.getFontMetricsInt(), false);
+        int iconWidth = loomAttachment == null ? 0 : dp(34);
+        int available = Math.max(1, Math.min(width - dp(16), Math.round(width * .78f)) - dp(36) - iconWidth);
+        String content = loomAttachment == null ? loomText : loomAttachmentDisplay + (loomText.isEmpty() ? "" : "\n" + loomText);
+        CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
         int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()))));
         int textWidth = Math.max(1, Math.min(available, target));
@@ -1902,8 +1937,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .setIncludePad(false).setLineSpacing(0, 1).build();
-        loomBubbleWidth = textWidth + dp(36);
-        setMeasuredDimension(width, loomTextLayout.getHeight() + dp(34));
+        loomBubbleWidth = textWidth + dp(36) + iconWidth;
+        setMeasuredDimension(width, Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32)) + dp(34));
     }
 
     private void drawLoomText(Canvas canvas) {
@@ -1914,8 +1949,15 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomBubble.setTop(0, getWidth(), getHeight(), false, false);
         loomBubble.setBounds(left, top, right, bottom);
         loomBubble.draw(canvas);
+        int textLeft = left + dp(loomOutgoing ? 13 : 20);
+        if (loomAttachmentIcon != null) {
+            loomAttachmentIcon.setColorFilter(new PorterDuffColorFilter(loomTextPaint.getColor(), PorterDuff.Mode.SRC_IN));
+            loomAttachmentIcon.setBounds(textLeft, top + dp(12), textLeft + dp(24), top + dp(36));
+            loomAttachmentIcon.draw(canvas);
+            textLeft += dp(34);
+        }
         canvas.save();
-        canvas.translate(left + dp(loomOutgoing ? 13 : 20), top + dp(9));
+        canvas.translate(textLeft, top + dp(9));
         loomTextLayout.draw(canvas);
         canvas.restore();
         String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, loomBubbleWidth - dp(36), TextUtils.TruncateAt.END).toString();

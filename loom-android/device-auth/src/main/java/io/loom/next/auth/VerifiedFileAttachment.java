@@ -1,0 +1,221 @@
+package io.loom.next.auth;
+
+import java.net.URI;
+import java.text.Normalizer;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Strict generic-file descriptor parsed ONLY from an already authenticated
+ * Loom-Direct-v1 plaintext. This validates framing, key format and exact
+ * pinned node capability origin; it is NOT a substitute for sender signature
+ * and participant identity verification.
+ *
+ * Never pass this transport object to a UI row (it contains a secret key
+ * and capability). Instead project only name(), clearBytes(), caption()
+ * and a local authenticated message identifier.
+ */
+public final class VerifiedFileAttachment implements AutoCloseable {
+    public static final String PREFIX="\u2063loom.content.v1:";
+    public static final int MAX_CONTENT_BYTES=64*1024;
+    public static final int MAX_CAPTION_BYTES=32*1024;
+    private final String name,caption;
+    private final URI uri;
+    private final int clearBytes;
+    private byte[] key;
+    private VerifiedFileAttachment(String name,String caption,URI uri,int size,byte[] key){
+        this.name=name;this.caption=caption;this.uri=uri;this.clearBytes=size;this.key=key;
+    }
+    public String name(){return name;}
+    public String caption(){return caption;}
+    public int clearBytes(){return clearBytes;}
+    /** Transport-only capability. Do not expose it through a UI object, intent, or log. */
+    public synchronized URI downloadUri(){requireOpen();return uri;}
+    synchronized byte[] copyKeyForDecryption(){requireOpen();return key.clone();}
+    private void requireOpen(){if(key==null)throw new IllegalStateException("Media descriptor closed");}
+    @Override public synchronized void close(){if(key!=null){Arrays.fill(key,(byte)0);key=null;}}
+    @Override public String toString(){return "VerifiedFileAttachment[redacted]";}
+
+    /** Encode the exact original Flutter v1 generic-file content frame.
+     * Return value is secret E2EE plaintext; never put it in a UI or record metadata. */
+    public static String encode(String caption,String fileName,String capabilityUrl,String pinnedAuthority,MediaCipher.Sealed sealed){
+        if(sealed==null)throw DirectWire.fail("Missing sealed media draft");
+        String text=validateCaption(caption);
+        String name=sanitizeName(fileName);
+        URI url=trustedUri(capabilityUrl,pinnedAuthority);
+        String content=PREFIX+"{\"v\":1,\"text\":"+DirectWire.q(text)+
+            ",\"attachment\":{\"kind\":\"file\",\"url\":"+DirectWire.q(url.toString())+
+            ",\"key\":"+DirectWire.q(sealed.encodedKeyForEnvelope())+",\"bytes\":"+sealed.clearBytes()+
+            ",\"name\":"+DirectWire.q(name)+"}}";
+        requireContentSize(content);return content;
+    }
+
+    /** Allows the optional original reply/forwarded v1 fields, but never a
+     * media/control/location combination or an unsupported attachment kind. */
+    public static VerifiedFileAttachment parse(String authenticatedContent,String pinnedAuthority){
+        requireContentSize(authenticatedContent);
+        if(!authenticatedContent.startsWith(PREFIX))throw DirectWire.fail("Not a generic media content frame");
+        try{
+            StrictJson parser=new StrictJson(authenticatedContent.substring(PREFIX.length()));
+            Map<String,Object> doc=parser.document();
+            if(!Integer.valueOf(1).equals(doc.get("v"))||!(doc.get("text") instanceof String)||
+                !(doc.get("attachment") instanceof Map)) throw DirectWire.fail("Invalid file content frame");
+            only(doc,"v","text","attachment","reply","forwarded");
+            if(doc.containsKey("forwarded")&&!(doc.get("forwarded") instanceof Boolean))throw DirectWire.fail("Invalid forwarded flag");
+            if(doc.containsKey("reply")){
+                Map<String,Object> reply=object(doc.get("reply"));
+                only(reply,"clientId","text","sender");
+                requireText(reply,"clientId",256,false);requireText(reply,"text",1024,true);requireText(reply,"sender",512,false);
+            }
+            Map<String,Object> media=object(doc.get("attachment"));
+            only(media,"kind","url","key","bytes","name");
+            if(media.size()!=5||!"file".equals(media.get("kind"))||!(media.get("bytes") instanceof Integer))
+                throw DirectWire.fail("Unsupported file attachment");
+            int size=(Integer)media.get("bytes");
+            MediaCipher.requireClearLength(size);
+            String name=sanitizeName(requireText(media,"name",200,false));
+            String caption=validateCaption((String)doc.get("text"));
+            URI uri=trustedUri(requireText(media,"url",1024,false),pinnedAuthority);
+            byte[] key=MediaCipher.decodeKey(requireText(media,"key",44,false));
+            return new VerifiedFileAttachment(name,caption,uri,size,key);
+        }catch(RuntimeException e){throw DirectWire.fail("Invalid authenticated file descriptor");}
+    }
+    @SuppressWarnings("unchecked")
+    private static Map<String,Object> object(Object v){
+        if(!(v instanceof Map))throw DirectWire.fail("Invalid content object");
+        return (Map<String,Object>)v;
+    }
+    private static void only(Map<String,Object> v,String... allowed){
+        for(String k:v.keySet()){boolean found=false;for(String a:allowed)if(a.equals(k)){found=true;break;}
+            if(!found)throw DirectWire.fail("Unknown file content field");}
+    }
+    private static String requireText(Map<String,Object> v,String key,int max,boolean emptyOk){
+        Object raw=v.get(key);
+        if(!(raw instanceof String))throw DirectWire.fail("Invalid file content field");
+        String text=(String)raw;
+        if(text.length()>max||(!emptyOk&&text.isEmpty()))throw DirectWire.fail("Invalid file content field");
+        DirectWire.q(text);return text;
+    }
+    private static String validateCaption(String value){
+        if(value==null||value.length()>MAX_CAPTION_BYTES||DirectWire.utf8(value).length>MAX_CAPTION_BYTES)
+            throw DirectWire.fail("Invalid file caption size");
+        DirectWire.q(value);return value;
+    }
+    private static void requireContentSize(String text){
+        if(text==null||text.isEmpty()||text.length()>MAX_CONTENT_BYTES||DirectWire.utf8(text).length>MAX_CONTENT_BYTES)
+            throw DirectWire.fail("Invalid file descriptor size");
+    }
+
+    /** Exact authority including explicit port, no normalization that could move
+     * requests to another origin. Caller gets the HTTPS URI to use without redirects. */
+    public static URI trustedUri(String url,String pinnedAuthority){
+        if(url==null||url.length()>1024||pinnedAuthority==null||pinnedAuthority.isEmpty()||pinnedAuthority.length()>320)
+            throw DirectWire.fail("Untrusted attachment endpoint");
+        try{
+            URI uri=new URI(url),pin=new URI("https://"+pinnedAuthority);
+            if(!"https".equals(uri.getScheme())||uri.getHost()==null||pin.getHost()==null||
+               !pinnedAuthority.equals(pin.getRawAuthority())||!pinnedAuthority.equals(uri.getRawAuthority())||
+               pin.getRawUserInfo()!=null||pin.getRawQuery()!=null||pin.getRawFragment()!=null||
+               !pin.getRawPath().isEmpty()||uri.getRawUserInfo()!=null||uri.getRawQuery()!=null||uri.getRawFragment()!=null||
+               !uri.getRawPath().matches("/api/v1/attachments/att_[a-f0-9]{64}")||
+               !uri.getRawPath().equals(uri.getPath())||uri.getPort()==0||uri.getPort()>65535||
+               !url.equals("https://"+pinnedAuthority+uri.getRawPath()))
+                throw DirectWire.fail("Untrusted attachment endpoint");
+            return uri;
+        }catch(Exception e){throw DirectWire.fail("Untrusted attachment endpoint");}
+    }
+
+    /** Safe display/export basename, not an absolute path or a filesystem authorization. */
+    public static String sanitizeName(String input){
+        if(input==null||input.length()>4096)throw DirectWire.fail("Invalid file name");
+        DirectWire.q(input);
+        String normalized=Normalizer.normalize(input,Normalizer.Form.NFC);
+        StringBuilder result=new StringBuilder();
+        for(int i=0;i<normalized.length();){
+            int cp=normalized.codePointAt(i);i+=Character.charCount(cp);
+            int type=Character.getType(cp);
+            boolean unsafe=Character.isISOControl(cp)||(type==Character.FORMAT&&cp!=0x200C&&cp!=0x200D)||
+                type==Character.LINE_SEPARATOR||type==Character.PARAGRAPH_SEPARATOR||
+                cp=='/'||cp=='\\'||cp==':'||cp=='<'||cp=='>'||cp=='"'||cp=='|'||cp=='?'||cp=='*'||
+                cp==0x2215||cp==0x2044||cp==0xFF0F||cp==0xFF3C;
+            if(unsafe)cp='_';
+            if(result.length()+Character.charCount(cp)>200)break;
+            result.appendCodePoint(cp);
+        }
+        String name=DirectMessageCodec.trimDart(result.toString());
+        // Strip dot aliases, hidden/trailing-dot names and path-like names.
+        int first=0,last=name.length();
+        while(first<last&&(name.charAt(first)=='.'||name.charAt(first)==' '))first++;
+        while(last>first&&(name.charAt(last-1)=='.'||name.charAt(last-1)==' '))last--;
+        name=name.substring(first,last);
+        if(name.isEmpty())return "file";
+        String stem=name.split("\\.",2)[0].toUpperCase(java.util.Locale.ROOT);
+        if(stem.matches("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]")){
+            if(name.length()==200){int end=199;if(Character.isHighSurrogate(name.charAt(end-1)))end--;name=name.substring(0,end);}
+            name="_"+name;
+        }
+        return name;
+    }
+
+    /** Minimal bounded strict JSON reader: only objects, strings, nonnegative
+     * integers and booleans. Rejects duplicate keys, trailing bytes, lenient
+     * Android JSON syntax, arrays and deeply nested authenticated hostile input. */
+    private static final class StrictJson {
+        private final String s;private int p;
+        StrictJson(String s){this.s=s;}
+        Map<String,Object> document(){Map<String,Object> m=readObject(1);space();if(p!=s.length())bad();return m;}
+        private Map<String,Object> readObject(int depth){
+            if(depth>3)bad();
+            take('{');Map<String,Object> out=new HashMap<>();
+            space();if(peek('}')){p++;return out;}
+            while(true){
+                if(out.size()>=12)bad();
+                String key=string();if(key.length()>64||out.containsKey(key))bad();
+                take(':');out.put(key,value(depth));
+                space();if(peek('}')){p++;return out;}take(',');
+            }
+        }
+        private Object value(int depth){
+            space();if(p>=s.length())bad();
+            char c=s.charAt(p);
+            if(c=='{')return readObject(depth+1);
+            if(c=='"')return string();
+            if(c>='0'&&c<='9'){
+                int start=p++;while(p<s.length()&&s.charAt(p)>='0'&&s.charAt(p)<='9')p++;
+                if(p-start>10||(p-start>1&&s.charAt(start)=='0'))bad();
+                try{return Integer.valueOf(s.substring(start,p));}catch(NumberFormatException e){bad();}
+            }
+            if(s.startsWith("true",p)){p+=4;return Boolean.TRUE;}
+            if(s.startsWith("false",p)){p+=5;return Boolean.FALSE;}
+            bad();return null;
+        }
+        private String string(){
+            take('"');StringBuilder result=new StringBuilder();
+            while(p<s.length()){
+                char c=s.charAt(p++);
+                if(c=='"'){String text=result.toString();DirectWire.q(text);return text;}
+                if(c<32)bad();
+                if(c!='\\'){result.append(c);continue;}
+                if(p>=s.length())bad();
+                char e=s.charAt(p++);
+                switch(e){
+                    case '"':case '\\':case '/':result.append(e);break;
+                    case 'b':result.append('\b');break;case 'f':result.append('\f');break;
+                    case 'n':result.append('\n');break;case 'r':result.append('\r');break;case 't':result.append('\t');break;
+                    case 'u':
+                        if(p+4>s.length())bad();int cp=0;
+                        for(int i=0;i<4;i++){char h=s.charAt(p++);int n=h>='0'&&h<='9'?h-'0':h>='a'&&h<='f'?h-'a'+10:h>='A'&&h<='F'?h-'A'+10:-1;
+                            if(n<0)bad();cp=(cp<<4)|n;}
+                        result.append((char)cp);break;
+                    default:bad();
+                }
+            }
+            bad();return null;
+        }
+        private void take(char c){space();if(!peek(c))bad();p++;}
+        private boolean peek(char c){return p<s.length()&&s.charAt(p)==c;}
+        private void space(){while(p<s.length()){char c=s.charAt(p);if(c==' '||c=='\t'||c=='\r'||c=='\n')p++;else break;}}
+        private static void bad(){throw DirectWire.fail("Malformed file content JSON");}
+    }
+}

@@ -116,6 +116,14 @@ final class EncryptedChatStore {
         while(keys.hasNext()){JSONObject m=messages.getJSONObject(keys.next());if(identity.equals(m.optString("senderIdentity"))&&signature.equals(m.optString("signature")))return m;}
         return null;
     }
+    JSONObject outgoing(String clientId)throws JSONException{
+        JSONObject m=root.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));
+        return m==null?null:new JSONObject(m.toString());
+    }
+    JSONObject message(String id)throws JSONException{
+        JSONObject m=root.getJSONObject("messages").optJSONObject(id);
+        return m==null?null:new JSONObject(m.toString());
+    }
     void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{
         JSONObject n=copy(), ms=n.getJSONObject("messages");
         if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
