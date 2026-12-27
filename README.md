@@ -8,7 +8,7 @@ Native Android client under development for the independent [Loom network](https
 | Feature | State |
 |---|---|
 | Upstream source baseline | pinned; compilation blocked locally at Gradle download |
-| Native node setup | isolated HTTPS metadata and signed node discovery/pinning; newest build pending |
+| Native node setup | isolated HTTPS metadata and signed node discovery/pinning; CI verified, diagnostic only |
 | Identity, device linking, direct encrypted messaging | not implemented |
 | MLS groups, federation, DTN, calls | not implemented |
 | Desktop | future after Android interoperability |
@@ -26,4 +26,6 @@ The upstream source is derived from [Telegram Android](https://github.com/Telegr
 
 Node verification uses first-use explicit fingerprint comparison, then rejects changed saved node IDs. This is a public identity pin, not TLS certificate pinning or proof of account authentication.
 
-`loom-android/device-auth`: canonical device-request proof payload and tests only; not account authentication.
+`loom-android/device-auth`: account identity derivation and signed device-request proof headers with known-answer tests; not an account session or credential storage.
+
+The first real native release target is **0.0.1-alpha**. It must connect safely to existing Loom nodes, exchange encrypted messages with the existing Loom client and use the Telegram-derived native visual architecture. The metadata probe remains internal and is not that release.
