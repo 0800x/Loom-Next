@@ -227,7 +227,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public boolean canReturnToNode(){return login!=null&&renderedEnrollmentState==null;}
     @Override public void checkNode(String address){
-        if(login==null)return;login.loomBusy(true);login.loomStatus(text(R.string.checking));
+        if(login==null)return;final LoginActivity admission=login;login.loomBusy(true);login.loomStatus(text(R.string.checking));
         enrollment=null;node=null;
         submit(()->{
             try{
@@ -241,15 +241,23 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                     if(!DiscoveryVerifier.matchesPin(verified,old))throw new SecurityException("Saved pin mismatch");
                     authorize(verified);return;
                 }
-                ui(()->new AlertDialog.Builder(activity).setTitle(R.string.confirm_pin)
+                ui(()->{
+                    if(login!=admission||!alive())return;
+                    // Verified discovery has completed. A user decision is not
+                    // active network work: stop the genuine FAB progress loop.
+                    admission.loomConfirmationPending(true);
+                    new AlertDialog.Builder(activity).setTitle(R.string.confirm_pin)
                     .setMessage(text(R.string.compare_fingerprint)+"\n\n"+verified.authority+"\n"+verified.fingerprint)
                     .setPositiveButton(R.string.trust_node,(d,w)->{
+                        if(login!=admission||!alive()||!foreground)return;
                         String prior=pins.getString(verified.authority,null);
                         if(prior!=null&&!DiscoveryVerifier.matchesPin(verified,prior)){failed(true);return;}
                         if(!pins.edit().putString(verified.authority,verified.nodeId).commit()){failed(false);return;}
+                        admission.loomConfirmationPending(false);admission.loomBusy(true);
                         submit(()->{try{authorize(verified);}catch(Exception e){failed(e instanceof SecurityException);}});
-                    }).setNegativeButton(android.R.string.cancel,(d,w)->login.loomBusy(false))
-                    .setOnCancelListener(d->login.loomBusy(false)).show());
+                    }).setNegativeButton(android.R.string.cancel,(d,w)->{if(login==admission)admission.loomBusy(false);})
+                    .setOnCancelListener(d->{if(login==admission)admission.loomBusy(false);}).show();
+                });
             }catch(Exception e){failed(e instanceof SecurityException);}
         });
     }
@@ -276,11 +284,13 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         renderedEnrollmentState=state;
         if(revocationPending){
             if(login==null)return;
-            login.loomAction(text(R.string.loom_chat_recover_session),()->new AlertDialog.Builder(activity)
-                .setTitle(R.string.loom_chat_recover_session).setMessage(R.string.loom_native_partial_recovery)
+            login.loomAction(text(R.string.loom_chat_recover_session),()->{
+                login.loomConfirmationPending(true);
+                new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session).setMessage(R.string.loom_native_partial_recovery)
                 .setNegativeButton(android.R.string.cancel,(d,w)->login.loomBusy(false))
                 .setOnCancelListener(d->login.loomBusy(false))
-                .setPositiveButton(android.R.string.ok,(d,w)->submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}})).show());
+                .setPositiveButton(android.R.string.ok,(d,w)->{login.loomConfirmationPending(false);submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}});}).show();
+            });
             login.loomStatus(activity.getString(io.loom.next.session.core.R.string.loom_revocation_pending));return;
         }
         if(state==AccountEnrollment.State.ENROLLED){showDialogs();return;}
@@ -333,10 +343,12 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void cancelPassword(char[] password){wipePassword(password);submit(()->{try{refreshEnrollment();}catch(Exception e){enrollmentFailed();}});}
     private void chooseBackup(String username,String display,char[] password){
         if(!foreground){cancelPassword(password);return;}
+        if(login!=null)login.loomConfirmationPending(true);
         boolean[] chosen={false};
         AlertDialog d=new AlertDialog.Builder(activity).setTitle(R.string.loom_native_backup_title).setMessage(R.string.loom_native_backup_warning)
             .setPositiveButton(R.string.loom_native_backup_now,(dialog,which)->{
                 chosen[0]=true;
+                if(login!=null){login.loomConfirmationPending(false);login.loomBusy(true);}
                 submit(()->{try{
                     List<String> words=enrollment.recoveryWords();
                     activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password),()->doRegister(username,display,password,null,true));else wipePassword(password);});
@@ -347,6 +359,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         sensitiveDialog=d;if(d.getWindow()!=null)d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);d.show();
     }
     private void doRegister(String username,String display,char[] password,String phrase,boolean deferred){
+        if(login!=null){login.loomConfirmationPending(false);login.loomBusy(true);}
         submit(()->{try{
             if(deferred)enrollment.registerDeferred(username,display,password,DEVICE_NAME);
             else enrollment.register(username,display,password,DEVICE_NAME,phrase);
@@ -354,6 +367,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
     }
     private void doLogin(String username,char[] password,String phrase){
+        if(login!=null){login.loomConfirmationPending(false);login.loomBusy(true);}
         submit(()->{try{enrollment.login(username,password,DEVICE_NAME,phrase);refreshEnrollment();}
             catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
     }
@@ -361,6 +375,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled){phraseDialog(words,accepted,cancelled,null);}
     private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled,Runnable defer){
         if(!foreground){cancelled.run();return;}
+        if(login!=null)login.loomConfirmationPending(true);
         ScrollView scroll=new ScrollView(activity);LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(AndroidUtilities.dp(20),AndroidUtilities.dp(12),AndroidUtilities.dp(20),AndroidUtilities.dp(12));scroll.addView(body);
         TextView instructions=new TextView(activity);instructions.setText(words==null?R.string.loom_enter_recovery:R.string.loom_write_recovery);body.addView(instructions);

@@ -137,10 +137,10 @@ public final class LoomTelegramCallEndToEndTest {
             AccountApi.PublishedDevice publication=account.publishInitialBundle(initial,DeviceBundle.create(remoteEntropy,remoteSign,remoteAgree,initial.deviceId,"CI peer",System.currentTimeMillis()),remoteSign);
             AccountApi.Session remoteSession=account.refresh(initial,publication,remoteSign);String nativeAddress="@"+nativeName+":"+n.authority;
             try(ChatApi peerChat=new ChatApi(n,n.nodeId,remoteSession,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
-                fragment(app,LoginActivity.class);stage("call-launcher");fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
-                visible(withText(containsString(n.fingerprint)));visible(allOf(withId(android.R.id.button1),withText(R.string.trust_node))).perform(click());
-                visible(withText(R.string.loom_create_account)).perform(click());fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"CI Loom caller");fill(R.string.loom_password,PASSWORD);visible(withContentDescription(R.string.loom_create_account)).perform(click());
-                visible(allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later))).perform(click());fragment(app,DialogsActivity.class);
+                fragment(app,LoginActivity.class);stage("call-launcher");LoomLoginUiHarness admission=new LoomLoginUiHarness(app);
+                admission.node(ORIGIN);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();
+                admission.credentials(nativeName,"CI Loom caller",PASSWORD);admission.submitCreate();admission.backupLater(false);
+                fragment(app,DialogsActivity.class);
                 NativePublicEnrollmentFixture known=NativePublicEnrollmentFixture.read(context,n);assertEquals(nativeAddress,known.address);stage("call-native-enrolled");
                 visible(allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());fragment(app,ContactsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());fill(org.telegram.messenger.R.string.LoomContactSearchHint,remoteSession.address);

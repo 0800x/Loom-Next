@@ -120,11 +120,10 @@ public final class LoomTelegramForwardEndToEndTest {
             String nativeName=unique("fwdnative"),nativeAddress="@"+nativeName+":"+n.authority,sourceBody="متن واقعی برای انتقال 🌿",quoteBody="CI only source quote",baseline="CI target known";
             try(Remote source=new Remote(account,n,"CI source peer");Remote target=new Remote(account,n,"CI target peer");ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
                 stage("forward-disposable-peers-ready");
-                fragment(app,LoginActivity.class);fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
-                visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
-                visible(withText(R.string.loom_create_account)).perform(click());fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"CI forwarding native");fill(R.string.loom_password,PASSWORD);
-                visible(withContentDescription(R.string.loom_create_account)).perform(click());
-                waitFor(allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later)),true).perform(click());fragment(app,DialogsActivity.class);
+                fragment(app,LoginActivity.class);LoomLoginUiHarness admission=new LoomLoginUiHarness(app);
+                admission.node(ORIGIN);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();
+                admission.credentials(nativeName,"CI forwarding native",PASSWORD);admission.submitCreate();admission.backupLater(false);
+                fragment(app,DialogsActivity.class);
                 NativePublicEnrollmentFixture known=NativePublicEnrollmentFixture.read(c,n);assertEquals(nativeAddress,known.address);
                 ChatApi.Peer sourceNative=source.verifiedNative(known),targetNative=target.verifiedNative(known);
                 ChatApi.Peer sourceOwn=source.own(),targetOwn=target.own();

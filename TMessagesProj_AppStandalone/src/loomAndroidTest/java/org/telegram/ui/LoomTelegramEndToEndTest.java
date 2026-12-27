@@ -529,15 +529,13 @@ public class LoomTelegramEndToEndTest {
                 });
                 fragment(app,LoginActivity.class);stageEvidence("real-launcher-ready");
                 captureScreen(app,"setup",LoginActivity.class,"setup-node-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_node_address))));stageEvidence("visual-setup");
-                fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
-                visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
-                visible(withText(R.string.loom_create_account)).perform(click());
+                LoomLoginUiHarness admission=new LoomLoginUiHarness(app);
+                admission.node(ORIGIN);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();
                 captureScreen(app,"account",LoginActivity.class,"account-username-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_username))));stageEvidence("visual-account");
-                fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Loom Android CI");fill(R.string.loom_password,PASSWORD);
-                visible(withContentDescription(R.string.loom_create_account)).perform(click());
-                // Even after selecting Backup now and seeing the protected words, Later must really enroll.
-                dialogPositive(R.string.loom_native_backup_now).perform(click());
-                waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button3),withText(R.string.loom_native_backup_later)),true).perform(click());
+                admission.credentials(nativeName,"Loom Android CI",PASSWORD);admission.submitCreate();
+                // Genuine initial backup-now dialog followed by actual protected Later action.
+                // No recovery words read or captured by this setup harness.
+                admission.backupNow();admission.backupLater(true);
                 fragment(app,DialogsActivity.class);stageEvidence("enrolled-after-later");
                 // Deferred backup really was optional. Reopen through actual upstream ActionBar settings.
                 assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu));

@@ -95,10 +95,10 @@ public final class LoomTelegramDirectControlsEndToEndTest {
             String nativeName=unique("controlnative"),nativeAddress="@"+nativeName+":"+n.authority,original="پیام واقعی برای ویرایش 🌱",edited="متن واقعاً ویرایش شد ✅",deleted="CI message to delete";
             try(DirectControlPeerFixture peer=new DirectControlPeerFixture(n,unique("controlpeer"),PEER_NAME);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
                 stage("control-disposable-peer-ready");
-                fragment(app,LoginActivity.class);fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
-                visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
-                visible(withText(R.string.loom_create_account)).perform(click());fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"CI native controls");fill(R.string.loom_password,"disposable-control-native-password-42");
-                visible(withContentDescription(R.string.loom_create_account)).perform(click());waitFor(allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later)),true).perform(click());fragment(app,DialogsActivity.class);
+                fragment(app,LoginActivity.class);LoomLoginUiHarness admission=new LoomLoginUiHarness(app);
+                admission.node(ORIGIN);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();
+                admission.credentials(nativeName,"CI native controls","disposable-control-native-password-42");admission.submitCreate();admission.backupLater(false);
+                fragment(app,DialogsActivity.class);
                 NativePublicEnrollmentFixture known=NativePublicEnrollmentFixture.read(c,n);assertEquals(nativeAddress,known.address);peer.verifyNative(known);
                 visible(allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());fragment(app,ContactsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());fill(org.telegram.messenger.R.string.LoomContactSearchHint,peer.address);

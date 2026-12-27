@@ -504,7 +504,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private static final int LOOM_NODE_PAGE = 0, LOOM_ACCOUNT_PAGE = 1, LOOM_ACTION_PAGE = 2;
     private LoomLoginSource loomLoginSource;
     private int loomLoginPage = LOOM_NODE_PAGE;
-    private boolean loomLoginBusy, loomRegister, loomLockMode, loomLockUser;
+    private boolean loomLoginBusy, loomRegister, loomLockMode, loomLockUser, loomAwaitingConfirmation;
     private String loomNodeAddress = "", loomLoginUsername = "";
     private CharSequence loomLoginStatus = "", loomPrimaryActionTitle, loomSecondaryActionTitle;
     private Runnable loomPrimaryAction, loomSecondaryAction;
@@ -842,7 +842,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         boolean primaryVisible = loomLoginPage != LOOM_ACTION_PAGE || loomPrimaryAction != null;
         loomLoginFab.setContentDescription(primaryVisible ? primary : null);
         loomLoginFab.setButtonVisible(primaryVisible, false);
-        loomLoginFab.setProgressVisible(loomLoginBusy && primaryVisible, false);
+        // The real RadialProgressView invalidates continuously while visible. A human modal
+        // has no running work to animate; keep the admission fields locked but stop the indeterminate spinner.
+        loomLoginFab.setProgressVisible(loomLoginBusy && !loomAwaitingConfirmation && primaryVisible, false);
         loomLoginFab.setEnabled(!loomLoginBusy && primaryVisible);
         for (LoomLoginSlide slide : loomLoginSlides) {
             CharSequence value = slide.page == loomLoginPage ? loomLoginStatus : "";
@@ -889,6 +891,15 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     public void loomBusy(boolean busy) {
         loomLoginBusy = busy;
+        loomAwaitingConfirmation = false;
+        loomUpdateLoginUi();
+    }
+
+    /** Real host is waiting for an explicit human choice, not a network request. No duplicate submission. */
+    public void loomConfirmationPending(boolean awaiting) {
+        if (!isLoomTransport() || loomLoginSource == null) return;
+        loomAwaitingConfirmation = awaiting;
+        if (awaiting) loomLoginBusy = true;
         loomUpdateLoginUi();
     }
 
@@ -897,6 +908,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         loomPrimaryAction = loomSecondaryAction = null;
         loomPrimaryActionTitle = loomSecondaryActionTitle = null;
         loomLoginBusy = false;
+        loomAwaitingConfirmation = false;
         loomLockMode = loomLockUser = false;
         loomLoginStatus = loomLabel(LoomLoginLabel.VERIFY_NODE);
         loomChangeLoginPage(LOOM_NODE_PAGE, true);
@@ -910,6 +922,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         loomLockMode = lockMode;
         loomLockUser = lockUser;
         loomLoginBusy = false;
+        loomAwaitingConfirmation = false;
         loomPrimaryAction = loomSecondaryAction = null;
         loomPrimaryActionTitle = loomSecondaryActionTitle = null;
         loomLoginStatus = loomLabel(LoomLoginLabel.VERIFIED_NODE);
@@ -924,6 +937,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         loomSecondaryAction = null;
         loomSecondaryActionTitle = null;
         loomLoginBusy = false;
+        loomAwaitingConfirmation = false;
         loomChangeLoginPage(LOOM_ACTION_PAGE, false);
     }
 
@@ -939,6 +953,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         loomPrimaryAction = loomSecondaryAction = null;
         loomPrimaryActionTitle = loomSecondaryActionTitle = null;
         loomLoginBusy = false;
+        loomAwaitingConfirmation = false;
         loomChangeLoginPage(LOOM_ACTION_PAGE, false);
     }
 
