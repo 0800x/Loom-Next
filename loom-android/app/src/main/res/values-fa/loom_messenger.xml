@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_msg_chats">گفت‌وگوها</string>
+    <string name="loom_msg_conversation">گفت‌وگوی لوم</string>
+    <string name="loom_msg_menu">منو</string>
+    <string name="loom_msg_more">بیشتر</string>
+    <string name="loom_msg_back">بازگشت</string>
+    <string name="loom_msg_search">جست‌وجوی گفت‌وگوها</string>
+    <string name="loom_msg_find_user">یافتن کاربر</string>
+    <string name="loom_msg_refresh">تازه‌سازی</string>
+    <string name="loom_msg_sign_out">خروج از حساب</string>
+    <string name="loom_msg_sign_out_confirm">از این حساب خارج می‌شوید؟</string>
+    <string name="loom_msg_loading">در حال بارگیری…</string>
+    <string name="loom_msg_empty_chats">هنوز گفت‌وگویی ندارید. برای یافتن افراد جست‌وجو کنید.</string>
+    <string name="loom_msg_empty_messages">هنوز پیامی وجود ندارد.</string>
+    <string name="loom_msg_empty_search">گفت‌وگویی پیدا نشد. برای یافتن کاربر در سرور، روی جست‌وجو بزنید.</string>
+    <string name="loom_msg_empty_error">بارگیری انجام نشد. دوباره تلاش کنید.</string>
+    <string name="loom_msg_send_failed">پیام پذیرفته نشد. متن نوشته‌شده همچنان باقی است.</string>
+    <string name="loom_msg_hint">پیام</string>
+    <string name="loom_msg_send">ارسال پیام</string>
+    <string name="loom_msg_queued">در صف</string>
+    <string name="loom_msg_sending">در حال ارسال…</string>
+    <string name="loom_msg_sent">ارسال شد</string>
+    <string name="loom_msg_failed">ارسال نشد</string>
+    <string name="loom_msg_received">دریافت شد</string>
+    <string name="loom_msg_unread">%1$d خوانده‌نشده</string>
+</resources>

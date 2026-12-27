@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_msg_chats">Chats</string>
+    <string name="loom_msg_conversation">Loom conversation</string>
+    <string name="loom_msg_menu">Menu</string>
+    <string name="loom_msg_more">More</string>
+    <string name="loom_msg_back">Back</string>
+    <string name="loom_msg_search">Search chats</string>
+    <string name="loom_msg_find_user">Find user</string>
+    <string name="loom_msg_refresh">Refresh</string>
+    <string name="loom_msg_sign_out">Sign out</string>
+    <string name="loom_msg_sign_out_confirm">Sign out of this account?</string>
+    <string name="loom_msg_loading">Loading…</string>
+    <string name="loom_msg_empty_chats">No conversations yet. Use search to find a person.</string>
+    <string name="loom_msg_empty_messages">No messages yet.</string>
+    <string name="loom_msg_empty_search">No matching chats. Tap search to find this user on your node.</string>
+    <string name="loom_msg_empty_error">Could not load. Tap Refresh to try again.</string>
+    <string name="loom_msg_send_failed">Message could not be accepted. Your draft is still here.</string>
+    <string name="loom_msg_hint">Message</string>
+    <string name="loom_msg_send">Send message</string>
+    <string name="loom_msg_queued">Queued</string>
+    <string name="loom_msg_sending">Sending…</string>
+    <string name="loom_msg_sent">Sent</string>
+    <string name="loom_msg_failed">Failed</string>
+    <string name="loom_msg_received">Received</string>
+    <string name="loom_msg_unread">%1$d unread</string>
+</resources>

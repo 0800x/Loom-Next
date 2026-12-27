@@ -1,0 +1,48 @@
+{
+  "alice": {
+    "identityPublicKey": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+    "bundle": {
+      "bundleVersion": 1,
+      "identityId": "chn:NHUPmL1Z_PyUbaRaqr6TO-FUpLUJThxKv0KGZQXzyX4",
+      "deviceId": "dev_00000000-0000-4000-8000-000000000001",
+      "deviceName": "Alice / 📱",
+      "signingPublicKey": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "agreementPublicKey": "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=",
+      "createdAt": "2026-09-04T00:00:00.000Z",
+      "capabilities": [
+        "agreement-x25519",
+        "signing-ed25519"
+      ],
+      "fingerprint": "C61E 1D31 650D A171 FFE2 D1A3 EB80 C4EC D699 DF28 C772 3BB6 C39A DC18 1833 62C4",
+      "deviceSignature": "msVWvunvgfaoUzQmjF3nx9TuQxyflJjkGW8Xlglg3EiHugqp2wOYxVE0Ar6vvX0n9CaKp3J046J5VflG5SrcAw==",
+      "identitySignature": "VmfSZB06NY9q4Phz6glhoZHZ5Cf9f5Pb75Lm3DVw4exz9DYA1DbCby7Uagoe3Q5vXcgekJi5SfXu32Z9Ev/ADw=="
+    },
+    "agreementSeed": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+    "signingSeed": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+  },
+  "bob": {
+    "identityPublicKey": "bnoc3Smwt4/ROvTFWY/v9O8qlxZuPKby5Pv8zYBQW/E=",
+    "bundle": {
+      "bundleVersion": 1,
+      "identityId": "chn:dZl3bDCF4_naDRMHHrC0q1D9K_ZMBt2SwjZa86Mo7KM",
+      "deviceId": "dev_00000000-0000-4000-8000-000000000005",
+      "deviceName": "بابک 📱",
+      "signingPublicKey": "iodf/x6zhFFXes1a/uQFRWVo3XyJ4JCGOgVXvHr0nxc=",
+      "agreementPublicKey": "E75P6uryBMf9M1j8nAByGIHRdCeBKCJ+xnTzf3/pe20=",
+      "createdAt": "2026-09-04T00:00:00.000Z",
+      "capabilities": [
+        "agreement-x25519",
+        "signing-ed25519"
+      ],
+      "fingerprint": "95F0 8807 5903 C73C 3F98 2B14 7C44 CECF ACAB 0D39 CAC7 AC0E 2436 DFA9 1D22 0EDA",
+      "deviceSignature": "t5006T8yZ35mKZuwQYL75qa73kr0w6r3R+1whtPJsBn9fr5L/5iPtvsIjwaFRn2e2ihCB6ju+393eXJxWrywAg==",
+      "identitySignature": "3mWKQ2EfGKldguGzXFE3aZqW6YClQ7dqzVQKaH3SF8mRdtpylXPnTIrBeDz2XcBbvwYHv7SNeDCcudwW/13WCA=="
+    },
+    "agreementSeed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "signingSeed": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY="
+  },
+  "text": "سلام به Loom! / \"quote\"\nline 📱\\",
+  "reply": "msg_reply-example",
+  "address": "@alice:node.test",
+  "envelope": "{\"v\":1,\"protocol\":\"Loom-Direct-v1\",\"senderAddress\":\"@alice:node.test\",\"senderIdentityId\":\"chn:NHUPmL1Z_PyUbaRaqr6TO-FUpLUJThxKv0KGZQXzyX4\",\"senderDeviceId\":\"dev_00000000-0000-4000-8000-000000000001\",\"conversationId\":\"Loom-Direct-Participants-v1|chn:NHUPmL1Z_PyUbaRaqr6TO-FUpLUJThxKv0KGZQXzyX4|chn:dZl3bDCF4_naDRMHHrC0q1D9K_ZMBt2SwjZa86Mo7KM\",\"replyToMessageId\":\"msg_reply-example\",\"boxes\":[{\"identityId\":\"chn:NHUPmL1Z_PyUbaRaqr6TO-FUpLUJThxKv0KGZQXzyX4\",\"deviceId\":\"dev_00000000-0000-4000-8000-000000000001\",\"sealed\":{\"version\":1,\"ephemeralPublicKey\":\"93/0sQeIv9ymLKC7Fg1CfPV2LYXytcrWgH7Jw/673gk=\",\"nonce\":\"KCgoKCgoKCgoKCgo\",\"ciphertext\":\"/Ocd3gfiDuXdaFbbLTdy0BI+NFZ9SoOr3QrkoItiKRwls8AZ2kZ13l+GXcvPTmX+ZQXAW4jUwGJqk12MUkNwXDb+Eu4/h3vFHGQslcplKKTnTDFX+HfAGVKxh7799oCswbuJ9qYadYTT+tqcKcSNA7f+\",\"mac\":\"N6SYD0osTx2OmkFe8B2dUQ==\"}},{\"identityId\":\"chn:dZl3bDCF4_naDRMHHrC0q1D9K_ZMBt2SwjZa86Mo7KM\",\"deviceId\":\"dev_00000000-0000-4000-8000-000000000005\",\"sealed\":{\"version\":1,\"ephemeralPublicKey\":\"c7LYt2qptTZgAyvI9di+46OuTjs6f9Sa3oH3NHo0qmg=\",\"nonce\":\"KSkpKSkpKSkpKSkp\",\"ciphertext\":\"tUq1pFAFVjLa0J6NpVHdBDNEy1R93BpXallGAFgAJtvN2TGcncduSM3YF9a+vsX9zwtYRZ0Mb3SFNlkyfta8n8vrhjBK8NcgpWv2tR9gCXRd9S3AFsrNIieJK2qKEKxWs4l8pjM7J22G2Zeio07RIA8s\",\"mac\":\"tA6TCYK+WXl1AKA0/uf05A==\"}}],\"signature\":\"eKxR3dpdpjKF8zTJoboAgA6NU6aWTqJg/oxpfi36nBUEO+VNaTV93EKh22rZUEiteA2qRrBtFH/MDT3Vd7PgCQ==\"}"
+}

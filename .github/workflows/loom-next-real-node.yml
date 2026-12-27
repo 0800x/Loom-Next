@@ -1,0 +1,57 @@
+name: Loom Next real Node integration
+on:
+  push:
+    branches: [develop]
+    tags: ['v*']
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node-version: '0.10.18'
+            node-revision: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          - node-version: '0.10.19'
+            node-revision: f8e6fe326bc33d8ec6da04e8b7a6225cd6849825
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.node-revision }}
+          path: .staging-upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install pinned Node dependencies
+        run: npm ci --prefix .staging-upstream/services/loom_server
+      - name: Install Android SDK
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Test release-candidate Java code against actual Loom server
+        run: |
+          set -o pipefail
+          bash scripts/with-staging-node.sh .staging-upstream ./gradlew -p loom-android :app:testDebugUnitTest --tests 'io.loom.next.session.RealNodeIntegrationTest' --no-daemon --rerun-tasks --stacktrace | tee real-node-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-node-test-reports-${{ matrix.node-version }}
+          path: |
+            real-node-test.log
+            loom-android/app/build/test-results/testDebugUnitTest/
+            loom-android/app/build/reports/tests/testDebugUnitTest/
