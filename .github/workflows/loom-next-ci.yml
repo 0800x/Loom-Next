@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: loom-next-ci-${{ github.ref }}
+  group: loom-next-ci-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   bootstrap:
@@ -23,8 +23,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Install exact Android SDK components on hosted runner
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
       - name: Test, lint and build experimental probe
         shell: bash
         run: |
@@ -62,8 +63,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install exact Android SDK components on hosted runner
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Compile unchanged upstream source using its internal debug config
         shell: bash
         run: |

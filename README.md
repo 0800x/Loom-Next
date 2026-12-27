@@ -1,5 +1,7 @@
 # Loom Next
 
+<img src="assets/brand/loom-next-readme-512.png" width="120" alt="Loom Next original logo">
+
 Native Android client under development for the independent [Loom network](https://github.com/0800x/Loom). This repository preserves the Telegram Android source history as a foundation for selective UI reuse; it is **not** a Telegram network client or a functioning Loom messenger yet.
 
 ## Status

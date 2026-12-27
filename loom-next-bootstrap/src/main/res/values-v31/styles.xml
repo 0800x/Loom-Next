@@ -1,0 +1,1 @@
+<resources><style name="LoomNextTheme" parent="android:style/Theme.Material.NoActionBar"><item name="android:colorAccent">@color/loom_next_splash_background</item><item name="android:windowSplashScreenAnimatedIcon">@drawable/loom_next_splash</item><item name="android:windowSplashScreenBackground">@color/loom_next_splash_background</item></style></resources>
