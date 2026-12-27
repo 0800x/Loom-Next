@@ -48,6 +48,12 @@ public final class FramedRawLinkTest {
         }
         try(Fixture f=new Fixture()){f.active.set(false);fails(()->{f.link.send(new byte[]{1},1000);return null;});assertTrue(f.link.isClosed());assertEquals(1,f.closed.get());}
     }
+    @Test public void actualExternalReadAbortsAndDrainsAtClose()throws Exception{
+        try(Fixture f=new Fixture()){
+            ExecutorService worker=Executors.newSingleThreadExecutor();Future<?> reading=worker.submit(()->{try{f.link.receive(10_000);throw new AssertionError("Unexpected frame");}catch(IOException expected){}});
+            try{Thread.sleep(60);f.link.close();reading.get(2,TimeUnit.SECONDS);assertTrue(f.link.drained());assertEquals(1,f.closed.get());}finally{worker.shutdownNow();}
+        }
+    }
     private interface IO {Object run()throws IOException;}
     private static void fails(IO action)throws Exception{try{action.run();fail("Expected terminal raw failure");}catch(IOException expected){}}
 }

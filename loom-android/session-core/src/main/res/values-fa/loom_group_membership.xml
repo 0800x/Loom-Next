@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="loom_group_owner">مالک</string>
-    <string name="loom_group_admin">مدیر</string>
-    <string name="loom_group_member">عضو</string>
-    <string name="loom_group_unknown">در دسترس نیست</string>
+    <string name="loom_group_role_owner">مالک</string>
+    <string name="loom_group_role_admin">مدیر</string>
+    <string name="loom_group_role_member">عضو</string>
+    <string name="loom_group_role_unknown">در دسترس نیست</string>
     <string name="loom_group_add_confirm">این دستگاه تأییدشده اضافه شود؟</string>
     <string name="loom_group_membership_staged">تغییر عضویت در انتظار ارسال است؛ فهرست تأییدشدهٔ فعلی بدون تغییر است.</string>
     <string name="loom_group_membership_echo">تغییر عضویت پذیرفته شد؛ در انتظار ثبت احرازشدهٔ آن.</string>

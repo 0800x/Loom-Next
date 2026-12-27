@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Loom build deliberately registers no upstream Android components. The
+     actual AppStandalone Loom manifest owns the launcher and permissions. -->
+<manifest />

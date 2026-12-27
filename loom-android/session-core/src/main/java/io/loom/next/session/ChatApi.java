@@ -118,11 +118,17 @@ public final class ChatApi implements AutoCloseable {
     public static final class SendReceipt {
         public final String messageId,clientId,createdAt,routing;
         public final long serverOrder;
-        private SendReceipt(JSONObject j) throws IOException,JSONException {
+        private final PendingMessage accepted;private final String acceptedNode,acceptedAccount,acceptedIdentity,acceptedDevice;
+        private SendReceipt(JSONObject j,PendingMessage pending,AccountApi.Session scope) throws IOException,JSONException {
+            accepted=pending;acceptedNode=scope.nodeId;acceptedAccount=scope.accountId;acceptedIdentity=scope.identityId;acceptedDevice=scope.deviceId;
             messageId=string(j,"messageId",256);clientId=string(j,"clientId",256);
             createdAt=string(j,"createdAt",64);routing=string(j,"routing",64);
             serverOrder=number(j,"serverOrder");
             if(!"durably_queued".equals(routing)||serverOrder<1)throw new IOException("Unexpected send receipt");
+        }
+        /** Unforgeable-in-process proof from the exact authenticated HTTP 201 send, not a restored local row. */
+        public void requireExactAccepted(PendingMessage pending,AccountApi.Session scope) {
+            if(pending==null||scope==null||!acceptedNode.equals(scope.nodeId)||!acceptedAccount.equals(scope.accountId)||!acceptedIdentity.equals(scope.identityId)||!acceptedDevice.equals(scope.deviceId)||!clientId.equals(pending.clientId)||!accepted.conversationId.equals(pending.conversationId)||!accepted.ciphertext.equals(pending.ciphertext)||!Objects.equals(accepted.replyToMessageId,pending.replyToMessageId)||!Objects.equals(accepted.deviceSet,pending.deviceSet))throw new SecurityException("Accepted message scope/envelope mismatch");
         }
     }
     public static final class Event {
@@ -243,7 +249,7 @@ public final class ChatApi implements AutoCloseable {
             .put("ciphertext",pending.ciphertext).put("protocolVersion",DirectMessageCodec.PROTOCOL_VERSION)
             .put("metadata",new JSONObject().put("e2ee",true));
         if(pending.replyToMessageId!=null)body.put("replyToMessageId",pending.replyToMessageId);
-        SendReceipt receipt=new SendReceipt(request("POST","/api/v1/messages",body,201,SMALL_RESPONSE));
+        SendReceipt receipt=new SendReceipt(request("POST","/api/v1/messages",body,201,SMALL_RESPONSE),pending,session);
         if(!pending.clientId.equals(receipt.clientId))throw new SecurityException("Send receipt mismatch");
         return receipt;
     }
@@ -297,8 +303,8 @@ public final class ChatApi implements AutoCloseable {
     private static void requireOk(JSONObject result)throws IOException,JSONException{
         if(!Boolean.TRUE.equals(result.get("ok")))throw new IOException("Node did not acknowledge operation");
     }
-    /** Internal transport only: production calls through AccountEnrollment's exclusive lifecycle gate. */
-    void revokeCurrentDevice() throws IOException,JSONException {
+    /** Explicit sign-out action. Success is known only after the server confirms the exact device. */
+    public void revokeCurrentDevice() throws IOException,JSONException {
         JSONObject result=request("POST","/api/v1/devices/"+session.deviceId+"/revoke",new JSONObject(),200,SMALL_RESPONSE);
         if(!Boolean.TRUE.equals(result.get("revoked"))||!session.deviceId.equals(string(result,"deviceId",256)))
             throw new IOException("Node did not confirm device revocation");

@@ -88,6 +88,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         default void photoSelected(String conversation,String requestId,AttachmentRow photo) {}
         default void voiceStageFinished(String conversation,long token,boolean accepted,CharSequence error) {}
         default void voicePlaybackChanged(String conversation,String messageId,VoiceMessagePlayer.State state,float progress) {}
+        /** Optional foreground native media must actually drain before changing credentials. */
+        default void beforeEnrollmentChange(Runnable ready){ready.run();}
     }
     private final Activity activity;
     private final DiscoveryVerifier.Verified node;
@@ -710,23 +712,23 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void recoverSession(){
         new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_recover_session)
              .setMessage(R.string.loom_chat_recovery_confirm)
-             .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->stopVoiceAndThen(()->submit(()->{
+             .setPositiveButton(R.string.loom_chat_recover_session,(d,w)->view.beforeEnrollmentChange(()->stopVoiceAndThen(()->submit(()->{
                  try{files.revokeAuthorization();enrollment.prepareDeviceRecovery();ui(()->{view.clearSensitiveState();signedOut.run();});}
                  catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
-             }))).setNegativeButton(android.R.string.cancel,null).show();
+             })))).setNegativeButton(android.R.string.cancel,null).show();
     }
     public void signOut(){
         // Second, explicit confirmation describes the consequences. No destructive
         // removal of local history; revoke this device and remove its auth receipt.
         new AlertDialog.Builder(activity).setTitle(R.string.loom_msg_sign_out)
              .setMessage(R.string.loom_chat_revoke_confirm)
-             .setPositiveButton(R.string.loom_chat_revoke,(d,w)->stopVoiceAndThen(()->submit(()->{
+             .setPositiveButton(R.string.loom_chat_revoke,(d,w)->view.beforeEnrollmentChange(()->stopVoiceAndThen(()->submit(()->{
                  try{
                      files.revokeAuthorization();
                      enrollment.revokeCurrentDevice(node,pin);
                      ui(()->{view.clearSensitiveState();signedOut.run();});
                  }catch(Exception e){safeRender(label(R.string.loom_chat_signout_failed));}
-             })))
+             }))))
              .setNegativeButton(android.R.string.cancel,null).show();
     }
     @Override public void close(){closed=true;voicePlayer.close();files.close();pause();}

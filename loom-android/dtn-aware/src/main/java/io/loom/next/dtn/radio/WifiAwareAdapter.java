@@ -72,6 +72,7 @@ public final class WifiAwareAdapter implements AutoCloseable {
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(2),r->{Thread t=new Thread(r,"Loom Aware socket worker");t.setDaemon(true);return t;});
     private final ScheduledThreadPoolExecutor deadlines=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"Loom Aware frame deadline");t.setDaemon(true);return t;});
     private final Set<ConnectivityManager.NetworkCallback> callbacks=new HashSet<>();
+    private final Set<FramedRawLink> retiredLinks=new HashSet<>();
     private final SecureRandom rng=new SecureRandom();
     // All non-volatile state below belongs exclusively to the control handler.
     private Scan scan;private Advertisement advertisement;private Subscriber subscriber;private Publisher publisher;
@@ -102,14 +103,15 @@ public final class WifiAwareAdapter implements AutoCloseable {
             queued.decrementAndGet();result.completeExceptionally(new IOException("Nearby control unavailable"));
         }
     }
-    private void watchdogTick(){if(!authorized()){close();return;}handler.postDelayed(watchdog,200);}
+    private boolean rawLinksDrained(){retiredLinks.removeIf(FramedRawLink::drained);return retiredLinks.isEmpty();}
+    private void watchdogTick(){if(!authorized()){close();return;}rawLinksDrained();handler.postDelayed(watchdog,200);}
     /** Ticket tracks Android attach/config callbacks so close cannot falsely report cleanup before a late session arrives. */
     private final class Ticket {boolean done;Ticket(){pendingPlatform++;}void finish(){if(!done){done=true;pendingPlatform--;}}}
 
     public CompletableFuture<List<Candidate>> scan(long timeoutMillis){
         long timeout=bounded(timeoutMillis,30_000);CompletableFuture<List<Candidate>> result=new CompletableFuture<>();
         post(result,()->{
-            if(subscriber!=null||scan!=null&&!scan.completed){result.completeExceptionally(new IOException("Nearby scan busy"));return;}
+            if(!rawLinksDrained()||subscriber!=null||scan!=null&&!scan.completed){result.completeExceptionally(new IOException("Nearby scan busy"));return;}
             stopScanInternal(new IOException("Previous discovery expired"));Scan s=new Scan(result,now()+timeout);scan=s;
             Ticket attach=new Ticket();
             try{aware.attach(new AttachCallback(){
@@ -141,7 +143,7 @@ public final class WifiAwareAdapter implements AutoCloseable {
     public CompletableFuture<Void> advertise(long durationMillis){
         long duration=bounded(durationMillis,ADVERTISEMENT_MAX_MS);CompletableFuture<Void> result=new CompletableFuture<>();
         post(result,()->{
-            if(advertisement!=null){result.completeExceptionally(new IOException("Nearby advertisement busy"));return;}
+            if(!rawLinksDrained()||advertisement!=null){result.completeExceptionally(new IOException("Nearby advertisement busy"));return;}
             Advertisement ad=new Advertisement(AwareDiscovery.fresh(rng),result,now()+duration);advertisement=ad;Ticket attach=new Ticket();
             try{aware.attach(new AttachCallback(){
                 @Override public void onAttached(WifiAwareSession session){attach.finish();if(advertisement!=ad||!authorized()){closeSession(session);return;}ad.attached=session;Ticket config=new Ticket();
@@ -169,7 +171,7 @@ public final class WifiAwareAdapter implements AutoCloseable {
     }
     public CompletableFuture<RawLink> connect(Candidate candidate){
         if(candidate==null)throw new IllegalArgumentException("Missing ephemeral candidate");CompletableFuture<RawLink> result=new CompletableFuture<>();post(result,()->{
-            Scan s=scan;if(s==null||!s.completed||s.discovery==null||subscriber!=null||candidate.expired()){result.completeExceptionally(new IOException("Nearby candidate unavailable"));return;}
+            Scan s=scan;if(!rawLinksDrained()||s==null||!s.completed||s.discovery==null||subscriber!=null||candidate.expired()){result.completeExceptionally(new IOException("Nearby candidate unavailable"));return;}
             CandidateState match=null;for(CandidateState c:s.candidates.values())if(c.publicValue==candidate){match=c;break;}
             if(match==null){result.completeExceptionally(new IOException("Nearby candidate expired or foreign"));return;}s.candidates.remove(match.peer);
             Subscriber p=new Subscriber(match,s,result,now()+NETWORK_TIMEOUT_MS);subscriber=p;
@@ -269,7 +271,7 @@ public final class WifiAwareAdapter implements AutoCloseable {
     private void stopPath(PathState p,IOException reason){if(p instanceof Subscriber)stopSubscriber((Subscriber)p,reason);else stopPublisher((Publisher)p,reason);}
     private void stopSubscriber(Subscriber p,IOException reason){if(subscriber!=p)return;subscriber=null;releasePath(p);p.result.completeExceptionally(reason);if(scan==p.owner&&scan.completed)handler.postDelayed(()->{if(scan==p.owner&&subscriber==null)stopScanInternal(new IOException("Nearby discovery expired"));},CANDIDATE_TTL_MS);}
     private void stopPublisher(Publisher p,IOException reason){if(publisher!=p)return;publisher=null;verifiedClose(p.reservation);p.reservation=null;releasePath(p);if(acceptWaiting!=null){acceptWaiting.completeExceptionally(reason);acceptWaiting=null;}}
-    private void releasePath(PathState p){p.retired.set(true);if(p.link!=null){p.link.close();if(!p.link.transportClosed())closeCleanupFailed=true;}verifiedClose(p.openingSocket);verifiedClose(p.listener);unregister(p.callback);}
+    private void releasePath(PathState p){p.retired.set(true);if(p.link!=null){p.link.close();if(!p.link.transportClosed())closeCleanupFailed=true;if(!p.link.drained())retiredLinks.add(p.link);}verifiedClose(p.openingSocket);verifiedClose(p.listener);unregister(p.callback);}
     private void verifiedClose(Socket socket){closeSocket(socket);if(socket!=null&&!socket.isClosed())closeCleanupFailed=true;}
     private void verifiedClose(ServerSocket socket){closeSocket(socket);if(socket!=null&&!socket.isClosed())closeCleanupFailed=true;}
     private void unregister(ConnectivityManager.NetworkCallback callback){if(callback!=null&&callbacks.remove(callback))try{connectivity.unregisterNetworkCallback(callback);}catch(RuntimeException failure){closeCleanupFailed=true;}}
@@ -289,8 +291,8 @@ public final class WifiAwareAdapter implements AutoCloseable {
     }
     private void finishClose(){
         // A late Android attach/config result is closed by the guarded callback; wait for its ticket.
-        if((pendingPlatform>0||!io.isTerminated()||!deadlines.isTerminated())&&now()<closeDeadline){handler.postDelayed(this::finishClose,100);return;}
-        if(pendingPlatform>0||!io.isTerminated()||!deadlines.isTerminated()||closeCleanupFailed||workerSocketCleanupFailed)closed.completeExceptionally(new IOException("Nearby cleanup not fully confirmed"));else closed.complete(null);
+        if((pendingPlatform>0||!io.isTerminated()||!deadlines.isTerminated()||!rawLinksDrained())&&now()<closeDeadline){handler.postDelayed(this::finishClose,100);return;}
+        if(pendingPlatform>0||!io.isTerminated()||!deadlines.isTerminated()||closeCleanupFailed||workerSocketCleanupFailed||!rawLinksDrained())closed.completeExceptionally(new IOException("Nearby cleanup not fully confirmed"));else closed.complete(null);
         thread.quitSafely();
     }
 }

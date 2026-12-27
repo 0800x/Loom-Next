@@ -56,7 +56,7 @@ public final class DirectCallCoordinator implements AutoCloseable {
     private static final AtomicReference<DirectCallCoordinator> OWNER=new AtomicReference<>();
     private static final AtomicLong CALL_GENERATIONS=new AtomicLong();
     private final Context app;private final DiscoveryVerifier.Verified node;private final String pin;private final AccountEnrollment enrollment;
-    private final Port port;private final Executor callback;private final Set<String> approvedIce;private final boolean videoSupported;
+    private final Port port;private final Executor callback;private final Set<String> approvedIce;private final boolean videoSupported;private final DirectCallIceInspection iceApproval;
     private final ScheduledThreadPoolExecutor worker=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"Loom direct call orchestrator");t.setDaemon(true);return t;});
     private final AtomicBoolean foreground=new AtomicBoolean(),closed=new AtomicBoolean(),draining=new AtomicBoolean();
     private final AtomicLong lifecycle=new AtomicLong();
@@ -69,10 +69,23 @@ public final class DirectCallCoordinator implements AutoCloseable {
      * an unauthorized server is not silently stripped or contacted. */
     public DirectCallCoordinator(Context context,DiscoveryVerifier.Verified node,String confirmedPin,AccountEnrollment enrollment,
             Set<String> approvedIceUrls,boolean videoSupported,Executor callback,Port port){
+        this(context,node,confirmedPin,enrollment,approvedIceUrls,null,videoSupported,callback,port);
+    }
+    /** Genuine app uses the exact inspected and explicitly accepted configuration,
+     * scoped to the enrolled device. Isolated native fixture retains Set overload. */
+    public DirectCallCoordinator(Context context,DiscoveryVerifier.Verified node,String confirmedPin,AccountEnrollment enrollment,
+            DirectCallIceInspection approved,boolean videoSupported,Executor callback,Port port){
+        this(context,node,confirmedPin,enrollment,checkedReview(approved,node,confirmedPin),approved,videoSupported,callback,port);
+    }
+    private static Set<String> checkedReview(DirectCallIceInspection approved,DiscoveryVerifier.Verified node,String pin){
+        if(approved==null)throw new SecurityException("Explicit ICE review required");approved.requireNodeAndFresh(node,pin);return approved.approvedUrls();
+    }
+    private DirectCallCoordinator(Context context,DiscoveryVerifier.Verified node,String confirmedPin,AccountEnrollment enrollment,
+            Set<String> approvedIceUrls,DirectCallIceInspection iceApproval,boolean videoSupported,Executor callback,Port port){
         if(context==null||node==null||!DiscoveryVerifier.matchesPin(node,confirmedPin)||enrollment==null||callback==null||port==null||approvedIceUrls==null||approvedIceUrls.size()>256)
             throw new IllegalArgumentException("Missing verified call context");
         this.app=context.getApplicationContext();this.node=node;this.pin=confirmedPin;this.enrollment=enrollment;this.callback=callback;this.port=port;
-        Set<String> urls=new HashSet<>();for(String url:approvedIceUrls){if(url==null||url.length()>2048)throw new IllegalArgumentException("Invalid approved ICE endpoint");urls.add(url);}this.approvedIce=Collections.unmodifiableSet(urls);this.videoSupported=videoSupported;
+        Set<String> urls=new HashSet<>();for(String url:approvedIceUrls){if(url==null||url.length()>2048)throw new IllegalArgumentException("Invalid approved ICE endpoint");urls.add(url);}this.approvedIce=Collections.unmodifiableSet(urls);this.iceApproval=iceApproval;this.videoSupported=videoSupported;
         worker.setRemoveOnCancelPolicy(true);snapshot=empty(Phase.IDLE,Failure.NONE);
         worker.scheduleWithFixedDelay(this::tick,0,200,TimeUnit.MILLISECONDS);
     }
@@ -130,7 +143,7 @@ public final class DirectCallCoordinator implements AutoCloseable {
     }
     private void openLease(Active call)throws Exception{
         require(call);call.lease=enrollment.openGroupDeviceContext();require(call);
-        AccountEnrollment.DeviceContext d=call.lease.device;
+        AccountEnrollment.DeviceContext d=call.lease.device;if(iceApproval!=null)iceApproval.requireScope(d.session);
         call.api=new DirectCallSignalApi(node,pin,d.session,d.local,d.signingSeed);
     }
     private void resolve(Active call,String expectedAddress)throws Exception{
@@ -155,7 +168,8 @@ public final class DirectCallCoordinator implements AutoCloseable {
     }
     private DirectCallSignalApi.RtcConfiguration configuration(Active call)throws Exception{
         require(call);DirectCallSignalApi.RtcConfiguration config=call.api.rtcConfiguration();
-        for(DirectCallSignalApi.IceServer server:config.iceServers)for(String url:server.urls)if(!approvedIce.contains(url))throw new PolicyFailure(Failure.ICE_NOT_APPROVED);
+        Set<String> actual=new HashSet<>();for(DirectCallSignalApi.IceServer server:config.iceServers)for(String url:server.urls){if(!approvedIce.contains(url))throw new PolicyFailure(Failure.ICE_NOT_APPROVED);actual.add(url);}
+        if(iceApproval!=null&&!actual.equals(approvedIce))throw new PolicyFailure(Failure.ICE_NOT_APPROVED);
         require(call);return config;
     }
     private void connect(Active call)throws Exception{require(call);call.socket=call.api.connect();require(call);}
@@ -194,7 +208,7 @@ public final class DirectCallCoordinator implements AutoCloseable {
         if(!lifecycleCurrent(token)||active!=null)return;
         AccountEnrollment.GroupDeviceContext lease=enrollment.openGroupDeviceContext();DirectCallSignalApi api=null;boolean transferred=false;
         try{
-            if(!lifecycleCurrent(token))return;lease.requireCurrent();AccountEnrollment.DeviceContext d=lease.device;
+            if(!lifecycleCurrent(token))return;lease.requireCurrent();AccountEnrollment.DeviceContext d=lease.device;if(iceApproval!=null)iceApproval.requireScope(d.session);
             api=new DirectCallSignalApi(node,pin,d.session,d.local,d.signingSeed);
             for(DirectCallSignalApi.PendingCall pending:api.pendingCalls()){
                 if(!lifecycleCurrent(token)||recentlyFinished.contains(pending.callId))continue;
@@ -202,7 +216,7 @@ public final class DirectCallCoordinator implements AutoCloseable {
                 if(call.video&&!videoSupported)continue;
                 active=call;call.lease=lease;call.api=api;call.pending=pending;call.originalOffer=pending.offerSdp;
                 try{
-                    resolve(call,pending.callerAddress);call.api.verify(call.binding,pending);connect(call);
+                    resolve(call,pending.callerAddress);call.api.verify(call.binding,pending);if(iceApproval!=null)configuration(call);connect(call);
                     // Server replays pending offer/ICE after WSS connect. Ring
                     // only after independent root/device/conversation admission.
                     verifyPending(call);signalControl(call,DirectCallSignalApi.Kind.RINGING);
@@ -310,7 +324,14 @@ public final class DirectCallCoordinator implements AutoCloseable {
             if(!current(call))return;
             if(now>=call.nextTrust){resolve(call,call.peerAddress);if(call.incoming&&!call.accepted)verifyPending(call);}
             if(call.phase==Phase.CONNECTED&&call.peer!=null){Snapshot previous=snapshot;if(previous.microphone!=call.peer.microphoneActive()||previous.camera!=call.peer.cameraActive())emit(call,Phase.CONNECTED,Failure.NONE);}
-        }catch(Exception e){if(call!=null&&active==call)finish(call,failure(e,Failure.SIGNALING),true);}
+        }catch(Exception e){
+            if(call!=null&&active==call)finish(call,failure(e,Failure.SIGNALING),true);
+            else if(call==null&&iceApproval!=null&&e instanceof SecurityException){
+                // No scoped credentials/media retained by a failed idle poll.
+                // Stop polling rather than silently retaining obsolete approval.
+                foreground.set(false);lifecycle.incrementAndGet();OWNER.compareAndSet(this,null);publish(empty(Phase.FAILED,Failure.AUTHORIZATION));
+            }
+        }
     }
     public void setMicrophone(long generation,boolean enabled){toggle(generation,enabled,0);}
     public void setCamera(long generation,boolean enabled){toggle(generation,enabled,1);}

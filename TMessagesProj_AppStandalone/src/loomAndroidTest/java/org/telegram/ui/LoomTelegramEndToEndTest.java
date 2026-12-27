@@ -471,9 +471,10 @@ public class LoomTelegramEndToEndTest {
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Actual upstream fragment not reached: "+expected.getSimpleName());
     }
+    private static void stageEvidence(String stage){Bundle b=new Bundle();b.putString("LoomStage",stage);InstrumentationRegistry.getInstrumentation().sendStatus(1,b);}
     @Test public void genuineTelegramLauncherAndBidirectionalDirectText()throws Exception{
         Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode"),certificate=args.getString("loomTestCa");
-        assertEquals("No production URL is allowed",ORIGIN,endpoint);assertNotNull(certificate);
+        assertEquals("No production URL is allowed",ORIGIN,endpoint);assertNotNull(certificate);stageEvidence("start");
         assertTrue(BuildConfig.LOOM_NATIVE);assertEquals(0,BuildVars.APP_ID);assertEquals("",BuildVars.APP_HASH);assertEquals("",BuildVars.GOOGLE_AUTH_CLIENT_ID);assertEquals("",BuildVars.SAFETYNET_KEY);assertEquals("",BuildVars.HUAWEI_APP_ID);
         try{ConnectionsManager.getInstance(0);fail("Telegram transport must not instantiate");}catch(IllegalStateException expected){}
         Certificate cert=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Base64.decode(certificate,Base64.DEFAULT)));
@@ -492,7 +493,7 @@ public class LoomTelegramEndToEndTest {
             AccountApi.Session remote=account.register(remoteName,PEER_NAME,PASSWORD,"CI peer",remoteKey).session;
             assertNotNull(remote);
             account.publishInitialBundle(remote,DeviceBundle.create(remoteIdentity,remoteSign,remoteAgree,remote.deviceId,"CI peer",System.currentTimeMillis()),remoteSign);
-            String nativeAddress="@"+nativeName+":"+n.authority;
+            String nativeAddress="@"+nativeName+":"+n.authority;stageEvidence("disposable-peer-ready");
             try(ChatApi peerApi=new ChatApi(n,n.nodeId,remote,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
                 app.onActivity(a->{
                     assertEquals(LaunchActivity.class,a.getClass());assertNotNull(a.actionBarLayout);
@@ -504,18 +505,18 @@ public class LoomTelegramEndToEndTest {
                     assertSame(locale,org.telegram.messenger.LocaleController.getInstance());
                     assertFalse(org.telegram.messenger.LocaleController.getSystemLocaleStringIso639().isEmpty());
                 });
-                fragment(app,LoginActivity.class);
-                captureScreen(app,"setup",LoginActivity.class,"setup-node-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_node_address))));
+                fragment(app,LoginActivity.class);stageEvidence("real-launcher-ready");
+                captureScreen(app,"setup",LoginActivity.class,"setup-node-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_node_address))));stageEvidence("visual-setup");
                 fill(R.string.loom_node_address,ORIGIN);visible(withContentDescription(R.string.loom_continue)).perform(click());
                 visible(withText(containsString(n.fingerprint)));dialogPositive(R.string.trust_node).perform(click());
                 visible(withText(R.string.loom_create_account)).perform(click());
-                captureScreen(app,"account",LoginActivity.class,"account-username-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_username))));
+                captureScreen(app,"account",LoginActivity.class,"account-username-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_username))));stageEvidence("visual-account");
                 fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Loom Android CI");fill(R.string.loom_password,PASSWORD);
                 visible(withContentDescription(R.string.loom_create_account)).perform(click());
                 // Even after selecting Backup now and seeing the protected words, Later must really enroll.
                 dialogPositive(R.string.loom_native_backup_now).perform(click());
                 waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button3),withText(R.string.loom_native_backup_later)),true).perform(click());
-                fragment(app,DialogsActivity.class);
+                fragment(app,DialogsActivity.class);stageEvidence("enrolled-after-later");
                 // Deferred backup really was optional. Reopen through actual upstream ActionBar settings.
                 assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu));
                 assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.Search));
@@ -531,7 +532,7 @@ public class LoomTelegramEndToEndTest {
                 fragment(app,SettingsActivity.class);
                 visible(withText("Loom Android CI Renamed"));
                 assertEquals("Loom Android CI Renamed",peerApi.resolvePeer(nativeAddress).displayName);
-                captureScreen(app,"settings",SettingsActivity.class,"settings-display-name",null,withText("Loom Android CI Renamed"));
+                captureScreen(app,"settings",SettingsActivity.class,"settings-display-name",null,withText("Loom Android CI Renamed"));stageEvidence("visual-settings");
                 visible(withText(R.string.loom_native_backup_title)).perform(click());
                 dialogPositive(R.string.loom_native_backup_now).perform(click());
                 String phrase=recoveryWords();byte[] entropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
@@ -591,9 +592,9 @@ public class LoomTelegramEndToEndTest {
                 String replyBackDocument=io.loom.next.session.LoomContentProjection.encodeReply(replyBack,nativeReply.payload.getString("clientId"),replyText,nativeAddress);
                 peerApi.send(peerApi.prepareText(conversation,own,nativePeer,replyBackDocument,UUID.randomUUID().toString(),nativeReply.payload.getString("id")));
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(replyBack)),withContentDescription(containsString(replyText))));
-                fileRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation,nativeReply.payload.getLong("serverOrder"));
-                photoRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);
-                LoomVoiceEndToEnd.run(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);
+                stageEvidence("file-start");fileRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation,nativeReply.payload.getLong("serverOrder"));stageEvidence("file-end");
+                stageEvidence("photo-start");photoRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);stageEvidence("photo-end");
+                stageEvidence("voice-start");LoomVoiceEndToEnd.run(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation);stageEvidence("voice-end");
                 // Exercise real upstream grouping/date row, stable IDs and original page-down control
                 // with genuine Node messages (no fixture-only rows in the UI).
                 for(int index=0;index<10;index++)peerApi.send(peerApi.prepareText(conversation,own,nativePeer,"CI scroll message "+index,UUID.randomUUID().toString(),null));
@@ -611,16 +612,16 @@ public class LoomTelegramEndToEndTest {
                 visible(isAssignableFrom(DialogCell.class));
                 app.onActivity(a->assertTrue(hasAdapter(a.frameLayout,org.telegram.ui.Adapters.DialogsAdapter.class)));
                 assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.Search));
-                captureScreen(app,"dialogs",DialogsActivity.class,"dialogs-title",InstrumentationRegistry.getInstrumentation().getTargetContext().getString(R.string.loom_welcome),null);
+                captureScreen(app,"dialogs",DialogsActivity.class,"dialogs-title",InstrumentationRegistry.getInstrumentation().getTargetContext().getString(R.string.loom_welcome),null);stageEvidence("visual-dialogs");
                 visible(org.hamcrest.Matchers.allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 fragment(app,ContactsActivity.class);
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Cells.UserCell.class),withContentDescription(PEER_NAME+", "+remote.address)));
-                captureScreen(app,"contacts",ContactsActivity.class,"contacts-title",org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.NewMessageTitle),null);
+                captureScreen(app,"contacts",ContactsActivity.class,"contacts-title",org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.NewMessageTitle),null);stageEvidence("visual-contacts");
                 androidx.test.espresso.Espresso.pressBack();fragment(app,DialogsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu)).perform(click());
                 visible(org.hamcrest.Matchers.allOf(withText(org.telegram.messenger.R.string.Settings),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerActionCell.class))));
                 visible(withText(nativeAddress));
-                captureScreen(app,"drawer",DialogsActivity.class,"drawer-address",null,org.hamcrest.Matchers.allOf(withText(nativeAddress),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerProfileCell.class))));
+                captureScreen(app,"drawer",DialogsActivity.class,"drawer-address",null,org.hamcrest.Matchers.allOf(withText(nativeAddress),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerProfileCell.class))));stageEvidence("visual-drawer");
                 androidx.test.espresso.Espresso.pressBack();
                 visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(startsWith("CI scroll message 9"))));
@@ -628,7 +629,7 @@ public class LoomTelegramEndToEndTest {
                     current.getLoomMessageList().scrollToPosition(0);});
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(startsWith(INCOMING))));
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(startsWith(OUTGOING))));
-                captureScreen(app,"chat",ChatActivity.class,"chat-title",null,org.hamcrest.Matchers.allOf(upstreamTitle(PEER_NAME),isDescendantOfA(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.ChatAvatarContainer.class),withContentDescription(PEER_NAME+", "+remote.address)))));
+                captureScreen(app,"chat",ChatActivity.class,"chat-title",null,org.hamcrest.Matchers.allOf(upstreamTitle(PEER_NAME),isDescendantOfA(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.ChatAvatarContainer.class),withContentDescription(PEER_NAME+", "+remote.address)))));stageEvidence("visual-chat");
                 assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
                     peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
                 Bundle markers=new Bundle();

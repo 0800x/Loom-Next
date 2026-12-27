@@ -1,0 +1,68 @@
+name: Loom Next original legacy DTN compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/dtn-legacy/**'
+      - 'loom-android/dtn-legacy-harness/**'
+      - 'loom-android/dtn-core/**'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/session-core/**'
+      - 'scripts/verify-dtn-legacy.sh'
+      - 'scripts/with-staging-node.sh'
+      - '.github/workflows/loom-next-dtn-legacy.yml'
+permissions:
+  contents: read
+jobs:
+  original-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: ['0cc390fb33183b5c303e112efc2277dc07cd3a54','f8e6fe326bc33d8ec6da04e8b7a6225cd6849825']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-loom
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Pinned original Node dependencies
+        working-directory: original-loom/services/loom_server
+        run: npm ci
+      - name: Actual Android module compile only (not app linked)
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          ./gradlew -p loom-android/dtn-legacy-harness :dtn-legacy:assembleDebug --no-daemon --stacktrace
+      - name: Actual Java crypto, unchanged original Dart and real disposable Node (no production)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/verify-dtn-legacy.sh original-loom | tee dtn-legacy.log
+          grep -F 'JAVA_TO_UNCHANGED_ORIGINAL_DART_LEGACY_CAPSULE_PASS' dtn-legacy.log
+          grep -F 'UNCHANGED_ORIGINAL_DART_TO_JAVA_LEGACY_CAPSULE_PASS' dtn-legacy.log
+          grep -F 'OK (4 tests)' dtn-legacy.log
+          grep -F 'OK (1 test)' dtn-legacy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dtn-legacy-${{ matrix.pin }}-${{ github.sha }}
+          path: dtn-legacy.log
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,894 @@
+package org.telegram.loom;
+
+import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import org.telegram.ui.ActionBar.DrawerLayoutContainer;
+import io.loom.next.identity.DiscoveryVerifier;
+import io.loom.next.auth.MediaCipher;
+import io.loom.next.auth.VerifiedFileAttachment;
+import io.loom.next.session.AccountApi;
+import io.loom.next.session.AccountEnrollment;
+import io.loom.next.session.KeystoreVault;
+import io.loom.next.session.LoomMessengerCoordinator;
+import io.loom.next.transport.NodeTransport;
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.web.R;
+import org.telegram.ui.ActionBar.ActionBarLayout;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.ChatActivity;
+import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.LoginActivity;
+import org.telegram.ui.SettingsActivity;
+import org.telegram.ui.ChangeNameActivity;
+import org.telegram.ui.ContactsActivity;
+import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.GroupCreateActivity;
+import org.telegram.ui.GroupCreateFinalActivity;
+import org.telegram.ui.Adapters.DrawerLayoutAdapter;
+import org.telegram.ui.Components.RecyclerListView;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Loom transport attached to the real upstream Launcher / ActionBarLayout.
+ * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
+ * There is never a fallback to the historical preview UI. */
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, LoomGroupFacade.Port {
+    private static final String DEVICE_NAME="Loom Android";
+    private final LaunchActivity activity;
+    private final ActionBarLayout layout;
+    private final DrawerLayoutContainer root;
+    private final SharedPreferences pins;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Password arrays may be awaiting a worker or a user backup choice. The
+    // host owns them until every completion or Activity destruction.
+    private final java.util.Set<char[]> ownedPasswords=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<char[],Boolean>());
+    private synchronized void trackPassword(char[] password){ownedPasswords.add(password);}
+    private synchronized void wipePassword(char[] password){Arrays.fill(password,'\0');ownedPasswords.remove(password);}
+    private synchronized void wipeAllPasswords(){for(char[] password:ownedPasswords)Arrays.fill(password,'\0');ownedPasswords.clear();}
+    private LoginActivity login;
+    private AccountEnrollment.State renderedEnrollmentState;
+    private DialogsActivity dialogs;
+    private ChatActivity chat;
+    private SettingsActivity settings;
+    private ContactsActivity contacts;
+    private ProfileActivity peerProfile;
+    private ChangeNameActivity nameEditor;
+    private DrawerLayoutAdapter drawerAdapter;
+    private String accountDisplayName="",accountAddress="";
+    private DiscoveryVerifier.Verified node;
+    private AccountEnrollment enrollment;
+    private LoomMessengerCoordinator coordinator;
+    private LoomGroupFacade groups;
+    private GroupCreateActivity groupSelector;private GroupCreateFinalActivity groupFinal;
+    private String pendingGroupDeviceToken,pendingGroupTitle,pendingGroupId;
+    private boolean groupNeedsReopen;
+    private final java.util.LinkedHashMap<String,LoomGroupFacade.Row> groupRows=new java.util.LinkedHashMap<>();
+    private final java.util.HashMap<String,Long> groupReadSequence=new java.util.HashMap<>();
+    private final java.util.HashMap<String,String> confirmedCreatedTitles=new java.util.HashMap<>();
+    private final io.loom.next.session.VoiceDraftController voiceDraft;
+    private static final int VOICE_PERMISSION_REQUEST=7404;
+    private String awaitingVoicePermission;
+    private boolean destroyed,foreground,revealWhenResumed;
+    private AlertDialog sensitiveDialog;
+    private boolean awaitingRecoveryAuthentication;
+    private static final int RECOVERY_AUTH_REQUEST=7401, FILE_PICK_REQUEST=7402, FILE_EXPORT_REQUEST=7403;
+    private Uri selectedFile;
+    private ChatActivity.LoomAttachmentKind pendingPickKind=ChatActivity.LoomAttachmentKind.FILE,selectedKind=ChatActivity.LoomAttachmentKind.FILE;
+    private String selectedPhotoRequest;private Bitmap selectedPhotoPreview;private boolean photoPreparing;
+    private String selectedFileName,selectedFileConversation,pendingPickConversation,pendingExportConversation,pendingExportMessage;
+    private long selectedFileSize=-1;
+    private boolean fileBusy,fileAllowed;
+    private long fileSelectionGeneration;
+    private CancellationSignal fileInfoSignal;
+    private static final java.util.concurrent.ExecutorService FILE_INFO=new java.util.concurrent.ThreadPoolExecutor(0,2,30,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.SynchronousQueue<Runnable>(),r->{Thread t=new Thread(r,"Loom file metadata");t.setDaemon(true);return t;});
+    private static final java.util.concurrent.ScheduledExecutorService FILE_INFO_DEADLINES=java.util.concurrent.Executors.newScheduledThreadPool(2,r->{Thread t=new Thread(r,"Loom file metadata deadline");t.setDaemon(true);return t;});
+    private final java.util.HashMap<String,LoomMessengerCoordinator.AttachmentRow> latestAttachments=new java.util.HashMap<>();
+    private String listStatus="";
+    private List<LoomMessengerCoordinator.ChatRow> latestChats=Collections.emptyList();
+
+    public LoomNativeHost(LaunchActivity activity){
+        this.activity=activity;
+        voiceDraft=new io.loom.next.session.VoiceDraftController(activity,activity::runOnUiThread,new io.loom.next.session.VoiceDraftController.Port(){
+            @Override public void changed(String conversation,io.loom.next.session.VoiceDraftController.Snapshot snapshot){renderVoiceDraft(conversation,snapshot);}
+            @Override public void stage(String conversation,long token,io.loom.next.session.VoicePreparation.Prepared prepared){
+                if(destroyed||!foreground||chat==null||!conversation.equals(chat.loomConversationId())||coordinator==null){prepared.close();voiceDraft.finishSend(conversation,token,false);return;}
+                coordinator.stageVoice(conversation,token,prepared);
+            }
+        });
+        pins=activity.getSharedPreferences("loom_public_node_pins",Context.MODE_PRIVATE);
+        AndroidUtilities.checkDisplaySize(activity,activity.getResources().getConfiguration());
+        AndroidUtilities.fillStatusBarHeight(activity,false);
+        // Actual upstream navigation and theme resources, no Telegram account initialization.
+        Theme.createDialogsResources(activity);
+        layout=new ActionBarLayout(activity,false);
+        layout.setFragmentStack(new ArrayList<BaseFragment>());
+        activity.actionBarLayout=layout;
+        WindowCompat.setDecorFitsSystemWindows(activity.getWindow(),false);
+        root=new DrawerLayoutContainer(activity);
+        root.setParentActionBarLayout(layout);root.setActionBarLayout(layout);layout.setDrawerLayoutContainer(root);
+        activity.drawerLayoutContainer=root;
+        root.addView(layout,new FrameLayout.LayoutParams(-1,-1));
+        activity.frameLayout=root;activity.setContentView(root);
+        androidx.core.view.WindowInsetsControllerCompat bars=WindowCompat.getInsetsController(activity.getWindow(),root);
+        bars.setAppearanceLightStatusBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_actionBarDefault))>0.5);
+        bars.setAppearanceLightNavigationBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_windowBackgroundWhite))>0.5);
+        ViewCompat.requestApplyInsets(root);
+        activity.getOnBackPressedDispatcher().addCallback(activity,new OnBackPressedCallback(true){
+            @Override public void handleOnBackPressed(){if(!back())activity.finish();}
+        });
+        showLogin();
+    }
+    private String text(int id){return activity.getString(id);}
+    private boolean alive(){return !destroyed&&!activity.isFinishing()&&!activity.isDestroyed();}
+    private void ui(Runnable action){activity.runOnUiThread(()->{if(alive())action.run();});}
+    private void submit(Runnable action){if(!destroyed)worker.submit(action);}
+    private void replace(BaseFragment screen){
+        if(layout.getFragmentStack().isEmpty()){
+            if(!layout.addFragmentToStack(screen))throw new IllegalStateException("Upstream fragment rejected");
+            layout.showLastFragment();
+        }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
+    }
+    private void showLogin(){
+        voiceDraft.cancelCurrent();awaitingVoicePermission=null;
+        if(groups!=null){groups.close();groups=null;}groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupSelector=null;groupFinal=null;pendingGroupDeviceToken=null;pendingGroupTitle=null;pendingGroupId=null;
+        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;peerProfile=null;
+        root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
+        // Sign-out/recovery must not retain an earlier authenticated fragment under admission.
+        layout.removeAllFragments();renderedEnrollmentState=null;login=LoginActivity.forLoom(this);replace(login);
+        String selected=pins.getString("selected_endpoint",null);
+        if(selected!=null){login.loomSetAddress(selected);checkNode(selected);}
+    }
+    @Override public CharSequence text(LoginActivity.LoomLoginLabel label){
+        switch(label){
+            case WELCOME:return text(R.string.loom_welcome);
+            case NODE_ADDRESS:return text(R.string.loom_node_address);
+            case CONTINUE:return text(R.string.loom_continue);
+            case VERIFY_NODE:return text(R.string.loom_verify_node);
+            case VERIFIED_NODE:return text(R.string.loom_verified_node);
+            case USERNAME:return text(R.string.loom_username);
+            case DISPLAY_NAME:return text(R.string.loom_display_name);
+            case PASSWORD:return text(R.string.loom_password);
+            case SIGN_IN:return text(R.string.loom_sign_in);
+            case CREATE_ACCOUNT:return text(R.string.loom_create_account);
+            case EXISTING_ACCOUNT:return text(R.string.loom_existing_account);
+            default:throw new IllegalArgumentException("Unsupported Loom admission label");
+        }
+    }
+    @Override public boolean canReturnToNode(){return login!=null&&renderedEnrollmentState==null;}
+    @Override public void checkNode(String address){
+        if(login==null)return;login.loomBusy(true);login.loomStatus(text(R.string.checking));
+        enrollment=null;node=null;
+        submit(()->{
+            try{
+                JSONObject raw=new JSONObject(NodeTransport.fetchDiscovery(address));
+                DiscoveryVerifier.Verified verified=DiscoveryVerifier.verify(address,raw.getString("endpoint"),raw.getString("protocol"),
+                    raw.getString("nodeId"),raw.getString("publicKey"),raw.getString("signature"));
+                JSONObject metadata=new JSONObject(NodeTransport.fetch(verified.endpoint));
+                if(!verified.nodeId.equals(metadata.getString("nodeId")))throw new SecurityException("Node metadata changed");
+                String old=pins.getString(verified.authority,null);
+                if(old!=null){
+                    if(!DiscoveryVerifier.matchesPin(verified,old))throw new SecurityException("Saved pin mismatch");
+                    authorize(verified);return;
+                }
+                ui(()->new AlertDialog.Builder(activity).setTitle(R.string.confirm_pin)
+                    .setMessage(text(R.string.compare_fingerprint)+"\n\n"+verified.authority+"\n"+verified.fingerprint)
+                    .setPositiveButton(R.string.trust_node,(d,w)->{
+                        String prior=pins.getString(verified.authority,null);
+                        if(prior!=null&&!DiscoveryVerifier.matchesPin(verified,prior)){failed(true);return;}
+                        if(!pins.edit().putString(verified.authority,verified.nodeId).commit()){failed(false);return;}
+                        submit(()->{try{authorize(verified);}catch(Exception e){failed(e instanceof SecurityException);}});
+                    }).setNegativeButton(android.R.string.cancel,(d,w)->login.loomBusy(false))
+                    .setOnCancelListener(d->login.loomBusy(false)).show());
+            }catch(Exception e){failed(e instanceof SecurityException);}
+        });
+    }
+    private void authorize(DiscoveryVerifier.Verified verified)throws Exception{
+        AccountApi api=new AccountApi(verified,pins.getString(verified.authority,null));api.verifyLiveNode();
+        AccountEnrollment candidate=new AccountEnrollment(new KeystoreVault(activity),api);
+        AccountEnrollment.NodeSelection selection=candidate.selectNode(()->{
+            if(!pins.edit().putString("selected_endpoint",verified.endpoint).commit())throw new java.io.IOException("Pin write failed");
+        });
+        ui(()->{node=verified;enrollment=candidate;render(selection.state,selection.username,selection.revocationPending);});
+    }
+    private void failed(boolean security){ui(()->{if(login!=null){login.loomNodeStep();login.loomStatus(text(security?R.string.identity_changed:R.string.failed));login.loomBusy(false);}});}
+    private void refreshEnrollment()throws Exception{
+        AccountEnrollment.NodeSelection selection=enrollment.presentationSelection();
+        ui(()->render(selection.state,selection.username,selection.revocationPending));
+    }
+    private void enrollmentFailed(){
+        try{
+            AccountEnrollment.NodeSelection selection=enrollment.presentationSelection();
+            ui(()->{render(selection.state,selection.username,selection.revocationPending);if(login!=null&&!selection.revocationPending)login.loomStatus(text(selection.state==AccountEnrollment.State.PREPARED_RESELECT?R.string.loom_register_rejected_retry:R.string.loom_operation_failed));});
+        }catch(Exception ignored){failed(true);}
+    }
+    private void render(AccountEnrollment.State state,String user,boolean revocationPending){
+        renderedEnrollmentState=state;
+        if(revocationPending){
+            if(login==null)return;
+            login.loomAction(text(R.string.loom_chat_recover_session),()->new AlertDialog.Builder(activity)
+                .setTitle(R.string.loom_chat_recover_session).setMessage(R.string.loom_native_partial_recovery)
+                .setNegativeButton(android.R.string.cancel,(d,w)->login.loomBusy(false))
+                .setOnCancelListener(d->login.loomBusy(false))
+                .setPositiveButton(android.R.string.ok,(d,w)->submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}})).show());
+            login.loomStatus(activity.getString(io.loom.next.session.core.R.string.loom_revocation_pending));return;
+        }
+        if(state==AccountEnrollment.State.ENROLLED){showDialogs();return;}
+        if(login==null)return;
+        if(state==AccountEnrollment.State.PENDING_APPROVAL){
+            login.loomAction(text(R.string.loom_check_approval),()->submit(()->{try{enrollment.pollPending();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
+            login.loomStatus(text(R.string.loom_pending));return;
+        }
+        if(state==AccountEnrollment.State.DEVICE_KEYS_SAVED){
+            login.loomAction(text(R.string.loom_finish_enrollment),()->submit(()->{try{enrollment.resumePublication();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
+            login.loomSecondary(text(R.string.loom_chat_recover_session),()->new AlertDialog.Builder(activity)
+                .setTitle(R.string.loom_chat_recover_session)
+                .setMessage(R.string.loom_native_partial_recovery)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->{
+                    login.loomBusy(true);
+                    submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}});
+                }).show());
+            login.loomStatus(text(R.string.loom_resume));return;
+        }
+        if(state==AccountEnrollment.State.REJECTED){login.loomBlocked();login.loomStatus(text(R.string.loom_rejected));return;}
+        boolean register=state==AccountEnrollment.State.PREPARED||state==AccountEnrollment.State.PREPARED_RESELECT;
+        boolean lockUser=state!=null&&state!=AccountEnrollment.State.RESTORE_PREPARED&&state!=AccountEnrollment.State.PREPARED_RESELECT;
+        login.loomAccountStep(user,register,state!=null,lockUser);
+        if(state==AccountEnrollment.State.REGISTRATION_REQUESTED)login.loomStatus(text(R.string.loom_registration_unknown));
+        if(state==AccountEnrollment.State.APPROVED)login.loomStatus(text(R.string.loom_approved));
+        if(state==AccountEnrollment.State.PREPARED_RESELECT)login.loomStatus(text(R.string.loom_register_rejected_retry));
+        if(state==AccountEnrollment.State.RECOVERY_REQUIRED)login.loomStatus(text(R.string.loom_recovery_required));
+    }
+    @Override public void credentials(String username,String display,char[] password,boolean register){
+        if(destroyed){wipePassword(password);return;}trackPassword(password);
+        final String normalized=username.trim().toLowerCase(Locale.ROOT);
+        if(enrollment==null||!normalized.matches("[a-z0-9_][a-z0-9_.-]{2,31}")||password.length<10||
+            (register&&(password.length<12||display.trim().isEmpty()||display.length()>80))){
+            wipePassword(password);login.loomBusy(false);login.loomStatus(text(R.string.loom_invalid_credentials));return;
+        }
+        login.loomBusy(true);
+        submit(()->{
+            try{
+                if(register){
+                    enrollment.prepareRegistrationIdentity(normalized);
+                    activity.runOnUiThread(()->{if(alive())chooseBackup(normalized,display,password);else wipePassword(password);});
+                }else if(enrollment.canUseSavedIdentity(normalized)){
+                    try{enrollment.loginWithSavedIdentity(normalized,password,DEVICE_NAME);refreshEnrollment();}
+                    finally{wipePassword(password);}
+                }else activity.runOnUiThread(()->{if(alive())phraseDialog(null,phrase->doLogin(normalized,password,phrase),()->cancelPassword(password));else wipePassword(password);});
+            }catch(Exception e){wipePassword(password);enrollmentFailed();}
+        });
+    }
+    private void cancelPassword(char[] password){wipePassword(password);submit(()->{try{refreshEnrollment();}catch(Exception e){enrollmentFailed();}});}
+    private void chooseBackup(String username,String display,char[] password){
+        if(!foreground){cancelPassword(password);return;}
+        boolean[] chosen={false};
+        AlertDialog d=new AlertDialog.Builder(activity).setTitle(R.string.loom_native_backup_title).setMessage(R.string.loom_native_backup_warning)
+            .setPositiveButton(R.string.loom_native_backup_now,(dialog,which)->{
+                chosen[0]=true;
+                submit(()->{try{
+                    List<String> words=enrollment.recoveryWords();
+                    activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password),()->doRegister(username,display,password,null,true));else wipePassword(password);});
+                }catch(Exception e){wipePassword(password);enrollmentFailed();}});
+            })
+            .setNegativeButton(R.string.loom_native_backup_later,(dialog,which)->{chosen[0]=true;doRegister(username,display,password,null,true);}).create();
+        d.setOnDismissListener(dialog->{if(sensitiveDialog==d)sensitiveDialog=null;if(!chosen[0])cancelPassword(password);});
+        sensitiveDialog=d;if(d.getWindow()!=null)d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);d.show();
+    }
+    private void doRegister(String username,String display,char[] password,String phrase,boolean deferred){
+        submit(()->{try{
+            if(deferred)enrollment.registerDeferred(username,display,password,DEVICE_NAME);
+            else enrollment.register(username,display,password,DEVICE_NAME,phrase);
+            refreshEnrollment();
+        }catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
+    }
+    private void doLogin(String username,char[] password,String phrase){
+        submit(()->{try{enrollment.login(username,password,DEVICE_NAME,phrase);refreshEnrollment();}
+            catch(Exception e){enrollmentFailed();}finally{wipePassword(password);}});
+    }
+    private interface PhraseAction{void accept(String phrase);}
+    private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled){phraseDialog(words,accepted,cancelled,null);}
+    private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled,Runnable defer){
+        if(!foreground){cancelled.run();return;}
+        ScrollView scroll=new ScrollView(activity);LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(AndroidUtilities.dp(20),AndroidUtilities.dp(12),AndroidUtilities.dp(20),AndroidUtilities.dp(12));scroll.addView(body);
+        TextView instructions=new TextView(activity);instructions.setText(words==null?R.string.loom_enter_recovery:R.string.loom_write_recovery);body.addView(instructions);
+        TextView shown=words==null?null:new TextView(activity);
+        if(shown!=null){StringBuilder b=new StringBuilder();for(int i=0;i<words.size();i++){if(i>0)b.append(i%4==0?'\n':' ');b.append(i+1).append(". ").append(words.get(i));}shown.setText(b);shown.setTextDirection(View.TEXT_DIRECTION_LTR);shown.setTextIsSelectable(false);
+            if(Build.VERSION.SDK_INT>=29)shown.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);body.addView(shown);}
+        EditTextBoldCursor input=new EditTextBoldCursor(activity);input.setHint(R.string.loom_recovery_hint);input.setTextDirection(View.TEXT_DIRECTION_LTR);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setSaveEnabled(false);if(Build.VERSION.SDK_INT>=26){input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);}if(Build.VERSION.SDK_INT>=29)input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);body.addView(input);
+        boolean[] submitted={false};
+        AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle(R.string.loom_recovery_title).setView(scroll)
+            .setPositiveButton(android.R.string.ok,null).setNegativeButton(android.R.string.cancel,null);
+        if(defer!=null)builder.setNeutralButton(R.string.loom_native_backup_later,(d,w)->{submitted[0]=true;defer.run();});
+        AlertDialog dialog=builder.create();
+        dialog.setOnDismissListener(d->{input.getText().clear();if(shown!=null)shown.setText("");if(sensitiveDialog==dialog)sensitiveDialog=null;if(!submitted[0])cancelled.run();});
+        sensitiveDialog=dialog;if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String phrase=input.getText().toString().trim().toLowerCase(Locale.ROOT);
+            if(phrase.split("\\s+").length!=24){input.setError(text(R.string.loom_recovery_hint));return;}
+            submitted[0]=true;dialog.dismiss();accepted.accept(phrase);
+        });
+    }
+    private void showDialogs(){
+        if(node==null||enrollment==null)throw new SecurityException("Enrollment missing");
+        if(coordinator!=null)return;
+        dialogs=DialogsActivity.forLoom(this);
+        coordinator=new LoomMessengerCoordinator(activity,node,pins.getString(node.authority,null),enrollment,this::showLogin,this);
+        try{groups=LoomGroupFacade.openIfPackaged(activity,node,pins.getString(node.authority,null),enrollment,this);}catch(IllegalStateException unavailable){groups=null;}
+        replace(dialogs);login=null;buildDrawer();if(foreground){coordinator.start();if(groups!=null)groups.start();}
+    }
+    @Override public CharSequence title(){return text(R.string.loom_welcome);}
+    @Override public CharSequence status(){return listStatus;}
+    @Override public void refresh(DialogsActivity screen){if(coordinator!=null)coordinator.refreshChats();if(groups!=null)groups.refreshCatalogue();}
+    @Override public void requestSearch(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)openContacts(true);}
+    private void openContacts(boolean startSearch){
+        if(contacts!=null||coordinator==null||dialogs==null||chat!=null||settings!=null)return;
+        root.closeLoomDrawerImmediately();
+        ContactsActivity next=ContactsActivity.forLoom(this,startSearch);contacts=next;
+        if(!layout.presentFragment(next,false,true,false,false)){contacts=null;throw new IllegalStateException("Upstream ContactsActivity rejected");}
+    }
+    @Override public void refresh(ContactsActivity screen){if(screen==contacts&&coordinator!=null)coordinator.refreshContacts();}
+    @Override public void resolve(ContactsActivity screen,String address){if(screen==contacts&&coordinator!=null)coordinator.openSearch(address);}
+    @Override public void closed(ContactsActivity screen){if(screen==contacts){contacts=null;if(coordinator!=null)coordinator.closeContacts();}}
+    @Override public void showContacts(List<LoomMessengerCoordinator.ContactRow> contactsRows,boolean loading,CharSequence error){
+        if(groupSelector!=null){ArrayList<GroupCreateActivity.Contact> verified=new ArrayList<>();if(contactsRows!=null)for(LoomMessengerCoordinator.ContactRow row:contactsRows)if(!row.blocked){try{verified.add(new GroupCreateActivity.Contact(row.address,row.displayName));}catch(IllegalArgumentException unsafe){}}
+            groupSelector.showLoomContacts(verified,error!=null?error:loading?text(R.string.loom_msg_loading):"");}
+        if(contacts==null)return;
+        ArrayList<ContactsActivity.LoomContactRow> rows=new ArrayList<>();
+        if(contactsRows!=null)for(LoomMessengerCoordinator.ContactRow row:contactsRows)rows.add(
+            new ContactsActivity.LoomContactRow(row.address,row.displayName,row.conversationId,row.blocked));
+        contacts.showLoomContacts(rows,error!=null?error:loading?text(R.string.loom_msg_loading):"");
+    }
+    private void buildDrawer(){
+        RecyclerListView list=new RecyclerListView(activity);
+        list.setLayoutManager(new LinearLayoutManager(activity));
+        List<DrawerLayoutAdapter.Item> items=new ArrayList<>();
+        items.add(new DrawerLayoutAdapter.Item(1,activity.getString(org.telegram.messenger.R.string.NewMessageTitle),org.telegram.messenger.R.drawable.msg_contacts));
+        if(groups!=null)items.add(new DrawerLayoutAdapter.Item(3,activity.getString(org.telegram.messenger.R.string.NewGroup),org.telegram.messenger.R.drawable.msg_groups));
+        items.add(new DrawerLayoutAdapter.Item(2,activity.getString(org.telegram.messenger.R.string.Settings),org.telegram.messenger.R.drawable.msg_settings));
+        final DrawerLayoutAdapter installed=new DrawerLayoutAdapter(activity,accountDisplayName,accountAddress,items);
+        drawerAdapter=installed;list.setAdapter(installed);
+        list.setOnItemClickListener((v,position)->{
+            if(drawerAdapter!=installed||dialogs==null||coordinator==null)return;
+            int id=installed.getId(position);
+            if(id<0)return;root.closeLoomDrawerImmediately();
+            if(id==1)requestNewChat(dialogs);
+            else if(id==2)requestSettings(dialogs);else if(id==3)openGroupSelector();
+        });
+        root.setLoomDrawer(list);
+    }
+    @Override public void requestNavigation(DialogsActivity screen){
+        if(screen==dialogs&&coordinator!=null&&settings==null&&chat==null&&contacts==null)root.openLoomDrawer();
+    }
+    @Override public void requestNewChat(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)openContacts(false);}
+    @Override public void requestSettings(DialogsActivity screen){
+        if(screen!=dialogs||coordinator==null||settings!=null)return;
+        if(accountDisplayName.isEmpty()||accountAddress.isEmpty()){coordinator.refreshChats();fileMessage(io.loom.next.session.core.R.string.loom_profile_load_failed);return;}
+        root.closeLoomDrawerImmediately();
+        SettingsActivity next=SettingsActivity.forLoom(this);settings=next;
+        if(!layout.presentFragment(next,false,true,false,false)){settings=null;throw new IllegalStateException("Upstream SettingsActivity rejected");}
+    }
+    @Override public String displayName(){return accountDisplayName;}
+    @Override public String address(){return accountAddress;}
+    @Override public CharSequence actionTitle(SettingsActivity.LoomSettingsAction action){
+        switch(action){
+            case EDIT_DISPLAY_NAME:return activity.getString(io.loom.next.session.core.R.string.loom_profile_edit_name);
+            case BACKUP_RECOVERY:return text(R.string.loom_native_backup_title);
+            case IDENTITY_FINGERPRINT:return text(R.string.loom_chat_own_identity);
+            case RECOVER_SESSION:return text(R.string.loom_chat_recover_session);
+            case SIGN_OUT:return text(R.string.loom_msg_sign_out);
+            default:throw new IllegalArgumentException("Unsupported Loom setting");
+        }
+    }
+    @Override public void onAction(SettingsActivity screen,SettingsActivity.LoomSettingsAction action){
+        if(screen!=settings||coordinator==null)return;
+        switch(action){
+            case EDIT_DISPLAY_NAME:coordinator.openProfileEditor();break;
+            case BACKUP_RECOVERY:revealBackup();break;
+            case IDENTITY_FINGERPRINT:coordinator.showOwnIdentity();break;
+            case RECOVER_SESSION:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.recoverSession();});break;
+            case SIGN_OUT:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.signOut();});break;
+        }
+    }
+    @Override public void closed(SettingsActivity screen){if(settings==screen)settings=null;}
+    @Override public void accountPresentationChanged(String displayName,String address){
+        accountDisplayName=displayName;accountAddress=address;
+        if(drawerAdapter!=null)drawerAdapter.setProfile(displayName,address);
+        if(settings!=null)settings.showLoomProfile(displayName,address);
+    }
+    @Override public void openOwnProfileEditor(String displayName){
+        if(settings==null||coordinator==null||nameEditor!=null)return;
+        ChangeNameActivity next=ChangeNameActivity.forLoom(displayName,this,null);nameEditor=next;
+        if(!layout.presentFragment(next,false,true,false,false)){nameEditor=null;throw new IllegalStateException("Upstream ChangeNameActivity rejected");}
+    }
+    @Override public void saveName(ChangeNameActivity screen,String name){if(screen==nameEditor&&coordinator!=null)coordinator.saveProfileName(name);}
+    @Override public void closed(ChangeNameActivity screen){if(nameEditor==screen){nameEditor=null;if(coordinator!=null)coordinator.closeProfileEditor();}}
+    @Override public void profileEditResult(boolean accepted,String name,CharSequence error){
+        if(nameEditor!=null)nameEditor.finishLoomSave(accepted,error);
+        else if(settings!=null&&!accepted)new AlertDialog.Builder(activity).setMessage(error).setPositiveButton(android.R.string.ok,null).show();
+    }
+    private void revealBackup(){
+        submit(()->{
+            try{
+                AccountEnrollment.RecoveryBackup state=enrollment.backupState();
+                ui(()->new AlertDialog.Builder(activity).setTitle(R.string.loom_native_backup_title)
+                    .setMessage(text(R.string.loom_native_backup_reveal)+"\n\n"+text(state==AccountEnrollment.RecoveryBackup.CONFIRMED?R.string.loom_native_backup_confirmed:R.string.loom_native_backup_unconfirmed))
+                    .setPositiveButton(R.string.loom_native_backup_now,(d,w)->authenticateRecoveryReveal())
+                    .setNegativeButton(android.R.string.cancel,null).show());
+            }catch(Exception e){ui(()->new AlertDialog.Builder(activity).setMessage(R.string.loom_operation_failed).setPositiveButton(android.R.string.ok,null).show());}
+        });
+    }
+    private void authenticateRecoveryReveal(){
+        KeyguardManager manager=(KeyguardManager)activity.getSystemService(Context.KEYGUARD_SERVICE);
+        if(manager!=null&&manager.isDeviceSecure()){
+            Intent confirm=manager.createConfirmDeviceCredentialIntent(text(R.string.loom_native_backup_title),text(R.string.loom_native_backup_reveal));
+            if(confirm==null){new AlertDialog.Builder(activity).setMessage(R.string.loom_operation_failed).setPositiveButton(android.R.string.ok,null).show();return;}
+            awaitingRecoveryAuthentication=true;activity.startActivityForResult(confirm,RECOVERY_AUTH_REQUEST);
+        }else showRecoveryWords();
+    }
+    @Override public void activityResult(int requestCode,int resultCode,Intent data){
+        if(requestCode==FILE_PICK_REQUEST){String conversation=pendingPickConversation;ChatActivity.LoomAttachmentKind kind=pendingPickKind;pendingPickConversation=null;pendingPickKind=ChatActivity.LoomAttachmentKind.FILE;if(conversation!=null&&resultCode==Activity.RESULT_OK&&data!=null){if(kind==ChatActivity.LoomAttachmentKind.PHOTO)selectedPhotoDocument(conversation,data.getData());else selectedDocument(conversation,data.getData());}return;}
+        if(requestCode==FILE_EXPORT_REQUEST){String conversation=pendingExportConversation,message=pendingExportMessage;pendingExportConversation=null;pendingExportMessage=null;if(conversation!=null&&message!=null&&resultCode==Activity.RESULT_OK&&data!=null&&data.getData()!=null&&coordinator!=null)coordinator.exportAttachment(conversation,message,data.getData());return;}
+        if(requestCode==RECOVERY_AUTH_REQUEST&&awaitingRecoveryAuthentication){awaitingRecoveryAuthentication=false;
+            if(resultCode==Activity.RESULT_OK){if(foreground)showRecoveryWords();else revealWhenResumed=true;}}
+    }
+    private void showRecoveryWords(){
+        submit(()->{try{
+            List<String> words=enrollment.recoveryWords();
+            ui(()->phraseDialog(words,phrase->submit(()->{
+                try{enrollment.confirmRecoveryBackup(phrase);ui(()->new AlertDialog.Builder(activity).setMessage(R.string.loom_native_backup_confirmed).setPositiveButton(android.R.string.ok,null).show());}
+                catch(Exception e){ui(()->new AlertDialog.Builder(activity).setMessage(R.string.loom_operation_failed).setPositiveButton(android.R.string.ok,null).show());}
+            }),()->{}));
+        }catch(Exception e){ui(()->new AlertDialog.Builder(activity).setMessage(R.string.loom_operation_failed).setPositiveButton(android.R.string.ok,null).show());}});
+    }
+    @Override public void openConversation(DialogsActivity screen,String id){
+        if(isGroup(id)){LoomGroupFacade.Row row=groupRows.get(id);if(row==null||groups==null)return;openGroupChat(id,groupTitle(id));return;}
+        String title=id;for(LoomMessengerCoordinator.ChatRow c:latestChats)if(id.equals(c.id)){title=c.title;break;}
+        navigateToConversation(id,title);
+    }
+    @Override public void closed(DialogsActivity screen){}
+    @Override public void showChats(List<LoomMessengerCoordinator.ChatRow> chats,boolean loading,CharSequence error){
+        if(chats!=null)latestChats=new ArrayList<>(chats);
+        listStatus=error!=null?error.toString():loading?text(R.string.loom_msg_loading):latestChats.isEmpty()&&groupRows.isEmpty()?text(R.string.loom_msg_empty_chats):"";
+        renderDialogRows();
+    }
+    private void renderDialogRows(){
+        ArrayList<DialogsActivity.LoomDialogRow> rows=new ArrayList<>();
+        for(LoomMessengerCoordinator.ChatRow c:latestChats)rows.add(new DialogsActivity.LoomDialogRow(c.id,DialogsActivity.LoomDialogRow.avatarSeed(c.id),c.title,c.preview,c.epochMillis/1000L,c.unreadCount,org.telegram.ui.Cells.DialogCell.SENT_STATE_NOTHING));
+        for(LoomGroupFacade.Row group:groupRows.values())rows.add(DialogsActivity.LoomDialogRow.forGroup(group.id,DialogsActivity.LoomDialogRow.avatarSeed(group.id),groupTitle(group.id),group.preview==null?"":group.preview,group.epochMillis/1000L,group.unreadUncertain?0:group.unreadCount,org.telegram.ui.Cells.DialogCell.SENT_STATE_NOTHING,groupStatusLine(group)));
+        java.util.Collections.sort(rows,(a,b)->Integer.compare(b.date,a.date));
+        if(dialogs!=null)dialogs.showLoomDialogs(rows,listStatus);
+    }
+    @Override public void navigateToConversation(String id,CharSequence title){
+        if(coordinator==null||dialogs==null)return;
+        if(isGroup(id)){openGroupChat(id,title);return;}
+        if(groups!=null)groups.closeConversation();
+        if(chat!=null&&id.equals(chat.loomConversationId())){coordinator.openChat(id);return;}
+        if(!fileBusy||photoPreparing)clearFileSelection();latestAttachments.clear();fileAllowed=false;
+        ChatActivity next=ChatActivity.forLoom(id,title,this);
+        chat=next;
+        if(!layout.presentFragment(next,contacts!=null,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
+        coordinator.openChat(id);
+    }
+    @Override public void refresh(ChatActivity screen,String id){if(screen!=chat)return;if(isGroup(id)){if(groups!=null&&!groupNeedsReopen&&groupRows.containsKey(id))groups.refresh(id);}else if(coordinator!=null)coordinator.refreshMessages(id);}
+    @Override public void sendText(ChatActivity screen,String id,String message){if(screen!=chat)return;if(isGroup(id)){if(groups!=null)groups.send(id,message);}else if(coordinator!=null)coordinator.sendText(id,message);}
+    @Override public void openProfile(ChatActivity screen,String conversationId){
+        if(screen==chat&&coordinator!=null&&!isGroup(conversationId)&&conversationId.equals(screen.loomConversationId())&&peerProfile==null)
+            coordinator.openPeerProfile(conversationId);
+    }
+    @Override public void peerPresentationChanged(String conversationId,String displayName,String address,boolean profileAllowed){
+        if(chat!=null&&conversationId.equals(chat.loomConversationId()))chat.showLoomPeer(conversationId,displayName,address,profileAllowed);
+    }
+    @Override public void openPeerProfile(String conversationId,String displayName,String address,String fingerprint,boolean canMessage){
+        if(chat==null||!conversationId.equals(chat.loomConversationId())||coordinator==null||peerProfile!=null)return;
+        ProfileActivity next=ProfileActivity.forLoom(new ProfileActivity.LoomPeerProfile(conversationId,address,displayName,fingerprint,canMessage),this);
+        peerProfile=next;
+        if(!layout.presentFragment(next,false,true,false,false)){peerProfile=null;throw new IllegalStateException("Upstream ProfileActivity rejected");}
+    }
+    @Override public void message(ProfileActivity screen,String conversationId){
+        if(screen==peerProfile&&chat!=null&&conversationId.equals(chat.loomConversationId()))screen.finishFragment();
+    }
+    @Override public void closed(ProfileActivity screen){if(screen==peerProfile)peerProfile=null;}
+    @Override public boolean supportsReplies(ChatActivity screen,String conversationId){return !isGroup(conversationId)&&screen==chat&&coordinator!=null&&conversationId.equals(screen.loomConversationId());}
+    @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
+        if(!isGroup(conversationId)&&screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
+    }
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
+        return !isGroup(conversation)&&coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
+    }
+    private void fileMessage(int res){
+        if(!alive())return;
+        new AlertDialog.Builder(activity).setMessage(res).setPositiveButton(android.R.string.ok,null).show();
+    }
+    private void clearFileSelection(){
+        fileSelectionGeneration++;
+        CancellationSignal signal=fileInfoSignal;fileInfoSignal=null;if(signal!=null)FILE_INFO_DEADLINES.execute(()->{try{signal.cancel();}catch(RuntimeException ignored){}});
+        if(selectedPhotoRequest!=null&&coordinator!=null)coordinator.cancelPreparedPhoto(selectedPhotoRequest);
+        selectedPhotoRequest=null;selectedPhotoPreview=null;photoPreparing=false;selectedKind=ChatActivity.LoomAttachmentKind.FILE;
+        selectedFile=null;selectedFileName=null;selectedFileConversation=null;selectedFileSize=-1;fileBusy=false;
+    }
+    @Override public boolean supportsPhotos(ChatActivity screen,String conversation){return supportsAttachments(screen,conversation);}
+    @Override public boolean supportsVoice(ChatActivity screen,String conversation){
+        return !isGroup(conversation)&&screen==chat&&coordinator!=null&&foreground&&fileAllowed&&conversation.equals(screen.loomConversationId())
+            &&!fileBusy&&selectedFileConversation==null&&activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_MICROPHONE);
+    }
+    private CharSequence voiceLabel(int id){return activity.getString(id);}
+    private void renderVoiceDraft(String conversation,io.loom.next.session.VoiceDraftController.Snapshot snap){
+        if(destroyed||chat==null||!conversation.equals(chat.loomConversationId()))return;
+        if(snap==null){chat.showLoomVoiceDraft(conversation,null);return;}
+        CharSequence status="";
+        switch(snap.phase){
+            case STARTING:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_starting);break;
+            case STOPPING:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_processing);break;
+            case FAILED:status=voiceLabel(io.loom.next.session.core.R.string.loom_voice_failed);break;
+            case SENDING:status=voiceLabel(io.loom.next.session.core.R.string.loom_file_queued);break;
+            default:break;
+        }
+        chat.showLoomVoiceDraft(conversation,new ChatActivity.LoomVoiceDraft(ChatActivity.LoomVoiceDraft.Phase.valueOf(snap.phase.name()),snap.durationMillis,status,snap.locked,false,snap.canPreview,snap.playing,snap.progress,snap.peaks));
+    }
+    @Override public void startVoice(ChatActivity screen,String conversation,boolean locked){
+        if(!supportsVoice(screen,conversation)||voiceDraft.active(conversation))return;
+        if(activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            awaitingVoicePermission=conversation;
+            activity.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},VOICE_PERMISSION_REQUEST);
+            return;
+        }
+        if(coordinator!=null)coordinator.stopVoicePlayback();
+        voiceDraft.start(conversation,locked);
+    }
+    @Override public void permissionResult(int requestCode,String[] permissions,int[] grantResults){
+        if(requestCode!=VOICE_PERMISSION_REQUEST)return;
+        String conversation=awaitingVoicePermission;awaitingVoicePermission=null;
+        if(destroyed||conversation==null||chat==null||!conversation.equals(chat.loomConversationId()))return;
+        boolean granted=permissions!=null&&permissions.length==1&&android.Manifest.permission.RECORD_AUDIO.equals(permissions[0])&&grantResults!=null&&grantResults.length==1&&grantResults[0]==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        // Permission dialog ends the original hold gesture. Require a fresh,
+        // explicit tap/hold instead of remotely starting microphone capture.
+        android.widget.Toast.makeText(activity,voiceLabel(granted?io.loom.next.session.core.R.string.loom_voice_permission_ready:io.loom.next.session.core.R.string.loom_voice_permission_denied),android.widget.Toast.LENGTH_SHORT).show();
+    }
+    @Override public void stopVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.stop(conversation);}
+    @Override public void cancelVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.cancel(conversation);}
+    @Override public void lockVoice(ChatActivity screen,String conversation){if(screen==chat)voiceDraft.lock(conversation);}
+    @Override public void playVoiceDraft(ChatActivity screen,String conversation){if(screen==chat&&foreground)voiceDraft.togglePreview(conversation);}
+    @Override public void sendVoiceDraft(ChatActivity screen,String conversation){if(supportsVoice(screen,conversation))voiceDraft.send(conversation);}
+    @Override public void voiceStageFinished(String conversation,long token,boolean accepted,CharSequence error){voiceDraft.finishSend(conversation,token,accepted);}
+    @Override public boolean supportsAudioPlayback(ChatActivity screen,String conversation){return !isGroup(conversation)&&screen==chat&&coordinator!=null&&foreground&&conversation.equals(screen.loomConversationId());}
+    @Override public void toggleAudioPlayback(ChatActivity screen,String conversation,String messageId){if(supportsAudioPlayback(screen,conversation)&&!voiceDraft.active(conversation))coordinator.toggleVoicePlayback(conversation,messageId);}
+    @Override public void seekAudio(ChatActivity screen,String conversation,String messageId,float fraction){if(supportsAudioPlayback(screen,conversation))coordinator.seekVoicePlayback(conversation,messageId,fraction);}
+    @Override public void voicePlaybackChanged(String conversation,String messageId,io.loom.next.session.VoiceMessagePlayer.State state,float progress){if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.showLoomAudioPlayback(conversation,messageId,ChatActivity.LoomAudioState.valueOf(state.name()),progress);}
+
+    @Override public void requestAttachment(ChatActivity screen,String conversation){requestAttachment(screen,conversation,ChatActivity.LoomAttachmentKind.FILE);}
+    @Override public void requestAttachment(ChatActivity screen,String conversation,ChatActivity.LoomAttachmentKind kind){
+        if(!supportsAttachments(screen,conversation)||!fileAllowed||!foreground||pendingPickConversation!=null||kind==null||
+                kind==ChatActivity.LoomAttachmentKind.PHOTO&&!supportsPhotos(screen,conversation))return;
+        if(fileBusy){fileMessage(io.loom.next.session.core.R.string.loom_file_transferring);return;}
+        pendingPickConversation=conversation;pendingPickKind=kind;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(kind==ChatActivity.LoomAttachmentKind.PHOTO?"image/*":"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{activity.startActivityForResult(intent,FILE_PICK_REQUEST);}
+        catch(Exception e){pendingPickConversation=null;pendingPickKind=ChatActivity.LoomAttachmentKind.FILE;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
+    }
+    private void selectedPhotoDocument(String conversation,Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())||chat==null||!supportsPhotos(chat,conversation)||!fileAllowed){
+            fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;
+        }
+        clearFileSelection();
+        selectedKind=ChatActivity.LoomAttachmentKind.PHOTO;selectedFileConversation=conversation;
+        selectedPhotoRequest=java.util.UUID.randomUUID().toString();selectedFileName=activity.getString(io.loom.next.session.core.R.string.loom_photo_name);
+        fileBusy=true;photoPreparing=true;
+        chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,-1,true,
+                activity.getString(io.loom.next.session.core.R.string.loom_photo_preparing),selectedKind,null));
+        coordinator.preparePhoto(conversation,uri,selectedPhotoRequest);
+    }
+    @Override public void photoSelected(String conversation,String requestId,LoomMessengerCoordinator.AttachmentRow photo){
+        if(!requestId.equals(selectedPhotoRequest)||!conversation.equals(selectedFileConversation))return;
+        if(chat==null||!supportsPhotos(chat,conversation)||photo==null||photo.preview==null){
+            clearFileSelection();
+            if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);
+            fileMessage(io.loom.next.session.core.R.string.loom_photo_preview_failed);return;
+        }
+        fileBusy=false;photoPreparing=false;selectedPhotoPreview=photo.preview;selectedFileName=photo.displayName;selectedFileSize=photo.sizeBytes;
+        chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,"",selectedKind,selectedPhotoPreview));
+    }
+    @Override public void requestPhotoPreview(ChatActivity screen,String conversation,String messageId){
+        if(!supportsPhotos(screen,conversation)||coordinator==null)return;
+        if(messageId!=null&&messageId.startsWith("draft:")){downloadAttachment(screen,conversation,messageId);return;}
+        coordinator.requestPhotoPreview(conversation,messageId);
+    }
+    private void selectedDocument(String conversation,Uri uri){
+        if(uri==null||!"content".equals(uri.getScheme())){fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
+        clearFileSelection();
+        if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);
+        final long generation=fileSelectionGeneration;
+        final CancellationSignal signal=new CancellationSignal();fileInfoSignal=signal;
+        final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.ScheduledFuture<?> timeout=FILE_INFO_DEADLINES.schedule(()->{
+            if(done.compareAndSet(false,true)){
+                ui(()->{if(generation==fileSelectionGeneration)fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);});
+                try{signal.cancel();}catch(RuntimeException ignored){}
+            }
+        },10,java.util.concurrent.TimeUnit.SECONDS);
+        try{FILE_INFO.execute(()->{
+            String name="file";long size=-1;int error=0;
+            try(Cursor c=activity.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null,signal)){
+                if(c!=null&&c.moveToFirst()){
+                    int n=c.getColumnIndex(OpenableColumns.DISPLAY_NAME),l=c.getColumnIndex(OpenableColumns.SIZE);
+                    if(n>=0&&!c.isNull(n))name=c.getString(n);
+                    if(l>=0&&!c.isNull(l))size=c.getLong(l);
+                }
+                name=VerifiedFileAttachment.sanitizeName(name);
+                if(size>MediaCipher.MAX_CLEAR_BYTES||size==0)error=io.loom.next.session.core.R.string.loom_file_size_limit;
+            }catch(Exception e){error=io.loom.next.session.core.R.string.loom_file_selection_failed;}
+            if(!done.compareAndSet(false,true))return;
+            timeout.cancel(false);
+            final String safeName=name;final long reported=size<0?-1:size;final int failure=error;
+            ui(()->{
+                if(generation!=fileSelectionGeneration)return;
+                fileInfoSignal=null;
+                if(chat==null||!supportsAttachments(chat,conversation)||!fileAllowed)return;
+                if(failure!=0){fileMessage(failure);return;}
+                selectedFile=uri;selectedFileConversation=conversation;selectedFileName=safeName;selectedFileSize=reported;
+                chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(safeName,reported,false,reported<0?activity.getString(io.loom.next.session.core.R.string.loom_file_size_unknown):""));
+            });
+        });}catch(java.util.concurrent.RejectedExecutionException e){done.set(true);timeout.cancel(false);fileInfoSignal=null;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
+    }
+    @Override public void clearAttachment(ChatActivity screen,String conversation){
+        if(screen!=chat||fileBusy||!conversation.equals(screen.loomConversationId()))return;
+        clearFileSelection();screen.setLoomAttachmentDraft(conversation,null);
+    }
+    @Override public void sendAttachment(ChatActivity screen,String conversation,String caption){
+        boolean photo=selectedKind==ChatActivity.LoomAttachmentKind.PHOTO;
+        if(!supportsAttachments(screen,conversation)||!fileAllowed||fileBusy||!conversation.equals(selectedFileConversation)||
+                (photo?(selectedPhotoRequest==null||selectedPhotoPreview==null):selectedFile==null)){
+            if(screen==chat)screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_unavailable));return;
+        }
+        if(caption!=null&&caption.length()>4096){
+            screen.finishLoomAttachmentSend(conversation,false,activity.getString(io.loom.next.session.core.R.string.loom_file_caption_limit));return;
+        }
+        fileBusy=true;
+        screen.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,true,activity.getString(io.loom.next.session.core.R.string.loom_file_transferring),selectedKind,selectedPhotoPreview));
+        if(photo)coordinator.sendPreparedPhoto(conversation,selectedPhotoRequest,caption);else coordinator.sendAttachment(conversation,selectedFile,selectedFileName,selectedFileSize,caption);
+    }
+    @Override public void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error){
+        if(!conversation.equals(selectedFileConversation))return;
+        fileBusy=false;
+        if(clearSelection)clearFileSelection();
+        if(chat!=null&&conversation.equals(chat.loomConversationId())){
+            chat.finishLoomAttachmentSend(conversation,accepted,error);
+            if(clearSelection&&!accepted)chat.setLoomAttachmentDraft(conversation,null);
+            if(!accepted&&selectedFile!=null)chat.setLoomAttachmentDraft(conversation,new ChatActivity.LoomAttachmentDraft(selectedFileName,selectedFileSize,false,error));
+        }else if(!accepted)clearFileSelection();
+    }
+
+    private static boolean isGroup(String id){return id!=null&&id.startsWith("mls:");}
+    private String groupTitle(String id){
+        LoomGroupFacade.Row row=groupRows.get(id);
+        if(row!=null&&row.title!=null&&!row.title.isEmpty())return row.title;
+        String created=confirmedCreatedTitles.get(id);
+        return created==null?activity.getString(io.loom.next.session.core.R.string.loom_group_encrypted):created;
+    }
+    private CharSequence groupStatus(LoomGroupFacade.Status status){
+        switch(status){
+            case READY:case CREATED:case SENT:return "";
+            case WAITING_WELCOME:return activity.getString(io.loom.next.session.core.R.string.loom_group_waiting);
+            case CATCHING_UP:return activity.getString(io.loom.next.session.core.R.string.loom_group_syncing);
+            case LOCAL_ONLY:return activity.getString(io.loom.next.session.core.R.string.loom_group_local_only);
+            case INACTIVE:return activity.getString(io.loom.next.session.core.R.string.loom_group_inactive);
+            case RETRY_PENDING:return activity.getString(io.loom.next.session.core.R.string.loom_group_pending);
+            case VERIFY_DEVICE:return activity.getString(io.loom.next.session.core.R.string.loom_group_verify);
+            case BUSY:return activity.getString(io.loom.next.session.core.R.string.loom_group_busy);
+            case QUEUED:return text(R.string.loom_msg_queued);
+            case FAILED:default:return activity.getString(io.loom.next.session.core.R.string.loom_group_failed);
+        }
+    }
+    private CharSequence groupStatusLine(LoomGroupFacade.Row row){
+        CharSequence status=groupStatus(row.status);
+        if(status.length()==0&&row.unreadUncertain&&row.hasUnread)return activity.getString(io.loom.next.session.core.R.string.loom_group_unread);
+        return status;
+    }
+    private void openGroupSelector(){
+        if(groups==null||coordinator==null||groupSelector!=null||groupFinal!=null||chat!=null||contacts!=null||settings!=null)return;
+        GroupCreateActivity next=GroupCreateActivity.forLoom(this);groupSelector=next;
+        if(!layout.presentFragment(next,false,true,false,false)){groupSelector=null;throw new IllegalStateException("Upstream GroupCreateActivity rejected");}
+    }
+    @Override public void refreshContacts(GroupCreateActivity screen){if(screen==groupSelector&&coordinator!=null)coordinator.refreshContacts();}
+    @Override public void inspectDevices(GroupCreateActivity screen,String address){if(screen==groupSelector&&groups!=null){pendingGroupDeviceToken=null;groups.inspectDevices(address);}}
+    @Override public void confirmDevice(GroupCreateActivity screen,String token){
+        if(screen==groupSelector&&groups!=null&&pendingGroupDeviceToken==null){pendingGroupDeviceToken=token;groups.confirmDevice(token);}
+    }
+    @Override public void openFinal(GroupCreateActivity screen,GroupCreateActivity.Selection selection){
+        if(screen!=groupSelector||groups==null||groupFinal!=null)return;
+        GroupCreateFinalActivity next=GroupCreateFinalActivity.forLoom(selection,this);groupFinal=next;pendingGroupTitle=null;pendingGroupId=null;
+        if(!layout.presentFragment(next,false,true,false,false)){groupFinal=null;throw new IllegalStateException("Upstream GroupCreateFinalActivity rejected");}
+    }
+    @Override public void closed(GroupCreateActivity screen){if(screen==groupSelector){groupSelector=null;pendingGroupDeviceToken=null;if(coordinator!=null&&contacts==null)coordinator.closeContacts();}}
+    @Override public void create(GroupCreateFinalActivity screen,String title,String confirmedTokenOrNull){
+        if(screen==groupFinal&&groups!=null&&pendingGroupTitle==null){pendingGroupTitle=title;groups.create(title,confirmedTokenOrNull);}
+    }
+    @Override public void closed(GroupCreateFinalActivity screen){if(screen==groupFinal){groupFinal=null;pendingGroupTitle=null;pendingGroupId=null;}}
+    @Override public void catalogue(List<LoomGroupFacade.Row> rows,LoomGroupFacade.Status status){
+        if(destroyed||groups==null||!foreground)return;
+        groupRows.clear();for(LoomGroupFacade.Row row:rows)if(isGroup(row.id))groupRows.put(row.id,row);
+        if(latestChats.isEmpty()&&!groupRows.isEmpty()&&listStatus.equals(text(R.string.loom_msg_empty_chats)))listStatus="";
+        renderDialogRows();
+        if(groupNeedsReopen&&chat!=null&&isGroup(chat.loomConversationId())&&groupRows.containsKey(chat.loomConversationId())){
+            groupNeedsReopen=false;groups.open(chat.loomConversationId());
+        }
+    }
+    @Override public void conversation(String id,List<LoomGroupFacade.Message> messages,boolean canSend,LoomGroupFacade.Status status){
+        if(destroyed||groups==null||!foreground||chat==null||!id.equals(chat.loomConversationId())||!isGroup(id))return;
+        fileAllowed=false;latestAttachments.clear();
+        ArrayList<ChatActivity.LoomMessageRow> rows=new ArrayList<>();long incoming=0;
+        for(LoomGroupFacade.Message m:messages){
+            ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.delivery.name()):ChatActivity.LoomDeliveryState.NONE;
+            CharSequence delivery=m.outgoing?delivery(LoomMessengerCoordinator.Status.valueOf(m.delivery.name())):"";
+            String body=m.unsupported?activity.getString(io.loom.next.session.core.R.string.loom_group_unsupported):m.text;
+            rows.add(ChatActivity.LoomMessageRow.forGroup(m.id,body,m.epochMillis,m.outgoing,delivery,deliveryState,m.sender,null,m.sequence));
+            if(!m.outgoing)incoming=Math.max(incoming,m.sequence);
+        }
+        chat.showLoomPeer(id,groupTitle(id),"",false);
+        chat.showLoomMessages(id,groupTitle(id),rows,groupStatus(status),canSend);
+        if(canSend&&incoming>groupReadSequence.getOrDefault(id,0L)){groupReadSequence.put(id,incoming);groups.markRead(id);}
+    }
+    @Override public void deviceChoices(String address,List<LoomGroupFacade.Device> choices,LoomGroupFacade.Status status){
+        if(groupSelector==null||groups==null||destroyed||!foreground)return;
+        ArrayList<GroupCreateActivity.Device> rows=new ArrayList<>();for(LoomGroupFacade.Device d:choices)try{
+            rows.add(new GroupCreateActivity.Device(d.token,d.address,d.displayName,d.identityFingerprint,d.deviceFingerprint,d.alreadyConfirmed));
+        }catch(IllegalArgumentException unsafe){}
+        groupSelector.showLoomDevices(address,rows,groupStatus(status));
+    }
+    @Override public void action(LoomGroupFacade.Result result){
+        if(groups==null||destroyed||!foreground)return;
+        if(result.action==LoomGroupFacade.Action.DEVICE_CONFIRM&&pendingGroupDeviceToken!=null&&groupSelector!=null){
+            String expected=pendingGroupDeviceToken;pendingGroupDeviceToken=null;
+            groupSelector.finishLoomDeviceConfirmation(expected,result.status==LoomGroupFacade.Status.READY&&expected.equals(result.deviceToken),groupStatus(result.status));return;
+        }
+        if(result.action==LoomGroupFacade.Action.CREATE&&groupFinal!=null){
+            if(result.status==LoomGroupFacade.Status.CREATED&&isGroup(result.group)){
+                String title=pendingGroupTitle;confirmedCreatedTitles.put(result.group,title==null?groupTitle(result.group):title);
+                GroupCreateFinalActivity completed=groupFinal;GroupCreateActivity selector=groupSelector;
+                completed.finishLoomCreation(true,false,activity.getString(org.telegram.messenger.R.string.LoomGroupCreated));
+                layout.removeFragmentFromStack(completed);if(selector!=null)layout.removeFragmentFromStack(selector);
+                groupFinal=null;groupSelector=null;pendingGroupTitle=null;pendingGroupId=null;
+                openGroupChat(result.group,groupTitle(result.group));
+            }else{
+                boolean pending=result.status==LoomGroupFacade.Status.RETRY_PENDING;
+                pendingGroupId=result.group;groupFinal.finishLoomCreation(false,pending,groupStatus(result.status));if(!pending)pendingGroupTitle=null;
+            }
+        }else if(result.action==LoomGroupFacade.Action.SEND&&chat!=null&&result.group!=null&&result.group.equals(chat.loomConversationId())){
+            if(result.status==LoomGroupFacade.Status.QUEUED)chat.finishLoomSend(result.group,true,null);
+            else if(result.operation==null&&result.status!=LoomGroupFacade.Status.SENT)chat.finishLoomSend(result.group,false,groupStatus(result.status));
+        }else if(result.action==LoomGroupFacade.Action.READ&&result.status!=LoomGroupFacade.Status.READY&&result.group!=null)groupReadSequence.remove(result.group);
+    }
+    @Override public void clearGroupState(){
+        groupRows.clear();groupReadSequence.clear();
+        if(groupSelector!=null&&pendingGroupDeviceToken!=null){groupSelector.finishLoomDeviceConfirmation(pendingGroupDeviceToken,false,activity.getString(io.loom.next.session.core.R.string.loom_group_verify));pendingGroupDeviceToken=null;}
+        if(groupFinal!=null&&groupFinal.isLoomCreatePending())groupFinal.finishLoomCreation(false,true,activity.getString(io.loom.next.session.core.R.string.loom_group_pending));
+        if(chat!=null&&isGroup(chat.loomConversationId())){groupNeedsReopen=true;chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),groupStatus(LoomGroupFacade.Status.CATCHING_UP),false);}
+        renderDialogRows();
+    }
+    private void openGroupChat(String id,CharSequence title){
+        if(groups==null||!isGroup(id)||dialogs==null)return;
+        if(chat!=null&&id.equals(chat.loomConversationId())){groups.open(id);return;}
+        voiceDraft.cancelCurrent();if(coordinator!=null){coordinator.stopVoicePlayback();coordinator.refreshChats();}clearFileSelection();latestAttachments.clear();fileAllowed=false;
+        ChatActivity next=ChatActivity.forLoom(id,title,this);chat=next;
+        if(!layout.presentFragment(next,false,true,false,false)){chat=null;throw new IllegalStateException("Upstream group ChatActivity rejected");}
+        groups.open(id);
+        LoomGroupFacade.Row row=groupRows.get(id);
+        if(row!=null&&row.status==LoomGroupFacade.Status.RETRY_PENDING)new AlertDialog.Builder(activity)
+            .setMessage(groupStatus(row.status)).setPositiveButton(io.loom.next.session.core.R.string.loom_group_retry,(d,w)->{if(groups!=null&&chat==next)groups.retry(id);})
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    @Override public void downloadAttachment(ChatActivity screen,String conversation,String messageId){
+        if(screen!=chat||coordinator==null||!conversation.equals(screen.loomConversationId())||pendingExportMessage!=null)return;
+        LoomMessengerCoordinator.AttachmentRow attachment=latestAttachments.get(messageId);
+        if(attachment==null)return;
+        if(messageId.startsWith("draft:")){
+            if(attachment.state!=LoomMessengerCoordinator.AttachmentState.FAILED)return;
+            CharSequence retry=activity.getString(io.loom.next.session.core.R.string.loom_file_retry);
+            CharSequence discard=activity.getString(io.loom.next.session.core.R.string.loom_file_discard);
+            boolean retryAllowed=fileAllowed;
+            CharSequence[] actions=retryAllowed?new CharSequence[]{retry,discard}:new CharSequence[]{discard};
+            new AlertDialog.Builder(activity).setTitle(attachment.displayName).setItems(actions,(d,w)->{
+                if(chat!=screen||coordinator==null||!conversation.equals(screen.loomConversationId()))return;
+                if(retryAllowed&&w==0){if(fileAllowed)coordinator.retryAttachment(conversation,messageId);else fileMessage(io.loom.next.session.core.R.string.loom_file_unavailable);return;}
+                new AlertDialog.Builder(activity).setMessage(io.loom.next.session.core.R.string.loom_file_discard_confirm)
+                    .setPositiveButton(io.loom.next.session.core.R.string.loom_file_discard,(confirm,which)->{
+                        if(chat==screen&&coordinator!=null)coordinator.discardAttachment(conversation,messageId);
+                    }).setNegativeButton(android.R.string.cancel,null).show();
+            }).show();return;
+        }
+        if(attachment.state==LoomMessengerCoordinator.AttachmentState.TRANSFERRING||attachment.state==LoomMessengerCoordinator.AttachmentState.UNAVAILABLE)return;
+        pendingExportConversation=conversation;pendingExportMessage=messageId;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE?"audio/mp4":attachment.kind==LoomMessengerCoordinator.AttachmentKind.PHOTO&&attachment.mime!=null?attachment.mime:"application/octet-stream").putExtra(Intent.EXTRA_TITLE,attachment.displayName).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try{activity.startActivityForResult(intent,FILE_EXPORT_REQUEST);}
+        catch(Exception e){pendingExportConversation=null;pendingExportMessage=null;fileMessage(io.loom.next.session.core.R.string.loom_file_export_failed);}
+    }
+    private CharSequence delivery(LoomMessengerCoordinator.Status status){
+        switch(status){
+            case QUEUED:return text(R.string.loom_msg_queued);
+            case SENDING:return text(R.string.loom_msg_sending);
+            case SENT:return text(R.string.loom_msg_sent);
+            case DELIVERED:return text(R.string.loom_msg_delivered);
+            case READ:return text(R.string.loom_msg_read);
+            case FAILED:return text(R.string.loom_msg_failed);
+            default:return "";
+        }
+    }
+    @Override public void showConversation(String id,CharSequence title,List<LoomMessengerCoordinator.MessageRow> messages,boolean loading,CharSequence error,boolean canSend){
+        if(chat==null||!id.equals(chat.loomConversationId()))return;
+        fileAllowed=canSend&&coordinator!=null&&coordinator.attachmentsAllowed();
+        if(!fileAllowed)voiceDraft.cancel(id);
+        List<ChatActivity.LoomMessageRow> rows=null;
+        if(messages!=null){rows=new ArrayList<>();latestAttachments.clear();for(LoomMessengerCoordinator.MessageRow m:messages){
+            ChatActivity.LoomAttachment attachment=null;ChatActivity.LoomAudioRow audio=null;
+            if(m.attachment!=null){
+                latestAttachments.put(m.id,m.attachment);
+                if(m.attachment.kind==LoomMessengerCoordinator.AttachmentKind.VOICE){
+                    float[] peaks=new float[m.attachment.waveform.length];for(int i=0;i<peaks.length;i++)peaks[i]=(float)m.attachment.waveform[i];
+                    boolean playable=!m.id.startsWith("draft:")&&canSend&&m.attachment.state!=LoomMessengerCoordinator.AttachmentState.UNAVAILABLE;
+                    audio=new ChatActivity.LoomAudioRow(m.attachment.durationMillis,peaks,false,playable,ChatActivity.LoomAudioState.STOPPED,0);
+                    attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,ChatActivity.LoomAttachmentKind.FILE,null);
+                }else attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
+                    ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,
+                    ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name()),m.attachment.preview);
+            }
+            ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
+            ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply,deliveryState,audio));
+        }}
+        CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
+        chat.showLoomMessages(id,title,rows,status,canSend);
+    }
+    @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
+    @Override public void clearSensitiveState(){
+        if(groups!=null)groups.pause();groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();
+        voiceDraft.cancelCurrent();awaitingVoicePermission=null;
+        clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
+        latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
+        if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
+    }
+    @Override public void resume(){foreground=true;if(groups!=null)groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void pause(){foreground=false;voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
+    @Override public void destroy(){destroyed=true;foreground=false;if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
+    @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
+    @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
+
+}

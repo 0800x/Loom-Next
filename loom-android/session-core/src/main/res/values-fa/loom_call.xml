@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_call_network_review">بررسی شبکهٔ تماس</string>
+    <string name="loom_call_network_explanation">این نود تأییدشدهٔ لوم نشانی‌های رسانهٔ زیر را اعلام کرده است. فقط اگر به همهٔ نشانی‌ها اعتماد دارید تأیید کنید. این بررسی میکروفون یا خروجی صدا را فعال نمی‌کند.</string>
+    <string name="loom_call_no_ice">هیچ نشانی STUN یا TURN تنظیم نشده است. اتصال مستقیم محلی ممکن است برقرار شود.</string>
+    <string name="loom_call_network_approve">تأیید نشانی‌های تماس</string>
+    <string name="loom_call_network_setting">شبکهٔ تماس</string>
+    <string name="loom_call_network_enabled">برای این نود و نشست تأییدشده مجاز است</string>
+    <string name="loom_call_network_disabled">برای فعال کردن تماس‌ها بررسی و تأیید کنید</string>
+    <string name="loom_call_untrusted">هویت یا دستگاه مخاطب تأیید نشد.</string>
+    <string name="loom_call_multiple_devices">این تماس به دقیقاً یک دستگاه فعال و تأییدشده در هر طرف نیاز دارد.</string>
+    <string name="loom_call_ice_changed">نشانی‌های امضاشدهٔ تماس تغییر کرده‌اند یا تأیید نشده‌اند. دوباره بررسی کنید.</string>
+    <string name="loom_call_video_unavailable">تماس تصویری در این نسخه در دسترس نیست.</string>
+    <string name="loom_call_timeout">مهلت تماس به پایان رسید.</string>
+    <string name="loom_call_cleanup">تماس بومی هنوز کاملاً متوقف نشده است. تغییر حساب تا پایان پاک‌سازی مسدود است.</string>
+    <string name="loom_call_declined">تماس رد شد.</string>
+    <string name="loom_call_busy">مخاطب یا دستگاه شما مشغول است.</string>
+    <string name="loom_call_remote_ended">مخاطب تماس را پایان داد.</string>
+    <string name="loom_call_failed">تماس تأییدشده برقرار نشد.</string>
+    <string name="loom_call_mic_ready">میکروفون آماده است. برای فعال‌کردن آن دوباره روی میکروفون بزنید.</string>
+</resources>

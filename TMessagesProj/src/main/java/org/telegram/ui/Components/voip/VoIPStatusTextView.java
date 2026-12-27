@@ -44,10 +44,20 @@ public class VoIPStatusTextView extends FrameLayout {
     boolean timerShowing;
 
     VoIPBackgroundProvider backgroundProvider;
+    private final boolean loomPresentation;
 
     public VoIPStatusTextView(@NonNull Context context, VoIPBackgroundProvider backgroundProvider) {
+        this(context, backgroundProvider, false);
+    }
+
+    public static VoIPStatusTextView forLoom(Context context, VoIPBackgroundProvider backgroundProvider) {
+        return new VoIPStatusTextView(context, backgroundProvider, true);
+    }
+
+    private VoIPStatusTextView(@NonNull Context context, VoIPBackgroundProvider backgroundProvider, boolean loomPresentation) {
         super(context);
         this.backgroundProvider = backgroundProvider;
+        this.loomPresentation = loomPresentation;
 
         for (int i = 0; i < 2; i++) {
             textView[i] = new TextView(context);
@@ -63,11 +73,12 @@ public class VoIPStatusTextView extends FrameLayout {
             private final RectF bgRect = new RectF();
 
             {
-                backgroundProvider.attach(this);
+                if (!loomPresentation) backgroundProvider.attach(this);
             }
 
             @Override
             protected void onDraw(Canvas canvas) {
+                if (loomPresentation) { super.onDraw(canvas); return; }
                 bgRect.set(0, 0, getWidth(), getHeight());
                 float x = getX() + ((View) getParent()).getX() + VoIPStatusTextView.this.getX() + ((View) VoIPStatusTextView.this.getParent()).getX();
                 float y = getY() + ((View) getParent()).getY() + VoIPStatusTextView.this.getY() + ((View) VoIPStatusTextView.this.getParent()).getY();
@@ -98,11 +109,15 @@ public class VoIPStatusTextView extends FrameLayout {
         reconnectTextView.setText(ssb);
         reconnectTextView.setVisibility(View.GONE);
 
-        timerView = new VoIPTimerView(context);
-        addView(timerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        // The original timer directly calls Telegram VoIPService; Loom supplies actual duration text.
+        if (!loomPresentation) {
+            timerView = new VoIPTimerView(context);
+            addView(timerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
     }
 
     public void setText(String text, boolean ellipsis, boolean animated) {
+        if (loomPresentation) { animated = false; ellipsis = false; }
         CharSequence nextString = text;
         if (ellipsis) {
             SpannableStringBuilder ssb = new SpannableStringBuilder(text);
@@ -124,7 +139,7 @@ public class VoIPStatusTextView extends FrameLayout {
             textView[0].setText(nextString);
             textView[0].setVisibility(View.VISIBLE);
             textView[1].setVisibility(View.GONE);
-            timerView.setVisibility(View.GONE);
+            if (timerView != null) timerView.setVisibility(View.GONE);
 
         } else {
             if (animationInProgress) {
@@ -149,6 +164,7 @@ public class VoIPStatusTextView extends FrameLayout {
     }
 
     public void showTimer(boolean animated) {
+        if (loomPresentation) return;
         if (TextUtils.isEmpty(textView[0].getText())) {
             animated = false;
         }
@@ -230,7 +246,7 @@ public class VoIPStatusTextView extends FrameLayout {
     }
 
     public void setSignalBarCount(int count) {
-        timerView.setSignalBarCount(count);
+        if (timerView != null) timerView.setSignalBarCount(count);
     }
 
     public void showReconnect(boolean showReconnecting, boolean animated) {
@@ -288,6 +304,6 @@ public class VoIPStatusTextView extends FrameLayout {
     }
 
     public void setDrawCallIcon() {
-        timerView.setDrawCallIcon();
+        if (timerView != null) timerView.setDrawCallIcon();
     }
 }

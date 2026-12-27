@@ -2628,6 +2628,8 @@ public class ChatActivity extends BaseFragment implements
         default void clearAttachment(ChatActivity screen, String conversationId) {}
         default void downloadAttachment(ChatActivity screen, String conversationId, String messageId) {}
         default void openProfile(ChatActivity screen, String conversationId) {}
+        default boolean supportsCalls(ChatActivity screen,String conversationId){return false;}
+        default void requestCall(ChatActivity screen,String conversationId){}
         default boolean supportsReplies(ChatActivity screen, String conversationId) { return false; }
         default void sendReply(ChatActivity screen, String conversationId, String text, String targetRowId) {
             throw new IllegalStateException("Loom replies not supported");
@@ -2879,6 +2881,8 @@ public class ChatActivity extends BaseFragment implements
     private CharSequence loomChatTitle, loomChatStatus;
     private String loomPeerHeaderName, loomPeerHeaderAddress = "";
     private boolean loomPeerProfileAllowed, loomPeerIsGroup;
+    private static final int LOOM_AUDIO_CALL_ITEM=47001;
+    private ActionBarMenuItem loomAudioCallItem;
     private final ArrayList<LoomMessageRow> loomChatRows = new ArrayList<>();
     // Date separators and adjacency metadata are presentation rows, never server messages.
     private static final class LoomRenderedRow {
@@ -3160,6 +3164,16 @@ public class ChatActivity extends BaseFragment implements
         if (loomPeerIsGroup) avatarContainer.setLoomGroup(display, loomPeerProfileAllowed);
         else avatarContainer.setLoomPeer(display, loomPeerHeaderAddress, loomPeerProfileAllowed);
         avatarContainer.setLoomStatus(loomChatStatus);
+        updateLoomCallMenu();
+    }
+    private void updateLoomCallMenu(){
+        if(loomAudioCallItem==null)return;
+        boolean enabled=loomChatSource!=null&&loomChatSource.supportsCalls(this,loomConversationId());
+        loomAudioCallItem.setVisibility(enabled?View.VISIBLE:View.GONE);
+        if(avatarContainer!=null&&avatarContainer.getLayoutParams() instanceof FrameLayout.LayoutParams){
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)avatarContainer.getLayoutParams();int margin=dp(enabled?56:16);
+            if(lp.rightMargin!=margin){lp.rightMargin=margin;avatarContainer.setLayoutParams(lp);}
+        }
     }
 
     public void showLoomMessages(String id, CharSequence title, java.util.List<LoomMessageRow> rows,
@@ -3337,10 +3351,12 @@ public class ChatActivity extends BaseFragment implements
             avatarContainer.setOccupyStatusBar(true);
             actionBar.addView(avatarContainer, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 52, 0, 16, 0));
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            loomAudioCallItem=actionBar.createMenu().addItem(LOOM_AUDIO_CALL_ITEM,R.drawable.call);
+            loomAudioCallItem.setContentDescription(LocaleController.getString(R.string.Call));
             actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
-                @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
+                @Override public void onItemClick(int id) { if (id == -1) finishFragment(); else if(id==LOOM_AUDIO_CALL_ITEM&&loomChatSource!=null&&loomChatSource.supportsCalls(ChatActivity.this,loomConversationId()))loomChatSource.requestCall(ChatActivity.this,loomConversationId()); }
             });
-            updateLoomPeerHeader();
+            updateLoomPeerHeader();updateLoomCallMenu();
         }
         LinearLayout body = new LinearLayout(context);
         body.setOrientation(LinearLayout.VERTICAL);

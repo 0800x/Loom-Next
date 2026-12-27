@@ -191,13 +191,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private int versionViewPressCount = 0;
 
     /** Verified Loom account presentation; the host retains credentials and executes account operations. */
-    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, SIGN_OUT }
+    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, CALL_NETWORK, SIGN_OUT }
 
     public interface LoomSettingsSource {
         CharSequence displayName();
         CharSequence address();
         CharSequence actionTitle(LoomSettingsAction action);
         default CharSequence actionSubtitle(LoomSettingsAction action) { return null; }
+        default boolean supportsCallNetwork(){return false;}
         void onAction(SettingsActivity screen, LoomSettingsAction action);
         default void closed(SettingsActivity screen) {}
     }
@@ -214,6 +215,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         if (source == null || TextUtils.isEmpty(source.displayName()) || TextUtils.isEmpty(source.address()))
             throw new IllegalArgumentException("Verified Loom account identity required");
         for (LoomSettingsAction action : LoomSettingsAction.values()) {
+            if (action==LoomSettingsAction.CALL_NETWORK&&!source.supportsCallNetwork())continue;
             if (TextUtils.isEmpty(source.actionTitle(action))) throw new IllegalArgumentException("Missing localized action title");
         }
         Bundle args = new Bundle();
@@ -231,13 +233,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
 
-    private static LoomSettingsAction loomActionAt(int position) {
+    public void refreshLoomSettings(){if(isLoomTransport()&&loomSettingsList!=null&&loomSettingsList.getAdapter()!=null)loomSettingsList.getAdapter().notifyDataSetChanged();}
+    private boolean loomHasCallNetwork(){return loomSettingsSource!=null&&loomSettingsSource.supportsCallNetwork();}
+    private LoomSettingsAction loomActionAt(int position) {
         switch (position) {
             case 2: return LoomSettingsAction.EDIT_DISPLAY_NAME;
             case 3: return LoomSettingsAction.BACKUP_RECOVERY;
             case 4: return LoomSettingsAction.IDENTITY_FINGERPRINT;
             case 5: return LoomSettingsAction.RECOVER_SESSION;
-            case 7: return LoomSettingsAction.SIGN_OUT;
+            case 6: return loomHasCallNetwork()?LoomSettingsAction.CALL_NETWORK:null;
+            case 7: return loomHasCallNetwork()?null:LoomSettingsAction.SIGN_OUT;
+            case 8: return loomHasCallNetwork()?LoomSettingsAction.SIGN_OUT:null;
             default: return null;
         }
     }
@@ -309,6 +315,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 top = IconBackgroundColors.GREEN.top; bottom = IconBackgroundColors.GREEN.bottom; icon = R.drawable.settings_privacy; break;
             case RECOVER_SESSION:
                 top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.settings_devices; break;
+            case CALL_NETWORK:
+                top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.msg_calls; break;
             case SIGN_OUT:
                 top = IconBackgroundColors.RED.top; bottom = IconBackgroundColors.RED.bottom; icon = R.drawable.msg_leave; break;
             default: throw new IllegalArgumentException("Unsupported Loom setting");
@@ -327,7 +335,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         loomSettingsList.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
         loomSettingsList.setVerticalScrollBarEnabled(false);
         loomSettingsList.setAdapter(new RecyclerListView.SelectionAdapter() {
-            @Override public int getItemCount() { return loomSettingsSource == null ? 0 : 8; }
+            @Override public int getItemCount() { return loomSettingsSource == null ? 0 : loomHasCallNetwork()?9:8; }
             @Override public int getItemViewType(int position) {
                 return position == 0 ? LOOM_PROFILE : loomActionAt(position) == null ? LOOM_GAP : LOOM_ACTION;
             }

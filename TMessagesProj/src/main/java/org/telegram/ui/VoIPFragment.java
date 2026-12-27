@@ -250,7 +250,7 @@ public class VoIPFragment implements
     private boolean deviceIsLocked;
 
     long lastContentTapTime;
-    AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
+    AnimationNotificationsLocker notificationsLocker;
     VoIPNotificationsLayout notificationsLayout;
 
     HintView2 tapToVideoTooltip;
@@ -305,7 +305,202 @@ public class VoIPFragment implements
     ValueAnimator zoomBackAnimator;
     /* === pinch to zoom === */
 
+    /** A foreground Loom-only presentation of the original upstream call UI. No Telegram service. */
+    public enum LoomCallPhase { IDLE, INCOMING, DIALING, RINGING, CONNECTING, CONNECTED, DISCONNECTED, ENDING, ENDED, FAILED }
+    public static final class LoomCallSnapshot {
+        public final long generation, connectedAtMillis;
+        public final String conversationId, peerAddress, displayName, verificationDigits;
+        public final List<String> verificationEmoji;
+        public final boolean incoming, video, microphone, camera, playout, microphoneAvailable, cameraAvailable, playoutAvailable, speakerOn, speakerAvailable;
+        public final LoomCallPhase phase;
+        public final CharSequence failureLabel;
+        public LoomCallSnapshot(long generation, String conversationId, String peerAddress, String displayName,
+                                boolean incoming, boolean video, LoomCallPhase phase, boolean microphone, boolean camera, boolean playout,
+                                boolean microphoneAvailable, boolean cameraAvailable, boolean playoutAvailable, boolean speakerOn, boolean speakerAvailable,
+                                String verificationDigits, List<String> verificationEmoji, long connectedAtMillis, CharSequence failureLabel) {
+            if (phase == null || phase != LoomCallPhase.IDLE && (generation <= 0 || !validLoomCallKey(conversationId, 512) || !validLoomCallKey(peerAddress, 320)))
+                throw new IllegalArgumentException("Invalid verified Loom call projection");
+            this.generation=generation;this.conversationId=conversationId;this.peerAddress=peerAddress;
+            String name=cleanLoomCallLabel(displayName,120);this.displayName=name.isEmpty()?peerAddress:name;
+            this.incoming=incoming;this.video=video;this.phase=phase;
+            this.microphone=microphone;this.camera=video&&camera;this.playout=playout;this.speakerOn=speakerOn;
+            this.microphoneAvailable=microphoneAvailable;this.cameraAvailable=video&&cameraAvailable;
+            this.playoutAvailable=playoutAvailable;this.speakerAvailable=speakerAvailable;
+            this.connectedAtMillis=phase==LoomCallPhase.CONNECTED&&connectedAtMillis>0?connectedAtMillis:0;
+            this.failureLabel=cleanLoomCallLabel(failureLabel,200);
+            List<String> emoji=new ArrayList<>();
+            if(phase==LoomCallPhase.CONNECTED&&verificationDigits!=null&&verificationDigits.matches("[0-9]{4}")&&verificationEmoji!=null&&verificationEmoji.size()==3){
+                for(String e:verificationEmoji){String safe=cleanLoomCallLabel(e,8);if(safe.isEmpty()||!safe.equals(e)){emoji.clear();break;}emoji.add(safe);}
+            }
+            this.verificationDigits=emoji.size()==3?verificationDigits:null;
+            this.verificationEmoji=java.util.Collections.unmodifiableList(emoji.size()==3?emoji:java.util.Collections.emptyList());
+        }
+        private boolean sameCall(LoomCallSnapshot other){return other!=null&&generation==other.generation&&incoming==other.incoming&&video==other.video
+                &&java.util.Objects.equals(conversationId,other.conversationId)&&java.util.Objects.equals(peerAddress,other.peerAddress);}
+    }
+    public interface LoomCallSource {
+        void answer(long generation);
+        void decline(long generation);
+        void end(long generation);
+        void setMicrophone(long generation, boolean enabled);
+        void setCamera(long generation, boolean enabled);
+        void setPlayout(long generation, boolean enabled);
+        /** Actual speaker route, distinct from receive-audio enable; hidden unless supported. */
+        void setSpeaker(long generation, boolean enabled);
+        void closed(long generation);
+    }
+    private static boolean forbiddenLoomCallChar(char c){return Character.isISOControl(c)||c==0x2028||c==0x2029||Character.getType(c)==Character.FORMAT&&c!=0x200c&&c!=0x200d;}
+    private static boolean validLoomCallKey(String value,int max){if(value==null||value.isEmpty()||value.length()>max)return false;for(int i=0;i<value.length();i++){char c=value.charAt(i);if(forbiddenLoomCallChar(c)||Character.getType(c)==Character.FORMAT||Character.isWhitespace(c)||Character.isSpaceChar(c))return false;if(Character.isHighSurrogate(c)){if(i+1>=value.length()||!Character.isLowSurrogate(value.charAt(++i)))return false;}else if(Character.isLowSurrogate(c))return false;}return true;}
+    private static String cleanLoomCallLabel(CharSequence value,int max){if(value==null)return "";StringBuilder out=new StringBuilder();for(int i=0;i<value.length()&&out.length()<max;i++){char c=value.charAt(i);if(forbiddenLoomCallChar(c))continue;if(Character.isHighSurrogate(c)){if(i+1<value.length()&&Character.isLowSurrogate(value.charAt(i+1))&&out.length()<max-1)out.append(c).append(value.charAt(++i));}else if(!Character.isLowSurrogate(c))out.append(c);}return out.toString().trim();}
+    private static void loomCallMainThread(){if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Loom call UI requires main thread");}
+    private static VoIPFragment loomInstance;
+    private LoomCallSnapshot loomSnapshot;
+    private LoomCallSource loomSource;
+    private boolean loomPresentation, loomActionPending, loomDismissed, loomActionError;
+    private int loomPendingAction=-1;
+    private TextView loomAddressLabel, loomVerificationLabel, loomMediaLabel;
+    private ImageView loomAvatarView;
+    private AvatarDrawable loomAvatar;
+    private VoIPToggleButton loomMicButton, loomCameraButton, loomPlayoutButton, loomSpeakerButton;
+    private long loomTimerStart, loomTimerBase, loomTimerAt;
+    private final Runnable loomDurationTick=this::onLoomDurationTick;
+    private void onLoomDurationTick(){if(!loomDismissed&&loomSnapshot!=null&&loomSnapshot.phase==LoomCallPhase.CONNECTED){updateLoomCallStatus();if(fragmentView!=null)fragmentView.postDelayed(loomDurationTick,1000);}};
+    private final Runnable loomTerminalClose=()->{if(loomSnapshot!=null&&loomTerminal(loomSnapshot.phase))dismissLoomInternal();};
+
+    /** The pinned upstream has VoIPFragment/VoIPWindowView, not a standalone VoIPActivity. */
+    public static VoIPFragment showLoom(Activity activity,LoomCallSnapshot snapshot,LoomCallSource source){
+        loomCallMainThread();if(activity==null||snapshot==null||source==null)throw new IllegalArgumentException("Verified foreground Loom call required");
+        if(snapshot.phase==LoomCallPhase.IDLE){if(loomInstance!=null&&loomInstance.loomSnapshot.generation==snapshot.generation)dismissLoom();return null;}
+        if(activity.isFinishing()||activity.isDestroyed())return null;
+        if(loomInstance!=null){
+            if(loomInstance.activity!=activity||!loomInstance.loomSnapshot.sameCall(snapshot))throw new IllegalStateException("Close old Loom call generation before showing another");
+            loomInstance.updateLoomCall(snapshot);return loomInstance;
+        }
+        if(loomTerminal(snapshot.phase))return null;
+        VoIPFragment fragment=new VoIPFragment(snapshot,source);fragment.activity=activity;
+        VoIPWindowView window=new VoIPWindowView(activity,false,true){
+            private Object backCallback;
+            @Override public boolean dispatchKeyEvent(KeyEvent event){if(event.getKeyCode()==KeyEvent.KEYCODE_BACK&&event.getAction()==KeyEvent.ACTION_UP){fragment.requestLoomBack();return true;}return super.dispatchKeyEvent(event);}
+            @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(Build.VERSION.SDK_INT>=33&&backCallback==null)backCallback=BackCallbacks.register(this,fragment::requestLoomBack);}
+            @Override protected void onDetachedFromWindow(){if(Build.VERSION.SDK_INT>=33&&backCallback!=null){BackCallbacks.unregister(this,backCallback);backCallback=null;}super.onDetachedFromWindow();}
+        };
+        fragment.windowView=window;window.setLoomCloseRequest(fragment::requestLoomBack);
+        try{
+            fragment.loomSnapshot=snapshot;window.addView(fragment.createView(activity), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT));
+            WindowManager wm=(WindowManager)activity.getSystemService(Context.WINDOW_SERVICE);
+            wm.addView(window,window.createWindowLayoutParams());loomInstance=fragment;fragment.renderLoomCall();return fragment;
+        }
+        catch(RuntimeException failure){fragment.dismissLoomInternal();return null;}
+    }
+    private VoIPFragment(LoomCallSnapshot snapshot,LoomCallSource source){currentAccount=-1;loomPresentation=true;loomSnapshot=snapshot;loomSource=source;}
+    public static VoIPFragment getLoomInstance(){return loomInstance;}
+    public static void dismissLoom(){loomCallMainThread();if(loomInstance!=null)loomInstance.dismissLoomInternal();}
+    public LoomCallSnapshot getLoomCallSnapshot(){return loomPresentation?loomSnapshot:null;}
+    public VoIPWindowView getLoomWindow(){return loomPresentation?windowView:null;}
+    public AcceptDeclineView getLoomIncomingControls(){return loomPresentation?acceptDeclineView:null;}
+    public void updateLoomCall(LoomCallSnapshot snapshot){
+        loomCallMainThread();if(!loomPresentation||loomDismissed||snapshot==null)return;
+        if(snapshot.phase==LoomCallPhase.IDLE){if(snapshot.generation==loomSnapshot.generation)dismissLoomInternal();return;}
+        if(!loomSnapshot.sameCall(snapshot)||!loomPhaseUpdateAllowed(loomSnapshot.phase,snapshot.phase))return;
+        loomSnapshot=snapshot;loomActionPending=false;loomPendingAction=-1;loomActionError=false;renderLoomCall();
+    }
+    private static boolean loomTerminal(LoomCallPhase phase){return phase==LoomCallPhase.ENDED||phase==LoomCallPhase.FAILED||phase==LoomCallPhase.IDLE;}
+    private static boolean loomPhaseUpdateAllowed(LoomCallPhase before,LoomCallPhase after){
+        if(loomTerminal(before)||before==LoomCallPhase.ENDING)return loomTerminal(after)||before==after;
+        if(before==LoomCallPhase.CONNECTED||before==LoomCallPhase.DISCONNECTED)return after==LoomCallPhase.CONNECTED||after==LoomCallPhase.DISCONNECTED||after==LoomCallPhase.ENDING||loomTerminal(after);
+        if(before==LoomCallPhase.CONNECTING)return after==LoomCallPhase.CONNECTING||after==LoomCallPhase.CONNECTED||after==LoomCallPhase.DISCONNECTED||after==LoomCallPhase.ENDING||loomTerminal(after);
+        if(before==LoomCallPhase.RINGING&&after==LoomCallPhase.DIALING)return false;
+        return after!=LoomCallPhase.INCOMING||before==LoomCallPhase.INCOMING;
+    }
+    private String loomString(int id){return LocaleController.getString(id);}
+    private View createLoomCallView(Context context){
+        // The original VoIPFragment's dark call palette, avatar/status geometry, incoming control and active row.
+        LinearLayout root=new LinearLayout(context);root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xFF1b354e,0xFF255b7d}));fragmentView=root;
+        ViewCompat.setOnApplyWindowInsetsListener(root,(view,insets)->{androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
+        FrameLayout top=new FrameLayout(context);backIcon=new ImageView(context);backIcon.setImageResource(R.drawable.ic_ab_back);backIcon.setColorFilter(Color.WHITE);backIcon.setScaleType(ImageView.ScaleType.CENTER);backIcon.setContentDescription(loomString(R.string.LoomCallBackEnds));backIcon.setBackground(Theme.createSelectorDrawable(ColorUtils.setAlphaComponent(Color.WHITE,50)));backIcon.setOnClickListener(v->requestLoomBack());top.addView(backIcon,LayoutHelper.createFrame(48,48,Gravity.TOP|Gravity.START));root.addView(top,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,48));
+        android.widget.ScrollView middle=new android.widget.ScrollView(context);middle.setFillViewport(true);middle.setVerticalScrollBarEnabled(false);
+        statusLayout=new LinearLayout(context);statusLayout.setOrientation(LinearLayout.VERTICAL);statusLayout.setGravity(Gravity.CENTER);statusLayout.setPadding(dp(20),dp(10),dp(20),dp(10));
+        loomAvatar=new AvatarDrawable();loomAvatarView=new ImageView(context);loomAvatarView.setImageDrawable(loomAvatar);
+        statusLayout.addView(loomAvatarView,LayoutHelper.createLinear(136,136,Gravity.CENTER_HORIZONTAL,0,0,0,18));
+        callingUserTitle=new TextView(context);callingUserTitle.setTextColor(Color.WHITE);callingUserTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP,24);callingUserTitle.setTypeface(AndroidUtilities.bold());callingUserTitle.setGravity(Gravity.CENTER);callingUserTitle.setMaxLines(2);callingUserTitle.setEllipsize(TextUtils.TruncateAt.END);statusLayout.addView(callingUserTitle,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT,Gravity.CENTER_HORIZONTAL,0,0,0,4));
+        loomAddressLabel=new TextView(context);loomAddressLabel.setTextColor(0xCCDDEEFF);loomAddressLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14);loomAddressLabel.setGravity(Gravity.CENTER);loomAddressLabel.setMaxLines(2);loomAddressLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);statusLayout.addView(loomAddressLabel,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT,Gravity.CENTER_HORIZONTAL,0,0,0,8));
+        loomMediaLabel=new TextView(context);loomMediaLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14);loomMediaLabel.setTextColor(0xFFD8E6EF);loomMediaLabel.setGravity(Gravity.CENTER);statusLayout.addView(loomMediaLabel,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT,Gravity.CENTER_HORIZONTAL,0,0,0,6));
+        statusTextView=VoIPStatusTextView.forLoom(context,backgroundProvider);statusTextView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);statusLayout.addView(statusTextView,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT,Gravity.CENTER_HORIZONTAL,0,0,0,10));
+        loomVerificationLabel=new TextView(context);loomVerificationLabel.setTextColor(Color.WHITE);loomVerificationLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP,15);loomVerificationLabel.setGravity(Gravity.CENTER);loomVerificationLabel.setPadding(dp(10),dp(8),dp(10),dp(8));statusLayout.addView(loomVerificationLabel,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        middle.addView(statusLayout,new android.widget.ScrollView.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));root.addView(middle,new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,0,1f));
+        acceptDeclineView=AcceptDeclineView.forLoom(context,loomSnapshot.video);acceptDeclineView.setListener(new AcceptDeclineView.Listener(){public void onAccept(){requestLoomAction(0);}public void onDecline(){requestLoomAction(1);}});root.addView(acceptDeclineView,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,145));
+        buttonsLayout=new VoIPButtonsLayout(context);buttonsLayout.setChildSize(60);
+        loomSpeakerButton=loomToggle(context,"loom-call-speaker",v->requestLoomAction(5));buttonsLayout.addView(loomSpeakerButton);
+        loomCameraButton=loomToggle(context,"loom-call-camera",v->requestLoomAction(4));buttonsLayout.addView(loomCameraButton);
+        loomMicButton=loomToggle(context,"loom-call-microphone",v->requestLoomAction(3));buttonsLayout.addView(loomMicButton);
+        loomPlayoutButton=loomToggle(context,"loom-call-playout",v->requestLoomAction(6));buttonsLayout.addView(loomPlayoutButton);
+        bottomEndCallBtn=loomToggle(context,"loom-call-end",v->requestLoomAction(2));buttonsLayout.addView(bottomEndCallBtn);
+        root.addView(buttonsLayout,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,100,Gravity.CENTER_HORIZONTAL,0,0,0,10));
+        // Explicit local initial visibility prevents any unsupported controls being present for one frame.
+        acceptDeclineView.setVisibility(View.GONE);buttonsLayout.setVisibility(View.GONE);loomVerificationLabel.setVisibility(View.GONE);return fragmentView;
+    }
+    private VoIPToggleButton loomToggle(Context c,String tag,View.OnClickListener action){VoIPToggleButton button=new VoIPToggleButton(c,52f);button.setTag(tag);button.setOnClickListener(action);button.setTextSize(11);button.setFocusable(true);return button;}
+    private void updateLoomToggle(VoIPToggleButton button,boolean available,boolean on,int icon,int onLabel,int offLabel){
+        button.setVisibility(available?View.VISIBLE:View.GONE);button.setEnabled(available&&!loomActionPending);String label=loomString(on?onLabel:offLabel);
+        button.setData(icon,Color.WHITE,on?0xFF577F97:0xFF3B6079,label,false,false);button.setContentDescription(label);
+    }
+    private void renderLoomCall(){
+        if(loomSnapshot==null||loomDismissed||fragmentView==null)return;
+        LoomCallSnapshot s=loomSnapshot;callingUserTitle.setText(s.displayName);loomAddressLabel.setText(s.peerAddress);loomAvatar.setInfo(s.peerAddress.hashCode(),s.displayName,null);loomAvatarView.invalidate();
+        loomMediaLabel.setText(loomString(s.video?R.string.LoomCallVideo:R.string.LoomCallVoice));
+        boolean incoming=s.phase==LoomCallPhase.INCOMING, terminal=loomTerminal(s.phase), connected=s.phase==LoomCallPhase.CONNECTED;
+        acceptDeclineView.setVisibility(incoming?View.VISIBLE:View.GONE);acceptDeclineView.setEnabled(incoming&&!loomActionPending);
+        buttonsLayout.setVisibility(!incoming&&!terminal?View.VISIBLE:View.GONE);buttonsLayout.setEnabled(s.phase!=LoomCallPhase.ENDING);
+        updateLoomToggle(loomMicButton,connected&&s.microphoneAvailable,s.microphone,R.drawable.calls_unmute,R.string.LoomCallMute,R.string.LoomCallUnmute);
+        updateLoomToggle(loomCameraButton,connected&&s.cameraAvailable,s.camera,R.drawable.calls_video,R.string.LoomCallCameraOff,R.string.LoomCallCameraOn);
+        updateLoomToggle(loomPlayoutButton,connected&&s.playoutAvailable,s.playout,R.drawable.calls_headphones,R.string.LoomCallStopListening,R.string.LoomCallListen);
+        updateLoomToggle(loomSpeakerButton,connected&&s.speakerAvailable,s.speakerOn,R.drawable.calls_speaker,R.string.LoomCallSpeakerOff,R.string.LoomCallSpeakerOn);
+        String end=loomString(R.string.LoomCallEnd);bottomEndCallBtn.setData(R.drawable.calls_decline,Color.WHITE,0xFFF01D2C,end,false,false);bottomEndCallBtn.setContentDescription(end);bottomEndCallBtn.setEnabled((!loomActionPending||loomPendingAction>=3)&&s.phase!=LoomCallPhase.ENDING);
+        backIcon.setEnabled((!loomActionPending||loomPendingAction>=3)&&s.phase!=LoomCallPhase.ENDING);backIcon.setVisibility(terminal?View.GONE:View.VISIBLE);
+        fragmentView.removeCallbacks(loomDurationTick);fragmentView.removeCallbacks(loomTerminalClose);
+        if(s.connectedAtMillis!=loomTimerAt){loomTimerAt=s.connectedAtMillis;long now=System.currentTimeMillis();loomTimerBase=loomTimerAt>0&&loomTimerAt<=now?now-loomTimerAt:0;loomTimerStart=android.os.SystemClock.elapsedRealtime();}
+        updateLoomCallStatus();if(connected&&loomTimerAt>0&&loomTimerAt<=System.currentTimeMillis())fragmentView.postDelayed(loomDurationTick,1000);
+        if(connected&&s.verificationDigits!=null){StringBuilder code=new StringBuilder(s.verificationDigits);for(String emoji:s.verificationEmoji)code.append("  ").append(emoji);loomVerificationLabel.setText(code+"\n"+loomString(R.string.LoomCallCompareCode));loomVerificationLabel.setVisibility(View.VISIBLE);}
+        else{loomVerificationLabel.setText("");loomVerificationLabel.setVisibility(View.GONE);}
+        if(terminal)fragmentView.postDelayed(loomTerminalClose,1800);
+    }
+    private void updateLoomCallStatus(){
+        if(loomSnapshot==null||statusTextView==null)return;LoomCallSnapshot s=loomSnapshot;int res;
+        switch(s.phase){case INCOMING:res=R.string.LoomCallIncoming;break;case DIALING:res=R.string.LoomCallDialing;break;case RINGING:res=R.string.LoomCallRinging;break;case CONNECTING:res=R.string.LoomCallConnecting;break;case CONNECTED:res=R.string.LoomCallConnected;break;case DISCONNECTED:res=R.string.LoomCallDisconnected;break;case ENDING:res=R.string.LoomCallEnding;break;case FAILED:res=R.string.LoomCallFailed;break;default:res=R.string.LoomCallEnded;}
+        String status=loomString(res);if(s.phase==LoomCallPhase.FAILED&&!TextUtils.isEmpty(s.failureLabel))status+="\n"+s.failureLabel;
+        if(loomActionError)status+="\n"+loomString(R.string.LoomCallActionUnavailable);
+        if(s.phase==LoomCallPhase.CONNECTED&&loomTimerAt>0&&loomTimerAt<=System.currentTimeMillis()){
+            long elapsed=Math.max(0,loomTimerBase+android.os.SystemClock.elapsedRealtime()-loomTimerStart)/1000;
+            status+="  ·  "+String.format(java.util.Locale.ROOT,"%02d:%02d",elapsed/60,elapsed%60);
+        }
+        statusTextView.setText(status,false,false);statusTextView.setContentDescription(status);
+    }
+    private void requestLoomBack(){if(loomSnapshot==null||loomDismissed)return;if(loomTerminal(loomSnapshot.phase)){dismissLoomInternal();return;}requestLoomAction(loomSnapshot.phase==LoomCallPhase.INCOMING?1:2);}
+    private void requestLoomAction(int action){
+        if(loomDismissed||loomSource==null||loomSnapshot==null||loomActionPending&&!(action==2&&loomPendingAction>=3))return;
+        LoomCallSnapshot s=loomSnapshot;boolean connected=s.phase==LoomCallPhase.CONNECTED;
+        if(action==0||action==1){if(s.phase!=LoomCallPhase.INCOMING)return;}
+        else if(action==2){if(s.phase==LoomCallPhase.INCOMING||loomTerminal(s.phase)||s.phase==LoomCallPhase.ENDING)return;}
+        else if(!connected||action==3&&!s.microphoneAvailable||action==4&&!s.cameraAvailable||action==5&&!s.speakerAvailable||action==6&&!s.playoutAvailable)return;
+        loomActionPending=true;loomPendingAction=action;loomActionError=false;renderLoomCall();
+        try{switch(action){case 0:loomSource.answer(s.generation);break;case 1:loomSource.decline(s.generation);break;case 2:loomSource.end(s.generation);break;case 3:loomSource.setMicrophone(s.generation,!s.microphone);break;case 4:loomSource.setCamera(s.generation,!s.camera);break;case 5:loomSource.setSpeaker(s.generation,!s.speakerOn);break;case 6:loomSource.setPlayout(s.generation,!s.playout);break;default:throw new IllegalArgumentException("Unsupported call action");}}
+        catch(RuntimeException failure){if(!loomDismissed){loomActionPending=false;loomPendingAction=-1;loomActionError=true;renderLoomCall();}}
+    }
+    /** Permission denial or definitive control rejection: actual state remains unchanged. */
+    public void finishLoomAction(long generation){loomCallMainThread();if(!loomDismissed&&loomSnapshot!=null&&loomSnapshot.generation==generation){loomActionPending=false;loomPendingAction=-1;renderLoomCall();}}
+    private void dismissLoomInternal(){
+        if(loomDismissed)return;loomDismissed=true;if(loomInstance==this)loomInstance=null;
+        if(fragmentView!=null){fragmentView.removeCallbacks(loomDurationTick);fragmentView.removeCallbacks(loomTerminalClose);}
+        if(acceptDeclineView!=null){acceptDeclineView.setListener(null);acceptDeclineView.stopAnimations();}
+        if(windowView!=null){try{windowView.finishImmediate();}catch(RuntimeException ignored){windowView.setVisibility(View.GONE);}windowView.removeAllViews();windowView=null;}
+        LoomCallSource source=loomSource;long generation=loomSnapshot==null?0:loomSnapshot.generation;loomSource=null;loomSnapshot=null;fragmentView=null;
+        if(source!=null)source.closed(generation);
+    }
+
+
     public static void show(Activity activity, int account) {
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) return;
         if (instance != null && instance.windowView.getParent() == null) {
             if (instance != null) {
                 instance.callingUserTextureView.renderer.release();
@@ -475,6 +670,7 @@ public class VoIPFragment implements
     }
 
     public void finish() {
+        if (loomPresentation) { requestLoomBack(); return; }
         windowView.finish();
     }
 
@@ -528,6 +724,8 @@ public class VoIPFragment implements
 
     public VoIPFragment(int account) {
         currentAccount = account;
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) throw new IllegalStateException("Use authenticated Loom call source");
+        notificationsLocker = new AnimationNotificationsLocker();
         currentUser = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).getClientUserId());
         final VoIPServiceState state = VoIPService.getSharedState();
         if (state == null) return;
@@ -652,6 +850,7 @@ public class VoIPFragment implements
     }
 
     public View createView(Context context) {
+        if (loomPresentation) return createLoomCallView(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         accessibilityManager = ContextCompat.getSystemService(context, AccessibilityManager.class);
 
@@ -2925,6 +3124,7 @@ public class VoIPFragment implements
     }
 
     public static void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) return;
         if (instance != null) {
             instance.onRequestPermissionsResultInternal(requestCode, permissions, grantResults);
         }
@@ -2973,6 +3173,7 @@ public class VoIPFragment implements
     }
 
     public static void onPause() {
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) return;
         if (instance != null) {
             instance.onPauseInternal();
         }
@@ -2982,6 +3183,7 @@ public class VoIPFragment implements
     }
 
     public static void onResume() {
+        if (org.telegram.messenger.BuildConfig.LOOM_NATIVE) return;
         if (instance != null) {
             instance.onResumeInternal();
         }

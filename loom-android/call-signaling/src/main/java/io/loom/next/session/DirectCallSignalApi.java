@@ -252,7 +252,7 @@ public final class DirectCallSignalApi implements AutoCloseable {
         synchronized(this){checkOpen();if(active!=null)throw new IllegalStateException("Call signaling already open");active=socket;}
         boolean success=false;
         try{
-            if(!socket.client.connectBlocking(12,TimeUnit.SECONDS)||!socket.connected())throw new IOException("Call signaling unavailable");
+            if(!socket.client.connectBlocking(12,TimeUnit.SECONDS)||!socket.connected())throw new IOException("Call signaling unavailable "+socket.failureSummary());
             success=true;return socket;
         }finally{if(!success)socket.close();}
     }
@@ -264,16 +264,32 @@ public final class DirectCallSignalApi implements AutoCloseable {
         private final LinkedHashMap<String,Boolean> received=new LinkedHashMap<>();
         private int queuedBytes;
         private boolean closed;
+        // Diagnostic enum/class names and numeric protocol close code only.
+        // Never retain raw exception, status text, SDP, auth header or URL.
+        private volatile String errorClasses="none";
+        private volatile int closeCode=Integer.MIN_VALUE;
         private Socket(URI uri,Map<String,String> headers){
             client=new WebSocketClient(uri,new BoundedDraft(),headers,8000){
                 @Override public void onOpen(ServerHandshake handshake){}
                 @Override public void onMessage(String message){receive(message);}
                 @Override public void onMessage(ByteBuffer binary){fail();}
-                @Override public void onClose(int code,String reason,boolean remote){closedByTransport();}
-                @Override public void onError(Exception error){fail();} // never log raw exception/credentials/SDP
+                @Override public void onClose(int code,String reason,boolean remote){closeCode=code;closedByTransport();}
+                @Override public void onError(Exception error){recordFailure(error);fail();} // never log raw exception/credentials/SDP
             };
+            // Same platform TLS trust factory used by the signed HTTPS Node
+            // preflight. Android's generic SSLSocketFactory default can be a
+            // different cached provider instance. Java-WebSocket still sets
+            // HTTPS endpoint identification and validates the exact WSS host;
+            // no permissive trust manager or hostname override is installed.
+            client.setSocketFactory(HttpsURLConnection.getDefaultSSLSocketFactory());
             client.setDaemon(true);client.setConnectionLostTimeout(30);client.setReceiveBufferSize(8192);
         }
+        private void recordFailure(Exception error){
+            StringBuilder names=new StringBuilder();Throwable next=error;
+            for(int i=0;i<4&&next!=null;i++){if(i>0)names.append('/');names.append(next.getClass().getSimpleName());Throwable cause=next.getCause();if(cause==next)break;next=cause;}
+            if(names.length()>0)errorClasses=names.toString();
+        }
+        private String failureSummary(){return "[error="+errorClasses+", code="+(closeCode==Integer.MIN_VALUE?"none":Integer.toString(closeCode))+"]";}
         public synchronized boolean connected(){return !closed&&client.isOpen();}
         /** Returns only after frame queued to the WS library, never claims
          * remote receipt/ringing/answer. Explicit bounded backpressure. */

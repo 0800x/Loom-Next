@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
+    <!-- Shared isolated dtn-aware dependency declares exact normal network/Wi-Fi permissions
+         and API-specific Nearby Wi-Fi / pre33 location. No component or automatic startup. -->
+</manifest>

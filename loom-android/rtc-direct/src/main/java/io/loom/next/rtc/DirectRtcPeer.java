@@ -67,8 +67,8 @@ public final class DirectRtcPeer implements AutoCloseable {
     /** Safe diagnostics only: never SDP, ICE addresses, tokens, stats IDs or raw map. */
     public static final class Stats{
         public final boolean dtlsConnected,selectedPairSucceeded;
-        public final long bytesSent,bytesReceived,messagesSent,messagesReceived;
-        private Stats(boolean dtls,boolean pair,long sent,long received,long ms,long mr){dtlsConnected=dtls;selectedPairSucceeded=pair;bytesSent=sent;bytesReceived=received;messagesSent=ms;messagesReceived=mr;}
+        public final long bytesSent,bytesReceived,messagesSent,messagesReceived,audioPacketsSent,audioPacketsReceived;
+        private Stats(boolean dtls,boolean pair,long sent,long received,long ms,long mr,long aps,long apr){dtlsConnected=dtls;selectedPairSucceeded=pair;bytesSent=sent;bytesReceived=received;messagesSent=ms;messagesReceived=mr;audioPacketsSent=aps;audioPacketsReceived=apr;}
     }
 
     /** Initialization failure reports whether native cleanup completed. Caller
@@ -377,14 +377,20 @@ public final class DirectRtcPeer implements AutoCloseable {
         return result;
     }
     private static Stats summarize(RTCStatsReport report){
-        boolean dtls=false,pair=false;long send=0,recv=0,ms=0,mr=0;
+        boolean dtls=false,pair=false;long send=0,recv=0,ms=0,mr=0,aps=0,apr=0;
         for(RTCStats stat:report.getStatsMap().values()){
             Map<String,Object> v=stat.getMembers();
             if("transport".equals(stat.getType())){dtls|="connected".equals(v.get("dtlsState"));send+=counter(v.get("bytesSent"));recv+=counter(v.get("bytesReceived"));
                 Object selected=v.get("selectedCandidatePairId");if(selected instanceof String){RTCStats chosen=report.getStatsMap().get(selected);pair|=chosen!=null&&"succeeded".equals(chosen.getMembers().get("state"));}}
             else if("data-channel".equals(stat.getType())){ms+=counter(v.get("messagesSent"));mr+=counter(v.get("messagesReceived"));}
+            else if("audio".equals(v.get("kind"))||"audio".equals(v.get("mediaType"))){
+                // Aggregate numeric RTP evidence only. No raw stats identity,
+                // addresses, track IDs, SSRC, codec secret or user metadata.
+                if("outbound-rtp".equals(stat.getType()))aps+=counter(v.get("packetsSent"));
+                else if("inbound-rtp".equals(stat.getType()))apr+=counter(v.get("packetsReceived"));
+            }
         }
-        return new Stats(dtls,pair,send,recv,ms,mr);
+        return new Stats(dtls,pair,send,recv,ms,mr,aps,apr);
     }
     private static long counter(Object n){return n instanceof Number?Math.max(0,((Number)n).longValue()):0;}
     private final class Observer implements PeerConnection.Observer{

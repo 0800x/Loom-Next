@@ -61,6 +61,12 @@ if (gradle.startParameter.projectProperties.get('loomNative') == 'true') {
         project(':mls-native').projectDir = file('loom-android/mls-native')
         project(':group-session').projectDir = file('loom-android/group-session')
     }
-} else if (gradle.startParameter.projectProperties.get('loomGroupsCandidate') == 'true') {
-    throw new GradleException('loomGroupsCandidate requires loomNative; never link into Telegram variants')
+    // Explicit isolated direct-call candidate only; default and group-only builds do not link RTC.
+    if (gradle.startParameter.projectProperties.get('loomCallsCandidate') == 'true') {
+        include ':call-signaling', ':rtc-direct'
+        project(':call-signaling').projectDir = file('loom-android/call-signaling')
+        project(':rtc-direct').projectDir = file('loom-android/rtc-direct')
+    }
+} else if (gradle.startParameter.projectProperties.get('loomGroupsCandidate') == 'true' || gradle.startParameter.projectProperties.get('loomCallsCandidate') == 'true') {
+    throw new GradleException('Loom candidates require loomNative; never link into Telegram variants')
 }

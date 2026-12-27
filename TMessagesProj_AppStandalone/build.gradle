@@ -2,6 +2,9 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 def loomNative = providers.gradleProperty('loomNative').map { it == 'true' }.orElse(false).get()
 def loomGroupsCandidate = providers.gradleProperty('loomGroupsCandidate').map { it == 'true' }.orElse(false).get()
+def loomCallsCandidate = providers.gradleProperty('loomCallsCandidate').map { it == 'true' }.orElse(false).get()
+if (loomCallsCandidate && !loomNative) throw new GradleException('loomCallsCandidate requires loomNative')
+if (loomCallsCandidate && gradle.startParameter.taskNames.any { def name = it.tokenize(':').last().toLowerCase(); name.contains('release') || name.contains('standalone') || name.contains('publish') }) throw new GradleException('Isolated call candidate is not a release or publish variant')
 if (loomGroupsCandidate && !loomNative) throw new GradleException('loomGroupsCandidate requires loomNative')
 if (loomGroupsCandidate && gradle.startParameter.taskNames.any { def name = it.tokenize(':').last().toLowerCase(); name.contains('release') || name.contains('standalone') }) throw new GradleException('Isolated group candidate is not a release variant')
 def loomEmulatorOnly = providers.gradleProperty('loomEmulatorOnly').map { it == 'true' }.orElse(false).get()
@@ -27,6 +30,7 @@ dependencies {
     if (loomNative) {
         implementation project(':session-core')
         if (loomGroupsCandidate) implementation project(':group-session')
+        if (loomCallsCandidate) implementation project(':rtc-direct')
         androidTestImplementation 'androidx.test.ext:junit:1.2.1'
         androidTestImplementation 'androidx.test:runner:1.6.2'
         androidTestImplementation 'androidx.test:core:1.6.1'
@@ -94,6 +98,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             if (loomGroupsCandidate) keepDebugSymbols += ['**/libloom_mls.so', '**/libloom_mls_jni.so']
+            if (loomCallsCandidate) keepDebugSymbols += ['**/liblkjingle_peerconnection_so.so']
         }
     }
 
@@ -102,8 +107,8 @@ android {
             debuggable true
             jniDebuggable true
             signingConfig signingConfigs.debug
-            applicationIdSuffix = loomNative ? ".telegrampreview" : ".web"
-            if (loomNative) versionNameSuffix "-telegram-preview"
+            applicationIdSuffix = loomCallsCandidate ? ".callscandidate" : (loomNative ? ".telegrampreview" : ".web")
+            if (loomNative) versionNameSuffix (loomCallsCandidate ? "-telegram-calls-candidate" : "-telegram-preview")
             minifyEnabled false
             multiDexEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
@@ -125,10 +130,10 @@ android {
 
     if (loomNative) {
         sourceSets.main.manifest.srcFile 'src/loom/AndroidManifest.xml'
-        sourceSets.main.java.setSrcDirs(loomGroupsCandidate ? ['src/loom/java', 'src/loomGroups/java'] : ['src/loom/java'])
+        sourceSets.main.java.setSrcDirs(['src/loom/java'] + (loomGroupsCandidate ? ['src/loomGroups/java'] : []) + (loomCallsCandidate ? ['src/loomCalls/java'] : []))
         sourceSets.main.res.setSrcDirs(['src/loom/res', '../loom-android/app/src/main/res'])
-        sourceSets.androidTest.java.setSrcDirs(loomGroupsCandidate ? ['src/loomAndroidTest/java','src/loomGroupsAndroidTest/java'] : ['src/loomAndroidTest/java'])
-        sourceSets.androidTest.assets.setSrcDirs(['src/loomAndroidTest/assets'])
+        sourceSets.androidTest.java.setSrcDirs(['src/loomAndroidTest/java'] + (loomGroupsCandidate ? ['src/loomGroupsAndroidTest/java'] : []) + (loomCallsCandidate ? ['src/loomCallsAndroidTest/java'] : []))
+        sourceSets.androidTest.assets.setSrcDirs(['src/loomAndroidTest/assets'] + (loomCallsCandidate ? ['src/loomCallsAndroidTest/assets'] : []))
     } else {
         sourceSets.debug.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
         sourceSets.standalone.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
@@ -176,6 +181,15 @@ android {
 
     lint {
         checkReleaseBuilds = false
+    }
+}
+
+// A generic assemble/build cannot accidentally materialize a release candidate.
+if (loomCallsCandidate) {
+    androidComponents {
+        beforeVariants(selector().all()) { variantBuilder ->
+            if (variantBuilder.buildType != 'debug') variantBuilder.enable = false
+        }
     }
 }
 

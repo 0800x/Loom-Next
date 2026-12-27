@@ -1,0 +1,66 @@
+name: Loom Next isolated BLE CoC bearer
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/dtn-ble/**'
+      - 'loom-android/dtn-ble-harness/**'
+      - 'loom-android/dtn-aware/**'
+      - '.github/workflows/loom-next-dtn-ble.yml'
+permissions:
+  contents: read
+jobs:
+  ble-fixture:
+    name: Actual Android BLE capability and raw-stream fixtures (not hardware radio)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact SDK and JVM service-data/stream deadline tests
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          ./gradlew -p loom-android/dtn-ble-harness :dtn-aware:testDebugUnitTest :dtn-ble:testDebugUnitTest :dtn-ble:compileDebugAndroidTestJavaWithJavac --no-daemon --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual Android BLE capability and no implicit radio activity
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            ./gradlew -p loom-android/dtn-ble-harness :dtn-ble:connectedDebugAndroidTest --no-daemon --stacktrace
+      - name: Exact actual Android test required
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path('loom-android/dtn-ble/build/outputs/androidTest-results/connected')
+          cases=[c for p in root.rglob('*.xml') for c in ET.parse(p).iter('testcase') if c.get('classname')=='io.loom.next.dtn.radio.BleCapabilityInstrumentedTest']
+          assert len(cases)==1 and cases[0].get('name')=='actualAndroidBleCapabilityWithoutImplicitRadio'
+          assert all(cases[0].find(x) is None for x in ('failure','error','skipped'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-ble-fixture-junit-${{ github.sha }}
+          path: |
+            loom-android/dtn-aware/build/test-results/testDebugUnitTest/TEST-*.xml
+            loom-android/dtn-ble/build/test-results/testDebugUnitTest/TEST-*.xml
+            loom-android/dtn-ble/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7

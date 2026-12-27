@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_call_network_review">Review call network</string>
+    <string name="loom_call_network_explanation">This verified Loom node supplied the following media endpoints. Approve only if you trust every address. No microphone or speaker is activated by this review.</string>
+    <string name="loom_call_no_ice">No STUN or TURN endpoints are configured. Direct local connectivity may still work.</string>
+    <string name="loom_call_network_approve">Approve call endpoints</string>
+    <string name="loom_call_network_setting">Call network</string>
+    <string name="loom_call_network_enabled">Approved for this verified node and session</string>
+    <string name="loom_call_network_disabled">Review and approve to enable calls</string>
+    <string name="loom_call_untrusted">The peer or device could not be verified.</string>
+    <string name="loom_call_multiple_devices">This call requires exactly one verified active device on each side.</string>
+    <string name="loom_call_ice_changed">The signed call endpoints changed or are not approved. Review them again.</string>
+    <string name="loom_call_video_unavailable">Video is not available in this call variant.</string>
+    <string name="loom_call_timeout">The call timed out.</string>
+    <string name="loom_call_cleanup">The native call has not fully stopped. Account changes are blocked until cleanup completes.</string>
+    <string name="loom_call_declined">Call declined.</string>
+    <string name="loom_call_busy">The peer or your device is busy.</string>
+    <string name="loom_call_remote_ended">The peer ended the call.</string>
+    <string name="loom_call_failed">The verified call could not be completed.</string>
+    <string name="loom_call_mic_ready">Microphone available. Tap the microphone again to enable it.</string>
+</resources>

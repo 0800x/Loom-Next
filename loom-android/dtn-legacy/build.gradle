@@ -1,0 +1,16 @@
+plugins { id 'com.android.library' }
+android {
+    namespace 'io.loom.next.dtn.legacy'
+    compileSdk 36
+    defaultConfig { minSdk 24 }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError true }
+}
+dependencies {
+    api project(':dtn-core')
+    api project(':session-core')
+    implementation project(':device-auth')
+    implementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+}

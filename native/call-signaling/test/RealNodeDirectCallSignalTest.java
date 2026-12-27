@@ -54,7 +54,12 @@ public class RealNodeDirectCallSignalTest {
         TrustManagerFactory managers=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());managers.init(trust);
         SSLContext ssl=SSLContext.getInstance("TLS");ssl.init(null,managers.getTrustManagers(),null);
         SSLContext previous=SSLContext.getDefault();SSLSocketFactory previousHttps=HttpsURLConnection.getDefaultSSLSocketFactory();
-        SSLContext.setDefault(ssl);HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
+        // Deliberately separate TLS defaults: the original Node CA is installed
+        // only in the HTTPS factory, as Android instrumentation may have a
+        // different generic SSLSocketFactory cached by the runtime. WSS must
+        // use the same verified HTTPS trust rather than the generic default.
+        SSLContext ordinary=SSLContext.getInstance("TLS");ordinary.init(null,null,null);
+        SSLContext.setDefault(ordinary);HttpsURLConnection.setDefaultSSLSocketFactory(ssl.getSocketFactory());
         try{
             JSONObject raw=new JSONObject(NodeTransport.fetchDiscovery(ORIGIN));
             DiscoveryVerifier.Verified node=DiscoveryVerifier.verify(ORIGIN,raw.getString("endpoint"),raw.getString("protocol"),
@@ -67,7 +72,7 @@ public class RealNodeDirectCallSignalTest {
                 public void onClose(int c,String r,boolean remote){}
                 public void onError(Exception e){}
             };
-            unauth.setDaemon(true);
+            unauth.setSocketFactory(HttpsURLConnection.getDefaultSSLSocketFactory());unauth.setDaemon(true);
             try{assertFalse(unauth.connectBlocking(5,java.util.concurrent.TimeUnit.SECONDS));}
             finally{unauth.closeConnection(1000,"closed");}
             AccountApi accounts=new AccountApi(node,node.nodeId);Person alice=new Person(accounts,"callalice"),bob=new Person(accounts,"callbob");

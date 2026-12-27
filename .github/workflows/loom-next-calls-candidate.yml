@@ -1,0 +1,124 @@
+name: Loom Next genuine isolated audio call candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/loom-next-calls-candidate.yml'
+      - 'settings.gradle'
+      - 'TMessagesProj_AppStandalone/build.gradle'
+      - 'TMessagesProj_AppStandalone/src/loom/**'
+      - 'TMessagesProj_AppStandalone/src/loomCalls/**'
+      - 'TMessagesProj_AppStandalone/src/loomCallsAndroidTest/**'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/VoIPFragment.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Components/voip/**'
+      - 'loom-android/rtc-direct/**'
+      - 'loom-android/call-signaling/**'
+      - 'loom-android/session-core/**'
+      - 'scripts/verify-call-candidate-apk.py'
+      - 'scripts/verify-call-ui-instrumentation.py'
+      - 'scripts/telegram-call-candidate-device-stage.sh'
+      - 'scripts/with-staging-call-node.sh'
+permissions:
+  contents: read
+jobs:
+  genuine-call-candidate:
+    name: Actual genuine Telegram audio call UI on original Node (internal only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          path: .staging-call-node
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Create runner-local ephemeral Android debug signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/loom-call-candidate-signing"
+          debug_key="$RUNNER_TEMP/loom-call-candidate-signing/loom-debug.keystore"
+          test ! -e "$debug_key"
+          keytool -genkeypair -storetype JKS -keystore "$debug_key" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$debug_key"
+          echo "LOOM_PREVIEW_DEBUG_KEYSTORE=$debug_key" >> "$GITHUB_ENV"
+      - name: Install exact Android SDK and NDK
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install pinned original disposable Node
+        run: npm ci --prefix .staging-call-node/services/loom_server
+      - name: Candidate manifest and genuine Java compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p call-evidence
+          ./gradlew -PloomNative=true -PloomCallsCandidate=true -PloomEmulatorOnly=true :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee call-evidence/manifest.log
+          ./gradlew -PloomNative=true -PloomCallsCandidate=true -PloomEmulatorOnly=true :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee call-evidence/javac.log
+      - name: Assemble actual internal candidate and verify exact relocated RTC
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PloomNative=true -PloomCallsCandidate=true -PloomEmulatorOnly=true :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee call-evidence/build.log
+          mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
+          mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)
+          [[ "${#apks[@]}" -eq 1 && "${#tests[@]}" -eq 1 ]]
+          cp "${apks[0]}" call-evidence/candidate.apk
+          cp "${tests[0]}" call-evidence/candidate-test.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs call-evidence/candidate.apk > call-evidence/apk-signature.txt
+          "$tools/zipalign" -c -P 16 4 call-evidence/candidate.apk
+          "$tools/aapt" dump badging call-evidence/candidate.apk > call-evidence/apk-badging.txt
+          baseline="$(mktemp)"
+          trap 'rm -f -- "$baseline"' EXIT
+          curl --silent --show-error --fail --retry 3 https://raw.githubusercontent.com/0800x/Loom-Next/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java -o "$baseline"
+          python3 scripts/verify-telegram-apk.py --apk call-evidence/candidate.apk --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt "$tools/aapt" --baseline-buildvars "$baseline" --package io.loom.next.callscandidate --version 0.0.1-alpha-telegram-calls-candidate --evidence call-evidence/structure.json
+          mapfile -t aars < <(find "$HOME/.gradle/caches/modules-2/files-2.1/io.github.webrtc-sdk/android-prefixed/150.7871.10" -name '*.aar' -type f)
+          [[ "${#aars[@]}" -eq 1 ]]
+          python3 scripts/verify-call-candidate-apk.py --mode candidate --apk call-evidence/candidate.apk --aar "${aars[0]}" --abi x86_64
+          (cd call-evidence && sha256sum candidate.apk candidate-test.apk > SHA256SUMS)
+      - name: Allow KVM on disposable runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Genuine call button, ICE approval, original window and actual audio transport
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim
+          script: bash scripts/with-staging-call-node.sh .staging-call-node bash scripts/telegram-call-candidate-device-stage.sh call-evidence/candidate.apk call-evidence/candidate-test.apk call-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-call-ui-evidence-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            call-evidence/*.json
+            call-evidence/*.txt
+            call-evidence/*.log
+            call-evidence/SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove runner-local ephemeral debug signer
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${LOOM_PREVIEW_DEBUG_KEYSTORE:-}" && "$LOOM_PREVIEW_DEBUG_KEYSTORE" == "$RUNNER_TEMP/loom-call-candidate-signing/loom-debug.keystore" ]]; then rm -f -- "$LOOM_PREVIEW_DEBUG_KEYSTORE"; fi

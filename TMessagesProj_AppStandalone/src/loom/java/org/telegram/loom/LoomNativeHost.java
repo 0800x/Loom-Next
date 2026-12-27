@@ -51,6 +51,7 @@ import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.GroupCreateActivity;
 import org.telegram.ui.GroupCreateFinalActivity;
+import org.telegram.ui.VoIPFragment;
 import org.telegram.ui.Adapters.DrawerLayoutAdapter;
 import org.telegram.ui.Components.RecyclerListView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -65,7 +66,7 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, ProfileActivity.LoomGroupSource, LoomGroupFacade.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, ProfileActivity.LoomGroupSource, LoomGroupFacade.Port, LoomCallFacade.Port, VoIPFragment.LoomCallSource {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final ActionBarLayout layout;
@@ -92,6 +93,12 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private AccountEnrollment enrollment;
     private LoomMessengerCoordinator coordinator;
     private LoomGroupFacade groups;
+    private LoomCallFacade calls;
+    private boolean directCallAllowed,callNeedsReview;
+    private long pendingIceToken,awaitingCallMicGeneration;
+    private String pendingCallConversation;
+    private org.telegram.ui.ActionBar.AlertDialog callNetworkDialog;
+    private static final int CALL_MICROPHONE_PERMISSION_REQUEST=7405;
     private GroupCreateActivity groupSelector;private GroupCreateFinalActivity groupFinal;
     private ProfileActivity groupProfile;private String groupProfileId,addingMemberGroup;
     private boolean groupProfileNeedsReopen,pendingGroupMemberAdd;
@@ -165,6 +172,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
+        closeCallCapability();directCallAllowed=false;
         voiceDraft.cancelCurrent();awaitingVoicePermission=null;
         if(groups!=null){groups.close();groups=null;}groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupSelector=null;groupFinal=null;groupProfile=null;groupProfileId=null;addingMemberGroup=null;groupProfileNeedsReopen=false;pendingGroupMemberAdd=false;if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}pendingGroupDeviceToken=null;pendingGroupTitle=null;pendingGroupId=null;
         if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;peerProfile=null;
@@ -354,7 +362,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         dialogs=DialogsActivity.forLoom(this);
         coordinator=new LoomMessengerCoordinator(activity,node,pins.getString(node.authority,null),enrollment,this::showLogin,this);
         try{groups=LoomGroupFacade.openIfPackaged(activity,node,pins.getString(node.authority,null),enrollment,this);}catch(IllegalStateException unavailable){groups=null;}
-        replace(dialogs);login=null;buildDrawer();if(foreground){coordinator.start();if(groups!=null)groups.start();}
+        try{calls=LoomCallFacade.openIfPackaged(activity,node,pins.getString(node.authority,null),enrollment,this);}catch(IllegalStateException unavailable){calls=null;}
+        replace(dialogs);login=null;buildDrawer();if(foreground){coordinator.start();if(groups!=null)groups.start();if(calls!=null)calls.foreground();}
     }
     @Override public CharSequence title(){return text(R.string.loom_welcome);}
     @Override public CharSequence status(){return listStatus;}
@@ -409,12 +418,15 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public String displayName(){return accountDisplayName;}
     @Override public String address(){return accountAddress;}
+    @Override public boolean supportsCallNetwork(){return calls!=null;}
+    @Override public CharSequence actionSubtitle(SettingsActivity.LoomSettingsAction action){if(action==SettingsActivity.LoomSettingsAction.CALL_NETWORK&&calls!=null)return activity.getString(calls.approved()&&!callNeedsReview?io.loom.next.session.core.R.string.loom_call_network_enabled:io.loom.next.session.core.R.string.loom_call_network_disabled);return null;}
     @Override public CharSequence actionTitle(SettingsActivity.LoomSettingsAction action){
         switch(action){
             case EDIT_DISPLAY_NAME:return activity.getString(io.loom.next.session.core.R.string.loom_profile_edit_name);
             case BACKUP_RECOVERY:return text(R.string.loom_native_backup_title);
             case IDENTITY_FINGERPRINT:return text(R.string.loom_chat_own_identity);
             case RECOVER_SESSION:return text(R.string.loom_chat_recover_session);
+            case CALL_NETWORK:return activity.getString(io.loom.next.session.core.R.string.loom_call_network_setting);
             case SIGN_OUT:return text(R.string.loom_msg_sign_out);
             default:throw new IllegalArgumentException("Unsupported Loom setting");
         }
@@ -426,6 +438,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             case BACKUP_RECOVERY:revealBackup();break;
             case IDENTITY_FINGERPRINT:coordinator.showOwnIdentity();break;
             case RECOVER_SESSION:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.recoverSession();});break;
+            case CALL_NETWORK:if(calls!=null&&foreground&&pendingIceToken==0){calls.foreground();pendingCallConversation=null;pendingIceToken=calls.inspectIce();}break;
             case SIGN_OUT:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.signOut();});break;
         }
     }
@@ -503,7 +516,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(isGroup(id)){openGroupChat(id,title);return;}
         if(groups!=null)groups.closeConversation();
         if(chat!=null&&id.equals(chat.loomConversationId())){coordinator.openChat(id);return;}
-        if(!fileBusy||photoPreparing)clearFileSelection();latestAttachments.clear();fileAllowed=false;
+        if(!fileBusy||photoPreparing)clearFileSelection();latestAttachments.clear();fileAllowed=false;directCallAllowed=false;
         ChatActivity next=ChatActivity.forLoom(id,title,this);
         chat=next;
         if(!layout.presentFragment(next,contacts!=null,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
@@ -533,7 +546,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(!isGroup(conversationId)&&screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
     }
-    @Override public void closed(ChatActivity screen,String id){if(screen==chat){if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
+    @Override public void closed(ChatActivity screen,String id){if(screen==chat){directCallAllowed=false;if(isGroup(id)&&groups!=null){groupNeedsReopen=false;groups.closeConversation();groups.refreshCatalogue();}voiceDraft.cancel(id);awaitingVoicePermission=null;if(coordinator!=null)coordinator.stopVoicePlayback();chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy||photoPreparing)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
     @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
         return !isGroup(conversation)&&coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
     }
@@ -578,6 +591,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         voiceDraft.start(conversation,locked);
     }
     @Override public void permissionResult(int requestCode,String[] permissions,int[] grantResults){
+        if(requestCode==CALL_MICROPHONE_PERMISSION_REQUEST){long generation=awaitingCallMicGeneration;awaitingCallMicGeneration=0;if(generation>0){finishCallAction(generation);android.widget.Toast.makeText(activity,voiceLabel(activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED?io.loom.next.session.core.R.string.loom_call_mic_ready:io.loom.next.session.core.R.string.loom_voice_permission_denied),android.widget.Toast.LENGTH_SHORT).show();}return;}
         if(requestCode!=VOICE_PERMISSION_REQUEST)return;
         String conversation=awaitingVoicePermission;awaitingVoicePermission=null;
         if(destroyed||conversation==null||chat==null||!conversation.equals(chat.loomConversationId()))return;
@@ -700,6 +714,124 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!accepted)clearFileSelection();
     }
 
+
+    @Override public boolean supportsCalls(ChatActivity screen,String id){
+        return calls!=null&&foreground&&directCallAllowed&&screen==chat&&id!=null&&!isGroup(id)&&id.equals(screen.loomConversationId());
+    }
+    @Override public void requestCall(ChatActivity screen,String id){
+        if(!supportsCalls(screen,id)||pendingIceToken!=0)return;
+        voiceDraft.cancelAndThen(()->{if(!supportsCalls(screen,id))return;if(coordinator!=null)coordinator.stopVoicePlayback();
+            calls.foreground();if(calls.approved()&&!callNeedsReview)calls.startOutgoing(id,false);
+            else {pendingCallConversation=id;pendingIceToken=calls.inspectIce();}
+        });
+    }
+    @Override public void iceReview(long token,LoomCallFacade.IceReview review,LoomCallFacade.Failure failure){
+        if(destroyed||!foreground||calls==null||token!=pendingIceToken)return;
+        if(review==null){pendingIceToken=0;pendingCallConversation=null;showCallNotice(failure);return;}
+        if(!review.authority.equals(node.authority)||!review.nodeId.equals(node.nodeId)){calls.cancelIce(token);pendingIceToken=0;pendingCallConversation=null;showCallNotice(LoomCallFacade.Failure.AUTHORIZATION);return;}
+        StringBuilder message=new StringBuilder(activity.getString(io.loom.next.session.core.R.string.loom_call_network_explanation)).append("\n\n").append(review.authority).append("\n");
+        if(review.urls.isEmpty())message.append(activity.getString(io.loom.next.session.core.R.string.loom_call_no_ice));
+        else for(String url:review.urls)message.append("\n").append(url);
+        final boolean[] submitted={false};
+        org.telegram.ui.ActionBar.AlertDialog.Builder builder=new org.telegram.ui.ActionBar.AlertDialog.Builder(activity);
+        builder.setTitle(activity.getString(io.loom.next.session.core.R.string.loom_call_network_review));builder.setMessage(message);
+        builder.setNegativeButton(activity.getString(org.telegram.messenger.R.string.Cancel),null);
+        builder.setPositiveButton(activity.getString(io.loom.next.session.core.R.string.loom_call_network_approve),(d,w)->{
+            if(calls==null||!foreground||pendingIceToken!=token)return;
+            submitted[0]=true;calls.approveIce(token,review.urls);
+        });
+        org.telegram.ui.ActionBar.AlertDialog dialog=builder.create();callNetworkDialog=dialog;
+        dialog.setOnDismissListener(d->{if(callNetworkDialog==dialog)callNetworkDialog=null;if(!submitted[0]&&calls!=null&&pendingIceToken==token){calls.cancelIce(token);pendingIceToken=0;pendingCallConversation=null;}});
+        dialog.show();if(!dialog.isShowing()&&callNetworkDialog==dialog){callNetworkDialog=null;calls.cancelIce(token);pendingIceToken=0;pendingCallConversation=null;}
+    }
+    @Override public void iceApproval(long token,boolean accepted,LoomCallFacade.Failure failure){
+        if(destroyed||calls==null||token!=pendingIceToken)return;
+        String id=pendingCallConversation;pendingIceToken=0;pendingCallConversation=null;
+        if(!accepted){showCallNotice(failure);return;}
+        callNeedsReview=false;if(settings!=null)settings.refreshLoomSettings();
+        if(foreground&&chat!=null&&id!=null&&supportsCalls(chat,id))calls.startOutgoing(id,false);
+    }
+    private CharSequence callFailureLabel(LoomCallFacade.Failure failure){
+        int res;
+        switch(failure){
+            case NONE:return "";
+            case UNTRUSTED_PEER:res=io.loom.next.session.core.R.string.loom_call_untrusted;break;
+            case MULTIPLE_DEVICES:res=io.loom.next.session.core.R.string.loom_call_multiple_devices;break;
+            case ICE_NOT_APPROVED:res=io.loom.next.session.core.R.string.loom_call_ice_changed;break;
+            case UNSUPPORTED_VIDEO:res=io.loom.next.session.core.R.string.loom_call_video_unavailable;break;
+            case TIMEOUT:res=io.loom.next.session.core.R.string.loom_call_timeout;break;
+            case MEDIA_PERMISSION:res=io.loom.next.session.core.R.string.loom_voice_permission_denied;break;
+            case CLEANUP_INCOMPLETE:res=io.loom.next.session.core.R.string.loom_call_cleanup;break;
+            case DECLINED:res=io.loom.next.session.core.R.string.loom_call_declined;break;
+            case BUSY:res=io.loom.next.session.core.R.string.loom_call_busy;break;
+            case REMOTE_ENDED:res=io.loom.next.session.core.R.string.loom_call_remote_ended;break;
+            default:res=io.loom.next.session.core.R.string.loom_call_failed;break;
+        }
+        return activity.getString(res);
+    }
+    private void showCallNotice(LoomCallFacade.Failure failure){
+        if(failure==LoomCallFacade.Failure.ICE_NOT_APPROVED)callNeedsReview=true;
+        CharSequence label=callFailureLabel(failure);
+        if(!destroyed&&foreground&&label.length()>0)android.widget.Toast.makeText(activity,label,android.widget.Toast.LENGTH_LONG).show();
+    }
+    @Override public void callUnavailable(LoomCallFacade.Failure failure){showCallNotice(failure);}
+    @Override public void callSnapshot(LoomCallFacade.Snapshot snap){
+        if(destroyed||!foreground||calls==null||snap==null)return;
+        if(snap.failure==LoomCallFacade.Failure.ICE_NOT_APPROVED)callNeedsReview=true;
+        VoIPFragment active=VoIPFragment.getLoomInstance();
+        if(snap.phase==LoomCallFacade.Phase.IDLE){if(active!=null)VoIPFragment.dismissLoom();return;}
+        if(snap.generation<=0||snap.peerAddress==null||snap.peerAddress.isEmpty()||snap.conversationId==null){showCallNotice(snap.failure);return;}
+        if(active!=null&&active.getLoomCallSnapshot()!=null&&active.getLoomCallSnapshot().generation!=snap.generation){VoIPFragment.dismissLoom();active=null;}
+        // Actual backend state only. Starting/answering never implies connected,
+        // media consent or verified DTLS. No speaker/video controls in audio slice.
+        VoIPFragment.LoomCallSnapshot projected=new VoIPFragment.LoomCallSnapshot(snap.generation,snap.conversationId,snap.peerAddress,snap.displayName,snap.incoming,snap.video,VoIPFragment.LoomCallPhase.valueOf(snap.phase.name()),snap.microphone,snap.camera,snap.playout,snap.microphoneAvailable,snap.cameraAvailable,snap.playoutAvailable,false,false,snap.verificationDigits,snap.verificationEmoji,snap.connectedAtMillis,callFailureLabel(snap.failure));
+        if(active==null){voiceDraft.cancelCurrent();if(coordinator!=null)coordinator.stopVoicePlayback();active=VoIPFragment.showLoom(activity,projected,this);if(active==null&&snap.phase!=LoomCallFacade.Phase.ENDED&&snap.phase!=LoomCallFacade.Phase.FAILED)calls.end(snap.generation);}
+        else active.updateLoomCall(projected);
+    }
+    private boolean exactCall(long generation){
+        LoomCallFacade.Snapshot s=calls==null?null:calls.snapshot();return s!=null&&s.generation==generation&&foreground&&!destroyed;
+    }
+    private void finishCallAction(long generation){VoIPFragment active=VoIPFragment.getLoomInstance();if(active!=null)active.finishLoomAction(generation);}
+    @Override public void answer(long generation){if(exactCall(generation))calls.accept(generation);}
+    @Override public void decline(long generation){if(exactCall(generation))calls.reject(generation);}
+    @Override public void end(long generation){if(exactCall(generation))calls.end(generation);}
+    @Override public void setMicrophone(long generation,boolean enabled){
+        if(!exactCall(generation)){finishCallAction(generation);return;}
+        if(enabled&&activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            awaitingCallMicGeneration=generation;finishCallAction(generation);
+            // Do not keep microphone or playout active during OS permission UI.
+            calls.setMicrophone(generation,false);calls.setPlayout(generation,false);
+            activity.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},CALL_MICROPHONE_PERMISSION_REQUEST);return;
+        }
+        calls.setMicrophone(generation,enabled);
+    }
+    @Override public void setCamera(long generation,boolean enabled){if(exactCall(generation)&&!enabled)calls.setCamera(generation,false);else finishCallAction(generation);}
+    @Override public void setPlayout(long generation,boolean enabled){if(exactCall(generation))calls.setPlayout(generation,enabled);else finishCallAction(generation);}
+    @Override public void setSpeaker(long generation,boolean enabled){finishCallAction(generation);}
+    @Override public void closed(long generation){
+        LoomCallFacade.Snapshot snap=calls==null?null:calls.snapshot();
+        if(snap!=null&&snap.generation==generation&&snap.phase!=LoomCallFacade.Phase.ENDED&&snap.phase!=LoomCallFacade.Phase.FAILED&&snap.phase!=LoomCallFacade.Phase.IDLE&&snap.phase!=LoomCallFacade.Phase.ENDING)calls.end(generation);
+    }
+    private void pauseCallCapability(){
+        if(callNetworkDialog!=null){callNetworkDialog.dismiss();callNetworkDialog=null;}
+        pendingIceToken=0;pendingCallConversation=null;
+        if(calls!=null){calls.stopAndDrain();if(VoIPFragment.getLoomInstance()!=null)VoIPFragment.dismissLoom();}
+    }
+    private void closeCallCapability(){
+        pauseCallCapability();if(calls!=null){calls.close();calls=null;}callNeedsReview=false;awaitingCallMicGeneration=0;
+    }
+    @Override public void beforeEnrollmentChange(Runnable ready){
+        voiceDraft.cancelAndThen(()->{
+            LoomCallFacade facade=calls;
+            if(facade==null){ready.run();return;}
+            facade.stopAndDrain().whenComplete((unused,error)->activity.runOnUiThread(()->{
+                if(destroyed||calls!=facade)return;
+                if(error!=null){showCallNotice(LoomCallFacade.Failure.CLEANUP_INCOMPLETE);return;}
+                if(VoIPFragment.getLoomInstance()!=null)VoIPFragment.dismissLoom();
+                ready.run();
+            }));
+        });
+    }
     private static boolean isGroup(String id){return id!=null&&id.startsWith("mls:");}
     private String groupTitle(String id){
         LoomGroupFacade.Row row=groupRows.get(id);
@@ -759,7 +891,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void conversation(String id,List<LoomGroupFacade.Message> messages,boolean canSend,LoomGroupFacade.Status status){
         if(destroyed||groups==null||!foreground||chat==null||!id.equals(chat.loomConversationId())||!isGroup(id))return;
-        fileAllowed=false;latestAttachments.clear();
+        fileAllowed=false;directCallAllowed=false;latestAttachments.clear();
         ArrayList<ChatActivity.LoomMessageRow> rows=new ArrayList<>();long incoming=0;
         for(LoomGroupFacade.Message m:messages){
             ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.delivery.name()):ChatActivity.LoomDeliveryState.NONE;
@@ -951,7 +1083,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void showConversation(String id,CharSequence title,List<LoomMessengerCoordinator.MessageRow> messages,boolean loading,CharSequence error,boolean canSend){
         if(chat==null||!id.equals(chat.loomConversationId()))return;
-        fileAllowed=canSend&&coordinator!=null&&coordinator.attachmentsAllowed();
+        fileAllowed=canSend&&coordinator!=null&&coordinator.attachmentsAllowed();directCallAllowed=canSend&&!isGroup(id)&&coordinator!=null;
         if(!fileAllowed)voiceDraft.cancel(id);
         List<ChatActivity.LoomMessageRow> rows=null;
         if(messages!=null){rows=new ArrayList<>();latestAttachments.clear();for(LoomMessengerCoordinator.MessageRow m:messages){
@@ -982,10 +1114,10 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
-    @Override public void resume(){foreground=true;if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
-    @Override public void pause(){foreground=false;voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){destroyed=true;foreground=false;if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
-    @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
+    @Override public void resume(){foreground=true;if(calls!=null)calls.foreground();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null)coordinator.start();if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void pause(){foreground=false;pauseCallCapability();voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
+    @Override public void destroy(){destroyed=true;foreground=false;closeCallCapability();if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();wipeAllPasswords();layout.removeAllFragments();}
+    @Override public boolean back(){VoIPFragment active=calls==null?null:VoIPFragment.getLoomInstance();if(active!=null&&calls!=null){VoIPFragment.LoomCallSnapshot snap=active.getLoomCallSnapshot();if(snap!=null){if(snap.phase==VoIPFragment.LoomCallPhase.INCOMING)calls.reject(snap.generation);else calls.end(snap.generation);return true;}}if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 
 }

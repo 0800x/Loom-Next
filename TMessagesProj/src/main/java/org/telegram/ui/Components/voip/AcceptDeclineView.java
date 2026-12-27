@@ -87,17 +87,32 @@ public class AcceptDeclineView extends View {
 
     private boolean isVideo;// = true;
     private RLottieDrawable acceptVoiceDrawable;
+    private final boolean loomPresentation;
     private Drawable acceptVideoDrawable;
     private final ImageWithWavesView.AvatarWavesDrawable avatarWavesDrawable;
     private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public AcceptDeclineView(@NonNull Context context) {
+        this(context, false, false);
+    }
+
+    /** Same original incoming control, gestures/accessibility/green-red geometry, no RLottie JNI. */
+    public static AcceptDeclineView forLoom(Context context, boolean video) {
+        return new AcceptDeclineView(context, true, video);
+    }
+
+    private AcceptDeclineView(@NonNull Context context, boolean loomPresentation, boolean video) {
         super(context);
-        avatarWavesDrawable = new ImageWithWavesView.AvatarWavesDrawable(dp(45), dp(50), dp(8), 4);
-        avatarWavesDrawable.muteToStatic = true;
-        avatarWavesDrawable.muteToStaticProgress = 0f;
-        avatarWavesDrawable.wavesEnter = 0;
-        avatarWavesDrawable.setAmplitude(0);
+        this.loomPresentation = loomPresentation;
+        isVideo = video;
+        if (loomPresentation) avatarWavesDrawable = null;
+        else {
+            avatarWavesDrawable = new ImageWithWavesView.AvatarWavesDrawable(dp(45), dp(50), dp(8), 4);
+            avatarWavesDrawable.muteToStatic = true;
+            avatarWavesDrawable.muteToStaticProgress = 0f;
+            avatarWavesDrawable.wavesEnter = 0;
+            avatarWavesDrawable.setAmplitude(0);
+        }
 
         maskPaint.setColor(Color.BLACK);
         maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
@@ -129,10 +144,12 @@ public class AcceptDeclineView extends View {
         callDrawable = ContextCompat.getDrawable(context, R.drawable.calls_decline).mutate();
         cancelDrawable = ContextCompat.getDrawable(context, R.drawable.ic_close_white).mutate();
         cancelDrawable.setColorFilter(new PorterDuffColorFilter(Color.BLACK, PorterDuff.Mode.MULTIPLY));
-        acceptVoiceDrawable = new RLottieDrawable(R.raw.call_accept, dp(48), dp(48), true, null);
-        acceptVoiceDrawable.setAutoRepeat(1);
-        acceptVoiceDrawable.setCustomEndFrame(90);
-        acceptVoiceDrawable.setMasterParent(this);
+        if (!loomPresentation) {
+            acceptVoiceDrawable = new RLottieDrawable(R.raw.call_accept, dp(48), dp(48), true, null);
+            acceptVoiceDrawable.setAutoRepeat(1);
+            acceptVoiceDrawable.setCustomEndFrame(90);
+            acceptVoiceDrawable.setMasterParent(this);
+        }
         acceptVideoDrawable = ContextCompat.getDrawable(context, R.drawable.calls_video).mutate();
         acceptCirclePaint.setColor(Color.WHITE);
         acceptCirclePaint.setAlpha(20);
@@ -238,7 +255,7 @@ public class AcceptDeclineView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!retryMod) {
+        if (!retryMod && !loomPresentation) {
             if (expandSmallRadius) {
                 smallRadius += dp(2) * 0.04f;
                 if (smallRadius > dp(4)) {
@@ -310,7 +327,7 @@ public class AcceptDeclineView extends View {
         s = acceptBounce.getScale(0.1f);
         canvas.scale(s, s, acceptRect.centerX(), acceptRect.top + buttonWidth / 2f);
         canvas.translate(leftOffsetX + dp(46), 0);
-        if (!retryMod) {
+        if (!retryMod && avatarWavesDrawable != null) {
             avatarWavesDrawable.update();
             int cx = (int) (buttonWidth / 2f);
             avatarWavesDrawable.draw(canvas, cx, cx, this);
@@ -336,6 +353,12 @@ public class AcceptDeclineView extends View {
             canvas.translate((dp(48) - sz) / 2f, (dp(48) - sz) / 2f);
             acceptVideoDrawable.setBounds(0, 0, sz, sz);
             acceptVideoDrawable.draw(canvas);
+        } else if (loomPresentation) {
+            // The upstream static handset icon, rotated to its answer orientation.
+            canvas.translate(dp(10), dp(10));
+            canvas.rotate(135f, dp(14), dp(14));
+            canvas.translate(-dp(16), -dp(16));
+            callDrawable.draw(canvas);
         } else {
             acceptVoiceDrawable.draw(canvas);
         }
@@ -367,6 +390,7 @@ public class AcceptDeclineView extends View {
     private ValueAnimator callAnimator;
 
     public void setRetryMod(boolean retryMod) {
+        if (loomPresentation) { if (retryMod) throw new IllegalStateException("No implicit call retry"); return; }
         this.retryMod = retryMod;
         if (retryMod) {
             declineDrawable.setColor(Color.WHITE);
@@ -391,7 +415,7 @@ public class AcceptDeclineView extends View {
         if (callAnimator != null) {
             callAnimator.cancel();
             callAnimator = null;
-            acceptVoiceDrawable.stop();
+            if (acceptVoiceDrawable != null) acceptVoiceDrawable.stop();
         }
     }
 

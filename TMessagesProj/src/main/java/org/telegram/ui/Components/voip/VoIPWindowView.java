@@ -26,18 +26,29 @@ public class VoIPWindowView extends FrameLayout {
 
     Activity activity;
     protected boolean lockOnScreen;
+    private final boolean loomPresentation;
+    private Runnable loomCloseRequest;
 
-    private AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
+    private AnimationNotificationsLocker notificationsLocker;
 
     VelocityTracker velocityTracker;
 
     public VoIPWindowView(Activity activity, boolean enterAnimation) {
+        this(activity, enterAnimation, false);
+    }
+
+    /** Original call window, without Telegram orientation locks or account/service callbacks. */
+    protected VoIPWindowView(Activity activity, boolean enterAnimation, boolean loomPresentation) {
         super(activity);
         this.activity = activity;
+        this.loomPresentation = loomPresentation;
         setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
-        AndroidUtilities.lockOrientation(activity, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        OrientationHelper.cameraRotationDisabled = true;
+        if (!loomPresentation) {
+            notificationsLocker = new AnimationNotificationsLocker();
+            AndroidUtilities.lockOrientation(activity, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            OrientationHelper.cameraRotationDisabled = true;
+        }
         if (!enterAnimation) {
             runEnterTransition = true;
         }
@@ -58,7 +69,7 @@ public class VoIPWindowView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        return onTouchEvent(ev);
+        return !loomPresentation && onTouchEvent(ev);
     }
 
     float startX;
@@ -67,7 +78,7 @@ public class VoIPWindowView extends FrameLayout {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (lockOnScreen) {
+        if (loomPresentation || lockOnScreen) {
             return false;
         }
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -124,6 +135,7 @@ public class VoIPWindowView extends FrameLayout {
     }
 
     public void finish(long animDuration) {
+        if (loomPresentation) { if (!finished && loomCloseRequest != null) loomCloseRequest.run(); return; }
         if (!finished) {
             finished = true;
             VoIPFragment.clearInstance();
@@ -168,8 +180,13 @@ public class VoIPWindowView extends FrameLayout {
         }
     }
 
+    public void setLoomCloseRequest(Runnable request) {
+        if (!loomPresentation) throw new IllegalStateException("Loom call window only");
+        loomCloseRequest = request;
+    }
+
     public void setLockOnScreen(boolean lock) {
-        lockOnScreen = lock;
+        lockOnScreen = !loomPresentation && lock;
     }
 
     public WindowManager.LayoutParams createWindowLayoutParams() {
@@ -179,14 +196,17 @@ public class VoIPWindowView extends FrameLayout {
         windowLayoutParams.width = WindowManager.LayoutParams.MATCH_PARENT;
         windowLayoutParams.gravity = Gravity.TOP | Gravity.LEFT;
         windowLayoutParams.type = WindowManager.LayoutParams.LAST_APPLICATION_WINDOW;
-        windowLayoutParams.screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (!loomPresentation) windowLayoutParams.screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
 
         AndroidUtilities.applyEdgeToEdgeLayoutParams(windowLayoutParams);
         windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM |
-                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS |
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
+        if (loomPresentation) {
+            // Foreground call only: no lock-screen pop-over, wake-up or hidden background call.
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        } else windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         return windowLayoutParams;
@@ -208,6 +228,14 @@ public class VoIPWindowView extends FrameLayout {
     }
 
     public void finishImmediate() {
+        if (loomPresentation) {
+            finished = true; loomCloseRequest = null;
+            if (getParent() != null) {
+                WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
+                setVisibility(View.GONE); wm.removeViewImmediate(this);
+            }
+            return;
+        }
         if (getParent() != null) {
             AndroidUtilities.unlockOrientation(activity);
             WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);

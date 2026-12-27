@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -119,7 +120,12 @@ public final class DirectCallCoordinatorNodeInstrumentedTest {
                 }
                 ChatApi.Peer bOwn=bChat.resolvePeer(bob.session.address),nativePeer=bChat.resolvePeer(nativeAddress);nativePeer.requirePin(nativeIdentity,nativeKey);VerifiedDevice bobDevice=bOwn.requireDevice(bob.session.deviceId);
                 try(DirectCallSignalApi bApi=new DirectCallSignalApi(n,n.nodeId,bob.session,bobDevice,bob.sign);DirectCallSignalApi.Socket socket=bApi.connect()){
-                    coordinator=new DirectCallCoordinator(app,n,n.nodeId,enrollment,APPROVED,false,Runnable::run,s->{});assertTrue(coordinator.foreground());
+                    DirectCallIceInspection review=DirectCallIceInspection.inspect(n,n.nodeId,enrollment);
+                    assertEquals(n.nodeId,review.nodeId);assertEquals(n.authority,review.authority);assertEquals(APPROVED,new HashSet<>(review.urls));
+                    assertThrows(SecurityException.class,()->review.requireScope(bob.session));
+                    // Fixture explicitly accepts this exact loopback set; genuine
+                    // candidate separately requires the real user approval dialog.
+                    coordinator=new DirectCallCoordinator(app,n,n.nodeId,enrollment,review,false,Runnable::run,s->{});assertTrue(coordinator.foreground());
                     coordinator.startOutgoing(nativeConv,false);
                     DirectCallSignalApi.Incoming offer=awaitSignal(socket,DirectCallSignalApi.Kind.OFFER,null);DirectCallSignalApi.Binding bBind=bApi.bind(offer.conversationId,nativePeer,nativeIdentity,nativeKey);
                     try(NativeRemote remote=new NativeRemote(bApi,socket,bBind,offer.callId)){
