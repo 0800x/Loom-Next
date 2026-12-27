@@ -45,4 +45,5 @@
 <string name="loom_content_attachment">Encrypted attachment (not supported yet)</string>
 <string name="loom_content_location">Location (not supported yet)</string>
 <string name="loom_content_unsupported">Unsupported encrypted message</string>
+<string name="loom_reply_unavailable">This reply target is no longer available or verified.</string>
 </resources>

@@ -487,6 +487,478 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
 }
 
+    /** Transport-neutral host: no Telegram enrollment state, phone number, SMS, or account controllers. */
+    public enum LoomLoginLabel {
+        WELCOME, NODE_ADDRESS, CONTINUE, VERIFY_NODE, VERIFIED_NODE, USERNAME, DISPLAY_NAME, PASSWORD,
+        SIGN_IN, CREATE_ACCOUNT, EXISTING_ACCOUNT
+    }
+
+    public interface LoomLoginSource {
+        CharSequence text(LoomLoginLabel label);
+        void checkNode(String address);
+        /** Ownership of password is transferred to the host, which must wipe it in all completion paths. */
+        void credentials(String username, String display, char[] password, boolean register);
+        default boolean canReturnToNode() { return false; }
+    }
+
+    private static final int LOOM_NODE_PAGE = 0, LOOM_ACCOUNT_PAGE = 1, LOOM_ACTION_PAGE = 2;
+    private LoomLoginSource loomLoginSource;
+    private int loomLoginPage = LOOM_NODE_PAGE;
+    private boolean loomLoginBusy, loomRegister, loomLockMode, loomLockUser;
+    private String loomNodeAddress = "", loomLoginUsername = "";
+    private CharSequence loomLoginStatus = "", loomPrimaryActionTitle, loomSecondaryActionTitle;
+    private Runnable loomPrimaryAction, loomSecondaryAction;
+    private LoomLoginSlide[] loomLoginSlides;
+    private EditTextBoldCursor loomNodeField, loomUserField, loomDisplayField, loomPasswordField;
+    private OutlineTextContainerView loomDisplayOutline;
+    private TextView loomModeLink, loomSecondaryLink;
+    private SizeNotifierFrameLayout loomLoginRoot;
+    private ImageView loomLoginBack;
+    private FragmentFloatingButton loomLoginFab;
+    private TransformableLoginButtonView loomLoginArrow;
+    private ScrollView loomLoginScroll;
+    private AnimatorSet loomLoginPageAnimation;
+
+    public static LoginActivity forLoom(LoomLoginSource source) {
+        if (source == null) throw new IllegalArgumentException("Loom login source required");
+        for (LoomLoginLabel label : LoomLoginLabel.values())
+            if (TextUtils.isEmpty(source.text(label))) throw new IllegalArgumentException("Missing localized Loom login label");
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        LoginActivity login = new LoginActivity(args);
+        login.loomLoginSource = source;
+        login.loomLoginStatus = source.text(LoomLoginLabel.VERIFY_NODE);
+        return login;
+    }
+
+    private LoginActivity(Bundle args) { super(args); }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+
+    private CharSequence loomLabel(LoomLoginLabel label) {
+        return loomLoginSource == null ? "" : loomLoginSource.text(label);
+    }
+
+    private boolean loomCanGoBack() {
+        return loomLoginPage == LOOM_ACCOUNT_PAGE && !loomLoginBusy && !loomLockMode && !loomLockUser
+                && loomLoginSource != null && loomLoginSource.canReturnToNode();
+    }
+
+    private void loomClearPassword() {
+        if (loomPasswordField != null && loomPasswordField.getText() != null) loomPasswordField.getText().clear();
+    }
+
+    // Same original SlideView page contract, proportions, themed headings and outlined field geometry.
+    private final class LoomLoginSlide extends SlideView {
+        final TextView title, subtitle, status;
+        final int page;
+
+        LoomLoginSlide(Context context, int page) {
+            super(context);
+            this.page = page;
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            setSaveEnabled(false);
+            title = new TextView(context);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+            title.setTypeface(AndroidUtilities.bold());
+            title.setGravity(Gravity.CENTER);
+            title.setLineSpacing(dp(2), 1f);
+            addView(title, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 0, 32, 0));
+            subtitle = new TextView(context);
+            subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            subtitle.setGravity(Gravity.CENTER);
+            subtitle.setLineSpacing(dp(2), 1f);
+            addView(subtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 8, 32, 0));
+            if (page == LOOM_NODE_PAGE) {
+                loomNodeField = loomAddField(this, LoomLoginLabel.NODE_ADDRESS, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 24);
+                loomNodeField.setTextDirection(View.TEXT_DIRECTION_LTR);
+                loomNodeField.setText(loomNodeAddress);
+                loomNodeField.setOnEditorActionListener((v, id, key) -> {
+                    if (id == EditorInfo.IME_ACTION_DONE) { onNextPressed(null); return true; }
+                    return false;
+                });
+            } else if (page == LOOM_ACCOUNT_PAGE) {
+                loomUserField = loomAddField(this, LoomLoginLabel.USERNAME, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 24);
+                loomUserField.setTextDirection(View.TEXT_DIRECTION_LTR);
+                loomUserField.setText(loomLoginUsername);
+                loomUserField.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                        (Build.VERSION.SDK_INT >= 26 ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0));
+                loomDisplayField = loomAddField(this, LoomLoginLabel.DISPLAY_NAME, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, 8);
+                loomDisplayOutline = (OutlineTextContainerView) loomDisplayField.getParent();
+                loomDisplayField.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                        (Build.VERSION.SDK_INT >= 26 ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0));
+                loomPasswordField = loomAddField(this, LoomLoginLabel.PASSWORD, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 8);
+                loomPasswordField.setTransformationMethod(PasswordTransformationMethod.getInstance());
+                loomPasswordField.setTextDirection(View.TEXT_DIRECTION_LTR);
+                loomUserField.setOnEditorActionListener((v, id, key) -> {
+                    if (id == EditorInfo.IME_ACTION_NEXT) {
+                        (loomRegister ? loomDisplayField : loomPasswordField).requestFocus();
+                        return true;
+                    }
+                    return false;
+                });
+                loomDisplayField.setOnEditorActionListener((v, id, key) -> {
+                    if (id == EditorInfo.IME_ACTION_NEXT) { loomPasswordField.requestFocus(); return true; }
+                    return false;
+                });
+                loomPasswordField.setOnEditorActionListener((v, id, key) -> {
+                    if (id == EditorInfo.IME_ACTION_DONE) { onNextPressed(null); return true; }
+                    return false;
+                });
+                loomModeLink = loomLoginLink(context);
+                loomModeLink.setOnClickListener(v -> {
+                    if (loomLoginBusy || loomLockMode) return;
+                    loomClearPassword();
+                    loomRegister = !loomRegister;
+                    loomUpdateLoginUi();
+                });
+                addView(loomModeLink, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER_HORIZONTAL, 16, 8, 16, 0));
+            } else {
+                loomSecondaryLink = loomLoginLink(context);
+                loomSecondaryLink.setOnClickListener(v -> {
+                    if (!loomLoginBusy && loomSecondaryAction != null) loomSecondaryAction.run();
+                });
+                addView(loomSecondaryLink, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER_HORIZONTAL, 16, 16, 16, 0));
+            }
+
+            status = new TextView(context);
+            status.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            status.setGravity(Gravity.CENTER);
+            status.setLineSpacing(dp(2), 1f);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            addView(status, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 16, 24, 0));
+            updateColors();
+        }
+
+        @Override public String getHeaderName() { return title.getText().toString(); }
+        @Override public boolean needBackButton() { return loomCanGoBack(); }
+        @Override public void onNextPressed(String unused) { if (page == loomLoginPage) loomSubmitLoginPage(); }
+        @Override public void onHide() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); }
+        @Override public void onDestroyActivity() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); }
+
+        @Override public void updateColors() {
+            title.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            subtitle.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            status.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child instanceof OutlineTextContainerView) {
+                    OutlineTextContainerView outline = (OutlineTextContainerView) child;
+                    outline.updateColors();
+                    EditText field = outline.getAttachedEditText();
+                    if (field != null) field.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                    if (field instanceof EditTextBoldCursor) ((EditTextBoldCursor) field).setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated));
+                }
+            }
+        }
+    }
+
+    private TextView loomLoginLink(Context context) {
+        TextView link = new TextView(context);
+        link.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        link.setGravity(Gravity.CENTER);
+        link.setPadding(dp(16), 0, dp(16), 0);
+        link.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText4));
+        link.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        link.setFocusable(true);
+        return link;
+    }
+
+    private EditTextBoldCursor loomAddField(LoomLoginSlide slide, LoomLoginLabel label, int type, int topMargin) {
+        Context context = slide.getContext();
+        OutlineTextContainerView outline = new OutlineTextContainerView(context, getResourceProvider());
+        CharSequence title = loomLabel(label);
+        outline.setText(title.toString());
+        EditTextBoldCursor field = new EditTextBoldCursor(context);
+        // Keep the actual accessible hint, while the original outline paints its own floating title.
+        field.setHint(title);
+        field.setHintTextColor(Color.TRANSPARENT);
+        field.setInputType(type);
+        field.setSingleLine(true);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+        field.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        field.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        field.setCursorSize(dp(20));
+        field.setCursorWidth(1.5f);
+        field.setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated));
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                (Build.VERSION.SDK_INT >= 26 ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0));
+        field.setBackground(null);
+        field.setPadding(dp(16), dp(12), dp(16), dp(12));
+        field.setSaveEnabled(false);
+        field.setSaveFromParentEnabled(false);
+        if (Build.VERSION.SDK_INT >= 26) field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        if (Build.VERSION.SDK_INT >= 29) field.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        field.setOnFocusChangeListener((v, focused) -> outline.animateSelection(focused, focused || field.length() > 0));
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                outline.animateSelection(field.isFocused(), field.isFocused() || count > 0 || field.length() > 0);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        outline.attachEditText(field);
+        outline.addView(field, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
+        slide.addView(outline, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 58, 24, topMargin, 24, 8));
+        return field;
+    }
+
+    private View createLoomLoginView(Context context) {
+        // Original Telegram LoginActivity uses its own back button, a status-bar-aware SizeNotifier
+        // root, SlideView container and a floating transformed arrow. No original phone/SMS views created.
+        if (actionBar != null) actionBar.setAddToContainer(false);
+        loomLoginRoot = new SizeNotifierFrameLayout(context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (loomLoginScroll == null || loomLoginBack == null) { super.onMeasure(widthSpec, heightSpec); return; }
+                int topInset = AndroidUtilities.statusBarHeight;
+                FrameLayout.LayoutParams scrollParams = (FrameLayout.LayoutParams) loomLoginScroll.getLayoutParams();
+                scrollParams.topMargin = dp(64) + topInset;
+                FrameLayout.LayoutParams backParams = (FrameLayout.LayoutParams) loomLoginBack.getLayoutParams();
+                backParams.topMargin = dp(10) + topInset;
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        loomLoginRoot.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        loomLoginScroll = new ScrollView(context);
+        loomLoginScroll.setFillViewport(true);
+        loomLoginScroll.setClipToPadding(false);
+        loomLoginScroll.setVerticalScrollBarEnabled(false);
+        loomLoginRoot.addView(loomLoginScroll, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 0, 64, 0, 88));
+        FrameLayout pages = new FrameLayout(context);
+        loomLoginScroll.addView(pages, new ScrollView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        loomLoginSlides = new LoomLoginSlide[] {new LoomLoginSlide(context, LOOM_NODE_PAGE), new LoomLoginSlide(context, LOOM_ACCOUNT_PAGE), new LoomLoginSlide(context, LOOM_ACTION_PAGE)};
+        for (int i = 0; i < loomLoginSlides.length; i++) {
+            LoomLoginSlide slide = loomLoginSlides[i];
+            slide.setVisibility(i == loomLoginPage ? View.VISIBLE : View.GONE);
+            pages.addView(slide, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        }
+        loomLoginBack = new ImageView(context);
+        loomLoginBack.setImageResource(R.drawable.ic_ab_back);
+        loomLoginBack.setScaleType(ImageView.ScaleType.CENTER);
+        loomLoginBack.setContentDescription(getString(R.string.AccDescrGoBack));
+        loomLoginBack.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        loomLoginBack.setFocusable(true);
+        loomLoginBack.setOnClickListener(v -> { if (onBackPressed(true)) finishFragment(); });
+        loomLoginRoot.addView(loomLoginBack, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP, 8, 10, 0, 0));
+        loomLoginFab = new FragmentFloatingButton(context, getResourceProvider());
+        loomLoginArrow = new TransformableLoginButtonView(context);
+        loomLoginArrow.setTransformType(TransformableLoginButtonView.TRANSFORM_OPEN_ARROW);
+        loomLoginArrow.setProgress(1f);
+        loomLoginArrow.setDrawBackground(false);
+        loomLoginArrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        loomLoginFab.addView(loomLoginArrow, LayoutHelper.createFrame(56, 56, Gravity.CENTER));
+        loomLoginFab.addAdditionalView(loomLoginArrow);
+        loomLoginFab.setFocusable(true);
+        loomLoginFab.setOnClickListener(v -> loomLoginSlides[loomLoginPage].onNextPressed(null));
+        loomLoginRoot.addView(loomLoginFab, FragmentFloatingButton.createDefaultLayoutParamsBig());
+        fragmentView = loomLoginRoot;
+        loomUpdateLoginColors();
+        loomUpdateLoginUi();
+        loomLoginSlides[loomLoginPage].onShow();
+        return fragmentView;
+    }
+
+    private void loomChangeLoginPage(int page, boolean backwards) {
+        int previous = loomLoginPage;
+        loomLoginPage = page;
+        if (loomLoginSlides == null || page == previous) { loomUpdateLoginUi(); return; }
+        if (loomLoginPageAnimation != null) {
+            AnimatorSet old = loomLoginPageAnimation;
+            loomLoginPageAnimation = null;
+            old.cancel();
+        }
+        final SlideView outgoing = loomLoginSlides[previous], incoming = loomLoginSlides[page];
+        for (SlideView view : loomLoginSlides) {
+            view.setTranslationX(0);
+            view.setVisibility(view == outgoing || view == incoming ? View.VISIBLE : View.GONE);
+        }
+        loomUpdateLoginUi();
+        incoming.onShow();
+        float width = Math.max(loomLoginRoot.getWidth(), AndroidUtilities.displaySize.x);
+        float direction = backwards ? -1 : 1;
+        if (LocaleController.isRTL) direction = -direction;
+        incoming.setTranslationX(direction * width);
+        // Same original LoginActivity.setPage translation and 300ms timing.
+        AnimatorSet animation = new AnimatorSet();
+        loomLoginPageAnimation = animation;
+        animation.playTogether(ObjectAnimator.ofFloat(outgoing, View.TRANSLATION_X, -direction * width),
+                ObjectAnimator.ofFloat(incoming, View.TRANSLATION_X, 0));
+        animation.setDuration(300);
+        animation.setInterpolator(new AccelerateDecelerateInterpolator());
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator ignored) {
+                if (loomLoginPageAnimation != animation) return;
+                loomLoginPageAnimation = null;
+                outgoing.setVisibility(View.GONE);
+                outgoing.onHide();
+                outgoing.setTranslationX(0);
+            }
+        });
+        animation.start();
+        loomLoginScroll.scrollTo(0, 0);
+    }
+
+    private void loomUpdateLoginColors() {
+        if (loomLoginRoot == null) return;
+        loomLoginRoot.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        loomLoginBack.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText), PorterDuff.Mode.SRC_IN);
+        loomLoginFab.updateColors();
+        loomLoginArrow.setColor(getThemedColor(Theme.key_chats_actionIcon));
+        if (loomLoginSlides != null) for (LoomLoginSlide slide : loomLoginSlides) slide.updateColors();
+        if (loomModeLink != null) loomModeLink.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText4));
+        if (loomSecondaryLink != null) loomSecondaryLink.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText4));
+    }
+
+    private void loomUpdateLoginUi() {
+        if (loomLoginSlides == null || loomLoginSource == null) return;
+        LoomLoginSlide node = loomLoginSlides[LOOM_NODE_PAGE], account = loomLoginSlides[LOOM_ACCOUNT_PAGE], action = loomLoginSlides[LOOM_ACTION_PAGE];
+        node.title.setText(loomLabel(LoomLoginLabel.WELCOME));
+        node.subtitle.setText(loomLabel(LoomLoginLabel.VERIFY_NODE));
+        account.title.setText(loomLabel(loomRegister ? LoomLoginLabel.CREATE_ACCOUNT : LoomLoginLabel.SIGN_IN));
+        account.subtitle.setText(loomLabel(LoomLoginLabel.VERIFIED_NODE));
+        action.title.setText(loomPrimaryActionTitle == null ? loomLabel(LoomLoginLabel.WELCOME) : loomPrimaryActionTitle);
+        action.subtitle.setText("");
+        action.subtitle.setVisibility(View.GONE);
+        loomDisplayOutline.setVisibility(loomRegister ? View.VISIBLE : View.GONE);
+        loomModeLink.setVisibility(loomLockMode ? View.GONE : View.VISIBLE);
+        loomModeLink.setText(loomLabel(loomRegister ? LoomLoginLabel.EXISTING_ACCOUNT : LoomLoginLabel.CREATE_ACCOUNT));
+        loomSecondaryLink.setVisibility(loomSecondaryAction == null ? View.GONE : View.VISIBLE);
+        loomSecondaryLink.setText(loomSecondaryActionTitle == null ? "" : loomSecondaryActionTitle);
+        loomNodeField.setEnabled(!loomLoginBusy);
+        loomUserField.setEnabled(!loomLoginBusy && !loomLockUser);
+        loomDisplayField.setEnabled(!loomLoginBusy);
+        loomPasswordField.setEnabled(!loomLoginBusy);
+        loomModeLink.setEnabled(!loomLoginBusy);
+        loomSecondaryLink.setEnabled(!loomLoginBusy);
+        loomLoginBack.setVisibility(loomCanGoBack() ? View.VISIBLE : View.GONE);
+        CharSequence primary = loomLoginPage == LOOM_NODE_PAGE ? loomLabel(LoomLoginLabel.CONTINUE)
+                : loomLoginPage == LOOM_ACCOUNT_PAGE ? loomLabel(loomRegister ? LoomLoginLabel.CREATE_ACCOUNT : LoomLoginLabel.SIGN_IN)
+                : loomPrimaryActionTitle;
+        boolean primaryVisible = loomLoginPage != LOOM_ACTION_PAGE || loomPrimaryAction != null;
+        loomLoginFab.setContentDescription(primaryVisible ? primary : null);
+        loomLoginFab.setButtonVisible(primaryVisible, false);
+        loomLoginFab.setProgressVisible(loomLoginBusy && primaryVisible, false);
+        loomLoginFab.setEnabled(!loomLoginBusy && primaryVisible);
+        for (LoomLoginSlide slide : loomLoginSlides) {
+            CharSequence value = slide.page == loomLoginPage ? loomLoginStatus : "";
+            slide.status.setText(value);
+            slide.status.setVisibility(TextUtils.isEmpty(value) || TextUtils.equals(value, slide.subtitle.getText()) ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void loomSubmitLoginPage() {
+        if (loomLoginSource == null || loomLoginBusy) return;
+        if (loomLoginPage == LOOM_NODE_PAGE) {
+            loomNodeAddress = loomNodeField.getText().toString().trim();
+            AndroidUtilities.hideKeyboard(loomNodeField);
+            loomLoginSource.checkNode(loomNodeAddress);
+        } else if (loomLoginPage == LOOM_ACCOUNT_PAGE) {
+            Editable editable = loomPasswordField.getText();
+            char[] password = new char[editable.length()];
+            editable.getChars(0, editable.length(), password, 0);
+            editable.clear();
+            loomLoginUsername = loomUserField.getText().toString();
+            String display = loomRegister ? loomDisplayField.getText().toString() : "";
+            AndroidUtilities.hideKeyboard(loomPasswordField);
+            try {
+                loomLoginSource.credentials(loomLoginUsername, display, password, loomRegister);
+            } catch (RuntimeException error) {
+                java.util.Arrays.fill(password, '\0');
+                loomBusy(false);
+            }
+        } else if (loomPrimaryAction != null) {
+            loomBusy(true);
+            loomPrimaryAction.run();
+        }
+    }
+
+    public void loomSetAddress(String address) {
+        loomNodeAddress = address == null ? "" : address;
+        if (loomNodeField != null) loomNodeField.setText(loomNodeAddress);
+    }
+
+    public void loomStatus(CharSequence status) {
+        loomLoginStatus = status == null ? "" : status.toString();
+        loomUpdateLoginUi();
+    }
+
+    public void loomBusy(boolean busy) {
+        loomLoginBusy = busy;
+        loomUpdateLoginUi();
+    }
+
+    public void loomNodeStep() {
+        loomClearPassword();
+        loomPrimaryAction = loomSecondaryAction = null;
+        loomPrimaryActionTitle = loomSecondaryActionTitle = null;
+        loomLoginBusy = false;
+        loomLockMode = loomLockUser = false;
+        loomLoginStatus = loomLabel(LoomLoginLabel.VERIFY_NODE);
+        loomChangeLoginPage(LOOM_NODE_PAGE, true);
+    }
+
+    public void loomAccountStep(String username, boolean register, boolean lockMode, boolean lockUser) {
+        loomClearPassword();
+        if (username != null) loomLoginUsername = username;
+        if (loomUserField != null && username != null) loomUserField.setText(username);
+        loomRegister = register;
+        loomLockMode = lockMode;
+        loomLockUser = lockUser;
+        loomLoginBusy = false;
+        loomPrimaryAction = loomSecondaryAction = null;
+        loomPrimaryActionTitle = loomSecondaryActionTitle = null;
+        loomLoginStatus = loomLabel(LoomLoginLabel.VERIFIED_NODE);
+        loomChangeLoginPage(LOOM_ACCOUNT_PAGE, false);
+    }
+
+    public void loomAction(CharSequence label, Runnable operation) {
+        if (TextUtils.isEmpty(label) || operation == null) throw new IllegalArgumentException("Explicit Loom action required");
+        loomClearPassword();
+        loomPrimaryActionTitle = label;
+        loomPrimaryAction = operation;
+        loomSecondaryAction = null;
+        loomSecondaryActionTitle = null;
+        loomLoginBusy = false;
+        loomChangeLoginPage(LOOM_ACTION_PAGE, false);
+    }
+
+    public void loomSecondary(CharSequence label, Runnable operation) {
+        if (TextUtils.isEmpty(label) || operation == null) throw new IllegalArgumentException("Explicit Loom secondary action required");
+        loomSecondaryActionTitle = label;
+        loomSecondaryAction = operation;
+        loomUpdateLoginUi();
+    }
+
+    public void loomBlocked() {
+        loomClearPassword();
+        loomPrimaryAction = loomSecondaryAction = null;
+        loomPrimaryActionTitle = loomSecondaryActionTitle = null;
+        loomLoginBusy = false;
+        loomChangeLoginPage(LOOM_ACTION_PAGE, false);
+    }
+
+    private void loomClearLoginViews() {
+        loomClearPassword();
+        AnimatorSet animation = loomLoginPageAnimation;
+        loomLoginPageAnimation = null;
+        if (animation != null) animation.cancel();
+        if (loomLoginSlides != null) for (LoomLoginSlide slide : loomLoginSlides) slide.onDestroyActivity();
+        loomLoginSlides = null;
+        loomNodeField = loomUserField = loomDisplayField = loomPasswordField = null;
+        loomDisplayOutline = null;
+        loomLoginRoot = null;
+        loomLoginScroll = null;
+        loomLoginBack = null;
+        loomLoginFab = null;
+        loomLoginArrow = null;
+        loomModeLink = loomSecondaryLink = null;
+    }
+
     public LoginActivity() {
         super();
     }
@@ -533,6 +1005,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            loomClearLoginViews();
+            loomPrimaryAction = loomSecondaryAction = null;
+            loomLoginSource = null;
+            super.onFragmentDestroy();
+            return;
+        }
         super.onFragmentDestroy();
         for (int a = 0; a < views.length; a++) {
             if (views[a] != null) {
@@ -554,6 +1033,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomLoginSource != null && super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
         return super.onFragmentCreate();
@@ -563,6 +1043,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private View cachedFragmentView;
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomLoginView(context);
         if (cachedFragmentView != null) {
             fragmentView = cachedFragmentView;
             cachedFragmentView = null;
@@ -943,6 +1424,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onPause() {
         super.onPause();
+        if (isLoomTransport()) { loomClearPassword(); return; }
         if (newAccount) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         }
@@ -952,6 +1434,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) { if (loomLoginRoot != null) loomLoginRoot.requestLayout(); return; }
         if (newAccount) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
         }
@@ -989,6 +1472,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
+        if (isLoomTransport()) { super.onConfigurationChanged(newConfig); if (loomLoginRoot != null) loomLoginRoot.requestLayout(); return; }
         setCustomKeyboardVisible(views[currentViewNum].hasCustomKeyboard(), false);
         if (phoneNumberConfirmView != null) {
             phoneNumberConfirmView.dismiss();
@@ -997,6 +1481,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        if (isLoomTransport()) return;
         if (permissions.length == 0 || grantResults.length == 0) return;
 
         boolean granted = grantResults[0] == PackageManager.PERMISSION_GRANTED;
@@ -1120,11 +1605,20 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
-        return !emailChangeIsSuggestion;
+        return !isLoomTransport() && !emailChangeIsSuggestion;
     }
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) {
+            if (loomLoginBusy) return false;
+            if (loomCanGoBack()) {
+                if (invoked) loomNodeStep();
+                return false;
+            }
+            // Pending, restore, locked enrollment and blocked screens cannot be dismissed into a new account flow.
+            return loomLoginPage == LOOM_NODE_PAGE && loomPrimaryAction == null;
+        }
         if (emailChangeIsSuggestion && currentViewNum == VIEW_ADD_EMAIL) {
             return false;
         }
@@ -1182,6 +1676,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (isLoomTransport()) return;
         LoginActivityRegisterView registerView = (LoginActivityRegisterView) views[VIEW_REGISTER];
         if (registerView != null) {
             registerView.imageUpdater.onActivityResult(requestCode, resultCode, data);
@@ -1610,6 +2105,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void saveSelfArgs(Bundle outState) {
+        if (isLoomTransport()) return; // authenticated enrollment/custody belongs to the Loom host; never logininfo2
         try {
             Bundle bundle = new Bundle();
             bundle.putInt("currentViewNum", currentViewNum);
@@ -8759,6 +9255,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     }
 
     private void updateColors() {
+        if (isLoomTransport()) { loomUpdateLoginColors(); return; }
         fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
 
         backButtonFilterColor = applyColorFilter(backButtonView, Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), backButtonFilterColor, PorterDuff.Mode.SRC_ATOP);
@@ -8813,6 +9310,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) { loomUpdateLoginColors(); return; }
         try {
             if (fragmentView == null || backButtonView == null || proxyDrawable == null || proxyButtonView == null || radialProgressView == null
                     || floatingButton == null || floatingButtonIcon == null || keyboardView == null) {
@@ -8831,6 +9329,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return super.getThemeDescriptions();
         return SimpleThemeDescription.createThemeDescriptions(this::updateColors, Theme.key_windowBackgroundWhiteBlackText, Theme.key_windowBackgroundWhiteGrayText6,
                 Theme.key_windowBackgroundWhiteHintText, Theme.key_listSelector, Theme.key_chats_actionBackground, Theme.key_chats_actionIcon,
                 Theme.key_windowBackgroundWhiteInputField, Theme.key_windowBackgroundWhiteInputFieldActivated, Theme.key_windowBackgroundWhiteValueText,
@@ -9182,6 +9681,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.didUpdateConnectionState) {
             updateProxyButton(true, false);
         } else if (id == NotificationCenter.newSuggestionsAvailable) {
@@ -10674,6 +11174,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void clearViews() {
+        if (isLoomTransport()) { loomClearLoginViews(); super.clearViews(); return; }
         if (fragmentView != null) {
             ViewGroup parent = (ViewGroup) fragmentView.getParent();
             if (parent != null) {

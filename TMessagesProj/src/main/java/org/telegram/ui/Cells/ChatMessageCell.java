@@ -1857,6 +1857,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private org.telegram.ui.ChatActivity.LoomAttachment loomAttachment;
     private Drawable loomAttachmentIcon;
     private CharSequence loomAttachmentDisplay = "";
+    private org.telegram.ui.ChatActivity.LoomReplyRow loomReply;
+    private Runnable loomOpenReply;
+    private ReplyMessageLine loomReplyLine;
+    private StaticLayout loomReplyNameLayout, loomReplyPreviewLayout;
+    private final TextPaint loomReplyNamePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint loomReplyPreviewPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF loomReplyRect = new RectF();
+    private boolean loomReplyTouch, loomReplyTouchCancelled;
+    private float loomReplyDownX, loomReplyDownY;
+    private int loomReplyHeight;
     private StaticLayout loomTextLayout;
     private final TextPaint loomTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint loomMetaPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1876,6 +1886,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (!loomPresentation || text == null) throw new IllegalStateException("Loom presentation cell only");
         loomText = text;
         loomAttachment = attachment;
+        loomReply = null;
+        loomOpenReply = null;
+        loomReplyRect.setEmpty();
+        loomReplyTouch = false;
+        loomReplyTouchCancelled = false;
         loomAttachmentDisplay = "";
         loomAttachmentIcon = null;
         setOnClickListener(null);
@@ -1908,11 +1923,31 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         loomOutgoing = outgoing;
         loomTextLayout = null;
-        setContentDescription((attachment == null ? "" : loomAttachmentDisplay + ". ") + loomText
-                + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
-                + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
+        updateLoomCellDescription();
         requestLayout();
         invalidate();
+    }
+
+    /** Authentic quote metadata projected by the verified Loom conversation store. */
+    public void setLoomReply(org.telegram.ui.ChatActivity.LoomReplyRow reply, Runnable onOpenReply) {
+        if (!loomPresentation) throw new IllegalStateException("Loom presentation cell only");
+        loomReply = reply;
+        loomOpenReply = reply == null ? null : onOpenReply;
+        if (loomOpenReply != null) setFocusable(true);
+        loomReplyRect.setEmpty();
+        loomReplyTouch = false;
+        loomReplyTouchCancelled = false;
+        updateLoomCellDescription();
+        requestLayout();
+        invalidate();
+    }
+
+    private void updateLoomCellDescription() {
+        String quote = loomReply == null ? "" : LocaleController.getString(R.string.AccDescrReplying) + " "
+                + loomReply.sender + ": " + loomReply.preview + ". ";
+        setContentDescription(quote + (loomAttachment == null ? "" : loomAttachmentDisplay + ". ") + loomText
+                + (loomTimestamp.isEmpty() ? "" : ". " + loomTimestamp)
+                + (loomDeliveryStatus.length() == 0 ? "" : ". " + loomDeliveryStatus));
     }
 
     private String loomMetaText() {
@@ -1932,13 +1967,39 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         CharSequence plain = Emoji.replaceEmoji(content, loomTextPaint.getFontMetricsInt(), false);
         float desired = Layout.getDesiredWidth(plain, loomTextPaint);
         int target = Math.max(dp(30), (int) Math.ceil(Math.max(desired, loomMetaPaint.measureText(loomMetaText()))));
+        loomReplyHeight = 0;
+        loomReplyNameLayout = loomReplyPreviewLayout = null;
+        if (loomReply != null) {
+            loomReplyNamePaint.set(Theme.chat_replyNamePaint);
+            loomReplyPreviewPaint.set(Theme.chat_replyTextPaint);
+            int color = getThemedColor(loomOutgoing ? Theme.key_chat_outReplyLine : Theme.key_chat_inReplyLine);
+            loomReplyNamePaint.setColor(color);
+            loomReplyPreviewPaint.setColor(loomTextPaint.getColor());
+            if (loomReplyLine == null) loomReplyLine = new ReplyMessageLine(this);
+            loomReplyLine.setSimpleColor(color, Theme.isCurrentThemeDark());
+            int quoteDesired = (int) Math.ceil(Math.max(loomReplyNamePaint.measureText(loomReply.sender),
+                    loomReplyPreviewPaint.measureText(loomReply.preview))) + dp(14);
+            target = Math.max(target, quoteDesired - iconWidth);
+        }
         int textWidth = Math.max(1, Math.min(available, target));
+        if (loomReply != null) {
+            int quoteTextWidth = Math.max(1, textWidth + iconWidth - dp(14));
+            CharSequence sender = TextUtils.ellipsize(loomReply.sender, loomReplyNamePaint, quoteTextWidth, TextUtils.TruncateAt.END);
+            CharSequence preview = TextUtils.ellipsize(loomReply.preview, loomReplyPreviewPaint, quoteTextWidth, TextUtils.TruncateAt.END);
+            loomReplyNameLayout = StaticLayout.Builder.obtain(sender, 0, sender.length(), loomReplyNamePaint, quoteTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                    .setIncludePad(false).setMaxLines(1).build();
+            loomReplyPreviewLayout = StaticLayout.Builder.obtain(preview, 0, preview.length(), loomReplyPreviewPaint, quoteTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                    .setIncludePad(false).setMaxLines(1).build();
+            loomReplyHeight = loomReplyNameLayout.getHeight() + loomReplyPreviewLayout.getHeight() + dp(12);
+        }
         loomTextLayout = StaticLayout.Builder.obtain(plain, 0, plain.length(), loomTextPaint, textWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .setIncludePad(false).setLineSpacing(0, 1).build();
         loomBubbleWidth = textWidth + dp(36) + iconWidth;
-        setMeasuredDimension(width, Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32)) + dp(34));
+        setMeasuredDimension(width, loomReplyHeight + Math.max(loomTextLayout.getHeight(), loomAttachment == null ? 0 : dp(32)) + dp(34));
     }
 
     private void drawLoomText(Canvas canvas) {
@@ -1950,14 +2011,28 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         loomBubble.setBounds(left, top, right, bottom);
         loomBubble.draw(canvas);
         int textLeft = left + dp(loomOutgoing ? 13 : 20);
+        int textTop = top + dp(9);
+        if (loomReply != null && loomReplyLine != null && loomReplyNameLayout != null && loomReplyPreviewLayout != null) {
+            // The upstream ReplyMessageLine's pure flat-color rendering, not account-backed check().
+            loomReplyRect.set(textLeft, textTop, textLeft + loomBubbleWidth - dp(36), textTop + loomReplyHeight - dp(4));
+            loomReplyLine.drawBackground(canvas, loomReplyRect, 5, 5, 5, 1f);
+            loomReplyLine.drawLine(canvas, loomReplyRect);
+            canvas.save();
+            canvas.translate(textLeft + dp(8), textTop + dp(4));
+            loomReplyNameLayout.draw(canvas);
+            canvas.translate(0, loomReplyNameLayout.getHeight());
+            loomReplyPreviewLayout.draw(canvas);
+            canvas.restore();
+            textTop += loomReplyHeight;
+        } else loomReplyRect.setEmpty();
         if (loomAttachmentIcon != null) {
             loomAttachmentIcon.setColorFilter(new PorterDuffColorFilter(loomTextPaint.getColor(), PorterDuff.Mode.SRC_IN));
-            loomAttachmentIcon.setBounds(textLeft, top + dp(12), textLeft + dp(24), top + dp(36));
+            loomAttachmentIcon.setBounds(textLeft, textTop + dp(3), textLeft + dp(24), textTop + dp(27));
             loomAttachmentIcon.draw(canvas);
             textLeft += dp(34);
         }
         canvas.save();
-        canvas.translate(textLeft, top + dp(9));
+        canvas.translate(textLeft, textTop);
         loomTextLayout.draw(canvas);
         canvas.restore();
         String meta = TextUtils.ellipsize(loomMetaText(), loomMetaPaint, loomBubbleWidth - dp(36), TextUtils.TruncateAt.END).toString();
@@ -4488,7 +4563,38 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (loomPresentation) return super.onTouchEvent(event);
+        if (loomPresentation) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                loomReplyTouch = loomOpenReply != null && loomReplyRect.contains(event.getX(), event.getY());
+                loomReplyTouchCancelled = false;
+                loomReplyDownX = event.getX();
+                loomReplyDownY = event.getY();
+                if (loomReplyTouch) return true;
+            } else if (loomReplyTouch) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE:
+                        int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                        if (Math.abs(event.getX() - loomReplyDownX) > slop || Math.abs(event.getY() - loomReplyDownY) > slop)
+                            loomReplyTouchCancelled = true;
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        loomReplyTouch = false;
+                        if (!loomReplyTouchCancelled && loomOpenReply != null && loomReplyRect.contains(event.getX(), event.getY())) {
+                            playSoundEffect(android.view.SoundEffectConstants.CLICK);
+                            loomOpenReply.run();
+                        }
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        loomReplyTouch = false;
+                        loomReplyTouchCancelled = true;
+                        break;
+                    default: break;
+                }
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) lastTouchDownTime = event.getDownTime();
         if (currentMessageObject == null || delegate != null && !delegate.canPerformActions() || animationRunning) {
             if (currentMessageObject != null && currentMessageObject.richLayout != null
@@ -23656,6 +23762,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     @Override
     public boolean performAccessibilityAction(int action, Bundle arguments) {
+        if (loomPresentation) {
+            if (action == R.id.acc_action_open_forwarded_origin && loomOpenReply != null) {
+                loomOpenReply.run();
+                return true;
+            }
+            return super.performAccessibilityAction(action, arguments);
+        }
         if (delegate != null && delegate.onAccessibilityAction(action, arguments)) {
             return false;
         }
@@ -23762,6 +23875,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (loomPresentation && loomOpenReply != null)
+            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.acc_action_open_forwarded_origin,
+                    LocaleController.getString(R.string.AccDescrGoToMessage)));
     }
 
     @Override

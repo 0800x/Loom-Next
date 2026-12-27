@@ -45,4 +45,5 @@
 <string name="loom_content_attachment">پیوست رمزگذاری‌شده (هنوز پشتیبانی نمی‌شود)</string>
 <string name="loom_content_location">موقعیت مکانی (هنوز پشتیبانی نمی‌شود)</string>
 <string name="loom_content_unsupported">پیام رمزگذاری‌شدهٔ پشتیبانی‌نشده</string>
+<string name="loom_reply_unavailable">پیام اصلی برای پاسخ‌دادن در دسترس نیست یا تأیید نشده است.</string>
 </resources>

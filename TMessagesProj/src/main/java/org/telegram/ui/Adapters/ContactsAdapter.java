@@ -34,6 +34,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DividerCell;
 import org.telegram.ui.Cells.GraySectionCell;
@@ -73,6 +74,102 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     BaseFragment fragment;
 
+    // Real upstream SectionsAdapter, with a scope-local known-peer projection.
+    private final boolean loomMode;
+    private final ArrayList<ContactsActivity.LoomContactRow> loomAllRows = new ArrayList<>();
+    private final ArrayList<LoomSection> loomSections = new ArrayList<>();
+    private String loomLookup;
+
+    private static final class LoomSection {
+        final String letter;
+        final ArrayList<ContactsActivity.LoomContactRow> rows = new ArrayList<>();
+        LoomSection(String letter) { this.letter = letter; }
+    }
+
+    public static final class LoomLookupRow {
+        public final String exactQuery;
+        LoomLookupRow(String query) { exactQuery = query; }
+    }
+
+    public void setLoomRows(java.util.List<ContactsActivity.LoomContactRow> rows, String query) {
+        if (!loomMode || rows == null) throw new IllegalStateException("Loom contacts adapter required");
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Loom snapshots must be applied on the main thread");
+        }
+        java.util.HashSet<String> addresses = new java.util.HashSet<>();
+        for (ContactsActivity.LoomContactRow row : rows) {
+            if (row == null || !addresses.add(row.address)) throw new IllegalArgumentException("Duplicate Loom contact");
+        }
+        loomAllRows.clear();
+        loomAllRows.addAll(rows);
+        filterLoomRows(query);
+    }
+
+    /** Local filter only. The optional lookup row is an explicit user action;
+     * typing never invokes a remote search. */
+    public void filterLoomRows(String query) {
+        if (!loomMode) return;
+        String raw = query == null ? "" : query.trim();
+        String key = raw.toLowerCase(java.util.Locale.ROOT);
+        loomSections.clear();
+        loomLookup = ContactsActivity.isLoomLookupQuery(raw) ? raw : null;
+        ArrayList<ContactsActivity.LoomContactRow> filtered = new ArrayList<>();
+        for (ContactsActivity.LoomContactRow row : loomAllRows) {
+            if (key.isEmpty() || row.displayName.toLowerCase(java.util.Locale.ROOT).contains(key)
+                    || row.address.toLowerCase(java.util.Locale.ROOT).contains(key)) filtered.add(row);
+            int colon = row.address.indexOf(':');
+            String candidate = raw.startsWith("@") ? raw : "@" + raw;
+            if (candidate.equalsIgnoreCase(row.address)
+                    || candidate.indexOf(':') < 0 && colon > 0 && row.address.substring(0, colon).equalsIgnoreCase(candidate)) {
+                loomLookup = null;
+            }
+        }
+        java.text.Collator collator = java.text.Collator.getInstance();
+        collator.setStrength(java.text.Collator.PRIMARY);
+        filtered.sort((a,b) -> {
+            int byName = collator.compare(a.displayName.isEmpty() ? a.address : a.displayName,
+                    b.displayName.isEmpty() ? b.address : b.displayName);
+            return byName != 0 ? byName : a.address.compareTo(b.address);
+        });
+        java.util.LinkedHashMap<String,LoomSection> byLetter = new java.util.LinkedHashMap<>();
+        for (ContactsActivity.LoomContactRow row : filtered) {
+            String name = row.displayName.isEmpty() ? row.address : row.displayName;
+            int first = name.codePointAt(0);
+            String letter = Character.isLetter(first)
+                    ? new String(Character.toChars(Character.toUpperCase(first))) : "#";
+            LoomSection section = byLetter.get(letter);
+            if (section == null) {
+                section = new LoomSection(letter);
+                byLetter.put(letter, section);
+            }
+            section.rows.add(row);
+        }
+        loomSections.addAll(byLetter.values());
+        isEmpty = loomSections.isEmpty() && loomLookup == null;
+        notifyDataSetChanged();
+    }
+
+    public void clearLoomRows() {
+        if (!loomMode) return;
+        loomAllRows.clear();
+        loomSections.clear();
+        loomLookup = null;
+        isEmpty = true;
+        notifyDataSetChanged();
+    }
+
+    private LoomSection loomSection(int section) {
+        int i = section - (loomLookup == null ? 0 : 1);
+        return i >= 0 && i < loomSections.size() ? loomSections.get(i) : null;
+    }
+
+    private Object loomItem(int section, int position) {
+        if (loomLookup != null && section == 0) return position == 0 ? new LoomLookupRow(loomLookup) : null;
+        LoomSection data = loomSection(section);
+        return data != null && position >= 0 && position < data.rows.size() ? data.rows.get(position) : null;
+    }
+
+
     public ContactsAdapter(Context context, BaseFragment fragment, int onlyUsersType, boolean showPhoneBook, LongSparseArray<TLRPC.User> usersToIgnore, LongSparseArray<TLRPC.User> selectedContacts, int flags) {
         mContext = context;
         onlyUsers = onlyUsersType;
@@ -82,6 +179,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         isAdmin = flags != 0;
         isChannel = flags == 2;
         this.fragment = fragment;
+        loomMode = fragment instanceof ContactsActivity && ((ContactsActivity) fragment).isLoomTransport();
     }
 
     private float sectionLettersProgress = 1f;
@@ -115,6 +213,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
     public static final int SORT_TYPE_BY_TIME = 2;
 
     public void setSortType(int value, boolean force) {
+        if (loomMode) { sortType = SORT_TYPE_BY_NAME; return; }
         sortType = value;
         if (sortType == SORT_TYPE_BY_TIME) {
             if (onlineContacts == null || force) {
@@ -191,6 +290,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
     }
 
     public Object getItem(int section, int position) {
+        if (loomMode) return loomItem(section, position);
         if (isEmptyWithMainTabs && section == 1 && position > 1) {
             final int index = position - 2;
             if (index < ContactsController.getInstance(currentAccount).phoneBookContacts.size()) {
@@ -250,6 +350,11 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public boolean isEnabled(RecyclerView.ViewHolder holder, int section, int row) {
+        if (loomMode) {
+            Object item = loomItem(section, row);
+            return item instanceof LoomLookupRow || item instanceof ContactsActivity.LoomContactRow
+                    && !((ContactsActivity.LoomContactRow) item).blocked;
+        }
         if (isEmptyWithMainTabs) {
             return section == 1 && row > 1;
         }
@@ -293,6 +398,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public int getSectionCount() {
+        if (loomMode) return loomSections.size() + (loomLookup == null ? 0 : 1);
         int count;
         isEmpty = false;
         if (sortType == SORT_TYPE_BY_TIME) {
@@ -331,6 +437,11 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public int getCountForSection(int section) {
+        if (loomMode) {
+            if (loomLookup != null && section == 0) return 1;
+            LoomSection data = loomSection(section);
+            return data == null ? 0 : data.rows.size();
+        }
         return getCountForSectionInternal(section);
     }
 
@@ -400,6 +511,15 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public View getSectionHeaderView(int section, View view) {
+        if (loomMode) {
+            if (!(view instanceof LetterSectionCell)) view = new LetterSectionCell(mContext);
+            LetterSectionCell cell = (LetterSectionCell) view;
+            if (sectionLetterTextSize > 0) cell.setLetterTextSize(sectionLetterTextSize);
+            cell.setLetterProgress(1f);
+            LoomSection data = loomSection(section);
+            cell.setLetter(data == null ? "" : data.letter);
+            return cell;
+        }
         HashMap<String, ArrayList<TLRPC.TL_contact>> usersSectionsDict = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).usersMutualSectionsDict : ContactsController.getInstance(currentAccount).usersSectionsDict;
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
@@ -449,6 +569,11 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
     @NonNull
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        if (loomMode) {
+            if (viewType == USER_CELL) return new RecyclerListView.Holder(UserCell.forLoom(mContext, fragment.getResourceProvider()));
+            if (viewType == TEXT_CELL) return new RecyclerListView.Holder(new TextCell(mContext, fragment.getResourceProvider()));
+            throw new IllegalStateException("Unsupported Loom contact row");
+        }
         View view;
         switch (viewType) {
             case INVITE_CELL: {
@@ -540,6 +665,21 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public void onBindViewHolder(int section, int position, RecyclerView.ViewHolder holder) {
+        if (loomMode) {
+            Object item = loomItem(section, position);
+            if (item instanceof ContactsActivity.LoomContactRow) {
+                ContactsActivity.LoomContactRow row = (ContactsActivity.LoomContactRow) item;
+                ((UserCell) holder.itemView).setLoomContact(row.address, row.displayName, row.blocked,
+                        position + 1 < getCountForSection(section));
+            } else if (item instanceof LoomLookupRow) {
+                LoomLookupRow lookup = (LoomLookupRow) item;
+                holder.itemView.setTag(lookup.exactQuery);
+                String label = LocaleController.formatString(R.string.LoomContactLookupTitle, lookup.exactQuery);
+                holder.itemView.setContentDescription(label);
+                ((TextCell) holder.itemView).setTextAndIcon(label, R.drawable.outline_header_search, false);
+            } else throw new IllegalStateException("Missing Loom contact row");
+            return;
+        }
         if (section == 0 && includeSearch) {
             if (position == 0) return;
             position--;
@@ -642,6 +782,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public int getItemViewType(int section, int position) {
+        if (loomMode) return loomItem(section, position) instanceof LoomLookupRow ? TEXT_CELL : USER_CELL;
         if (section == 0 && includeSearch) {
             if (position == 0) return SEARCH_CELL;
             position--;
@@ -717,6 +858,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
     @Override
     public String getLetter(int position) {
+        if (loomMode) {
+            LoomSection data = loomSection(getSectionForPosition(position));
+            return data == null ? "" : data.letter;
+        }
         if (includeSearch) {
             if (position == 0) return null;
             position--;

@@ -121,7 +121,7 @@ public class DrawerLayoutContainer extends FrameLayout {
 
     public void openLoomDrawer() {
         if (loomDrawerOverlay == null || loomDrawerOpening || loomDrawerPosition >= 1f ||
-                parentActionBarLayout == null || parentActionBarLayout.getFragmentStack().size() != 1) return;
+                parentActionBarLayout == null || parentActionBarLayout.getFragmentStack() == null || parentActionBarLayout.getFragmentStack().size() != 1) return;
         if (parentActionBarLayout.checkTransitionAnimation()) return;
         if (parentActionBarLayout.getParentActivity() != null) {
             View focus = parentActionBarLayout.getParentActivity().getCurrentFocus();
@@ -376,7 +376,7 @@ public class DrawerLayoutContainer extends FrameLayout {
             systemAndCutoutInsets = systemInsets;
             systemAndCutoutAndImeInsets = systemAndImeInsets;
             if (loomDrawerPanel != null) applyLoomDrawerInsets();
-            if (parentActionBarLayout != null && org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
+            if (parentActionBarLayout != null && parentActionBarLayout.getFragmentStack() != null && org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
                 for (BaseFragment fragment : parentActionBarLayout.getFragmentStack()) {
                     if (fragment.getActionBar() != null) {
                         fragment.getActionBar().setStatusBarInsetOverride(systemInsets.top);

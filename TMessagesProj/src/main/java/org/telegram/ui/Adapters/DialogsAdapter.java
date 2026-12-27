@@ -152,19 +152,56 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     public boolean isEmpty;
     public final long communityId;
 
+    // Authentic Loom presentation rows use this existing upstream adapter,
+    // never Telegram singleton caches or numeric avatar seeds as peer IDs.
+    private final boolean loomMode;
+    private final ArrayList<DialogsActivity.LoomDialogRow> loomRows = new ArrayList<>();
+    private final HashMap<String, Integer> loomStableIds = new HashMap<>();
+
+    public void setLoomRows(java.util.List<DialogsActivity.LoomDialogRow> rows) {
+        if (!loomMode || rows == null) throw new IllegalStateException("Loom adapter required");
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Loom snapshots must be applied on the main thread");
+        }
+        HashSet<String> ids = new HashSet<>();
+        for (DialogsActivity.LoomDialogRow row : rows) {
+            if (row == null || !ids.add(row.id)) throw new IllegalArgumentException("Duplicate Loom conversation");
+        }
+        loomRows.clear();
+        loomRows.addAll(rows);
+        updateList(null);
+    }
+
+    /** Opaque row identity follows the adapter's own visible snapshot. */
+    public DialogsActivity.LoomDialogRow getLoomRow(int position) {
+        if (!loomMode || position < 0 || position >= itemInternals.size()) return null;
+        return itemInternals.get(position).loomRow;
+    }
+
+    public void clearLoomRows() {
+        if (!loomMode) return;
+        loomRows.clear();
+        oldItems.clear();
+        loomStableIds.clear();
+        notifyDataSetChanged();
+    }
+
     public DialogsAdapter(DialogsActivity fragment, Context context, int type, int folder, boolean onlySelect, ArrayList<Long> selected, int account, TLRPC.RequestPeerType requestPeerType) {
         mContext = context;
         parentFragment = fragment;
+        loomMode = fragment != null && fragment.isLoomTransport();
         dialogsType = type;
         folderId = folder;
         isOnlySelect = onlySelect;
-        hasHints = folder == 0 && type == 0 && !onlySelect;
+        hasHints = !loomMode && folder == 0 && type == 0 && !onlySelect;
         selectedDialogs = selected;
         currentAccount = account;
         communityId = fragment != null ? fragment.getCommunityId() : 0;
 
-        //  setHasStableIds(true);
-        if (folder == 0) {
+        // Only the Loom-specific opaque ID registry is collision-free and never
+        // changes within this adapter's enrolled fragment lifetime.
+        if (loomMode) setHasStableIds(true);
+        if (!loomMode && folder == 0) {
             this.preloader = new DialogsPreloader();
         }
         this.requestPeerType = requestPeerType;
@@ -183,6 +220,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public int fixPosition(int position) {
+        if (loomMode) return position;
         if (hasChatlistHint) {
             position--;
         }
@@ -205,6 +243,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public void setDialogsType(int type) {
+        if (loomMode && type != DialogsActivity.DIALOGS_TYPE_DEFAULT) throw new UnsupportedOperationException("Unsupported Loom list mode");
         dialogsType = type;
         notifyDataSetChanged();
     }
@@ -282,6 +321,8 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     private class ItemInternal extends AdapterWithDiffUtils.Item {
 
         TLRPC.Dialog dialog;
+        DialogsActivity.LoomDialogRow loomRow;
+        boolean loomLast;
         TLRPC.RecentMeUrl recentMeUrl;
         TLRPC.TL_contact contact;
         boolean isForumCell;
@@ -289,6 +330,19 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         private boolean isFolder;
         TL_chatlists.TL_chatlists_chatlistUpdates chatlistUpdates;
         private int emptyType;
+
+        public ItemInternal(DialogsActivity.LoomDialogRow row, boolean last) {
+            super(VIEW_TYPE_DIALOG, true);
+            loomRow = row;
+            loomLast = last;
+            Integer id = loomStableIds.get(row.id);
+            if (id == null) {
+                if (stableIdPointer == Integer.MAX_VALUE) throw new IllegalStateException("Loom presentation ID capacity");
+                id = stableIdPointer++;
+                loomStableIds.put(row.id, id);
+            }
+            stableId = id;
+        }
 
         public ItemInternal(TL_chatlists.TL_chatlists_chatlistUpdates updates) {
             super(VIEW_TYPE_FOLDER_UPDATE_HINT, true);
@@ -420,6 +474,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             if (viewType != itemInternal.viewType) {
                 return false;
             }
+            if (loomRow != null || itemInternal.loomRow != null) {
+                return loomRow != null && itemInternal.loomRow != null && loomRow.id.equals(itemInternal.loomRow.id);
+            }
             if (viewType == VIEW_TYPE_DIALOG) {
                 return dialog != null && itemInternal.dialog != null && dialog.id == itemInternal.dialog.id
                         && isFolder == itemInternal.isFolder &&
@@ -457,7 +514,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
         final ItemInternal item = itemInternals.get(i);
 
-        if (item.title != null) {
+        if (item.loomRow != null) {
+            return item.loomRow;
+        } else if (item.title != null) {
             return item.title;
         } else if (item.chat != null) {
             return item.chat;
@@ -542,6 +601,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public void updateHasHints() {
+        if (loomMode) { hasHints = false; return; }
         hasHints = folderId == 0 && dialogsType == DialogsActivity.DIALOGS_TYPE_DEFAULT && !isOnlySelect && !MessagesController.getInstance(currentAccount).hintDialogs.isEmpty();
     }
 
@@ -579,10 +639,20 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
             @Override
             public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
-                return oldItems.get(oldItemPosition).viewType == newItems.get(newItemPosition).viewType;
+                ItemInternal oldItem = oldItems.get(oldItemPosition);
+                ItemInternal newItem = newItems.get(newItemPosition);
+                if (loomMode) {
+                    DialogsActivity.LoomDialogRow a = oldItem.loomRow;
+                    DialogsActivity.LoomDialogRow b = newItem.loomRow;
+                    return a != null && b != null && a.displayId == b.displayId
+                            && a.title.equals(b.title) && a.preview.equals(b.preview)
+                            && a.date == b.date && a.unreadCount == b.unreadCount
+                            && a.sentState == b.sentState && oldItem.loomLast == newItem.loomLast;
+                }
+                return oldItem.viewType == newItem.viewType;
             }
         };
-        if (itemInternals.size() < 50 || !ALLOW_UPDATE_IN_BACKGROUND) {
+        if (loomMode || itemInternals.size() < 50 || !ALLOW_UPDATE_IN_BACKGROUND) {
             DiffUtil.DiffResult result = DiffUtil.calculateDiff(callback);
             isCalculatingDiff = false;
             if (saveScrollPosition != null) {
@@ -590,6 +660,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             }
             itemInternals = newItems;
             result.dispatchUpdatesTo(this);
+            if (loomMode) oldItems.clear(); // don't retain previous plaintext preview snapshots
         } else {
             Utilities.searchQueue.postRunnable(() -> {
                 DiffUtil.DiffResult result = DiffUtil.calculateDiff(callback);
@@ -626,6 +697,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     @Override
     public void onViewAttachedToWindow(RecyclerView.ViewHolder holder) {
+        if (loomMode) return;
         if (holder.itemView instanceof DialogCell) {
             DialogCell dialogCell = (DialogCell) holder.itemView;
             dialogCell.onReorderStateChanged(isReordering, false);
@@ -675,6 +747,14 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup viewGroup, int viewType) {
+        if (loomMode) {
+            if (viewType != VIEW_TYPE_DIALOG) throw new IllegalStateException("Unsupported Loom row");
+            // Dedicated genuine DialogCell's presentation mode. Never install
+            // original Telegram preloader/story/bot/cached account delegates.
+            DialogCell cell = new DialogCell(null, mContext, false, false, currentAccount, parentFragment.getResourceProvider());
+            cell.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return new RecyclerListView.Holder(cell);
+        }
         View view;
         switch (viewType) {
             case VIEW_TYPE_DIALOG_COMMUNITY:
@@ -935,6 +1015,22 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int i) {
+        if (loomMode) {
+            DialogsActivity.LoomDialogRow row = itemInternals.get(i).loomRow;
+            if (row == null) throw new IllegalStateException("Missing authenticated Loom row");
+            DialogCell.CustomDialog presentation = new DialogCell.CustomDialog();
+            presentation.id = row.displayId; // avatar seed only; not adapter ID or network identity
+            presentation.name = row.title;
+            presentation.message = row.preview;
+            presentation.date = row.date;
+            presentation.unread_count = row.unreadCount;
+            presentation.sent = row.sentState;
+            DialogCell cell = (DialogCell) holder.itemView;
+            cell.useSeparator = !itemInternals.get(i).loomLast;
+            cell.setTag(row.id); // stale clicks after a list diff must not open another conversation
+            cell.setLoomDialog(presentation);
+            return;
+        }
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_FORWARD_TO_STORIES_CELL: {
                 TLRPC.Dialog nextDialog = (TLRPC.Dialog) getItem(i + 1);
@@ -1243,6 +1339,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public TL_chatlists.TL_chatlists_chatlistUpdates getChatlistUpdate() {
+        if (loomMode) return null;
         ItemInternal item = itemInternals.get(0);
         if (item != null && item.viewType == VIEW_TYPE_FOLDER_UPDATE_HINT) {
             return item.chatlistUpdates;
@@ -1260,6 +1357,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public void moveDialogs(RecyclerListView recyclerView, int fromPosition, int toPosition) {
+        if (loomMode) throw new UnsupportedOperationException("Loom reordering is not supported");
         ArrayList<TLRPC.Dialog> dialogs = parentFragment.getDialogsArray(currentAccount, dialogsType, folderId, false);
         int fromIndex = fixPosition(fromPosition);
         int toIndex = fixPosition(toPosition);
@@ -1319,11 +1417,12 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     @Override
     public boolean canClickButtonInside() {
-        return selectedDialogs.isEmpty();
+        return !loomMode && selectedDialogs.isEmpty();
     }
 
     @Override
     public void openStory(DialogCell dialogCell, Runnable onDone) {
+        if (loomMode) return;
         MessagesController messagesController = MessagesController.getInstance(currentAccount);
         if (MessagesController.getInstance(currentAccount).getStoriesController().hasStories(dialogCell.getDialogId())) {
             parentFragment.getOrCreateStoryViewer().doOnAnimationReady(onDone);
@@ -1334,11 +1433,13 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     @Override
     public void showChatPreview(DialogCell cell) {
+        if (loomMode) return;
         parentFragment.showChatPreview(cell);
     }
 
     @Override
     public void openHiddenStories() {
+        if (loomMode) return;
         StoriesController storiesController = MessagesController.getInstance(currentAccount).getStoriesController();
         if (storiesController.getHiddenList().isEmpty()) {
             return;
@@ -1658,6 +1759,17 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     private void updateItemList() {
+        if (loomMode) {
+            itemInternals.clear();
+            hasHints = hasChatlistHint = false;
+            onlineContacts = null;
+            dialogsCount = loomRows.size();
+            isEmpty = loomRows.isEmpty();
+            for (int i = 0; i < loomRows.size(); i++) {
+                itemInternals.add(new ItemInternal(loomRows.get(i), i == loomRows.size() - 1));
+            }
+            return;
+        }
         if (communityId != 0) {
             updateItemListForCommunity();
             return;

@@ -24,4 +24,23 @@ public class LoomContentProjectionTest{
         assertEquals("unsupported",LoomContentProjection.display(LoomContentProjection.PREFIX+"{\"v\":1,\"text\":\"ok\"} {}", "attachment","location","unsupported"));
         assertEquals("a{[b]}\nattachment",LoomContentProjection.display(LoomContentProjection.PREFIX+"{\"v\":1,\"text\":\"a{[b]}\",\"attachment\":{\"inner\":[{\"a\":1}]}}","attachment","location","unsupported"));
     }
+
+ @Test public void repliesUseOnlyLocalSafePreviewAndBoundedExcerpt()throws Exception{
+    String prefix=LoomContentProjection.PREFIX;
+    String key=java.util.Base64.getUrlEncoder().encodeToString(new byte[32]);
+    String capability="https://node.example:8443/api/v1/attachments/att_"+"ab".repeat(32);
+    String media=prefix+new org.json.JSONObject().put("v",1).put("text","")
+        .put("attachment",new org.json.JSONObject().put("kind","file").put("url",capability).put("key",key).put("bytes",42).put("name","file.txt")).toString();
+    String preview=LoomContentProjection.quotePreview(media,"node.example:8443","Attachment","Location","Unsupported");
+    assertEquals("Attachment file.txt",preview);
+    assertFalse(preview.contains(key));assertFalse(preview.contains(capability));
+    String reply=LoomContentProjection.encodeReply("  actual reply ", "client-id", preview, "@alice:node.example:8443");
+    org.json.JSONObject wire=new org.json.JSONObject(reply.substring(prefix.length()));
+    assertEquals("actual reply",wire.getString("text"));assertEquals("client-id",wire.getJSONObject("reply").getString("clientId"));
+    assertTrue(LoomContentProjection.replyMatches(reply,"client-id","@alice:node.example:8443"));
+    assertFalse(LoomContentProjection.replyMatches(reply,"different-client","@alice:node.example:8443"));
+    assertFalse(reply.contains(key));assertFalse(reply.contains(capability));
+    assertEquals("a".repeat(1023),LoomContentProjection.boundedExcerpt("a".repeat(1023)+"😀"));
+    assertNull(LoomContentProjection.quotePreview(prefix+"{\"v\":1,\"text\":\"\",\"control\":{\"op\":\"typing\"}}","node.example:8443","Attachment","Location","Unsupported"));
+ }
 }

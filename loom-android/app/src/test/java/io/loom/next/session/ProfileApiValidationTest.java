@@ -52,11 +52,13 @@ public class ProfileApiValidationTest {
     @Test public void defaultAndCanonicalAvatarRoundTrip()throws Exception{
         for(int color=0;color<=5;color++){
             JSONObject value=avatar(null,color);
-            assertTrue(value.similar(ProfileApi.Avatar.parse(value).toJson()));
+            JSONObject restored=ProfileApi.Avatar.parse(value).toJson();
+            assertEquals(2,restored.length());assertEquals(color,restored.getInt("color"));assertTrue(restored.isNull("png"));
         }
         String exact=png(256,256,0,"sBIT");
         JSONObject value=avatar(exact,4);
-        assertTrue(value.similar(ProfileApi.Avatar.parse(value).toJson()));
+        JSONObject restored=ProfileApi.Avatar.parse(value).toJson();
+        assertEquals(2,restored.length());assertEquals(4,restored.getInt("color"));assertEquals(exact,restored.getString("png"));
         assertEquals(exact,ProfileApi.Avatar.parse(value).toJson().getString("png"));
     }
     @Test public void invalidAvatarSchemaRejected()throws Exception{

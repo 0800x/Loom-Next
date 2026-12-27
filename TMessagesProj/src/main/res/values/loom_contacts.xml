@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomContactSearchHint">Name or Loom address</string>
+    <string name="LoomContactLookupTitle">Find exact address: %1$s</string>
+    <string name="LoomContactNoKnownPeers">No known contacts yet. Search for an exact Loom username or address.</string>
+    <string name="LoomContactIdentityChanged">Identity changed</string>
+</resources>

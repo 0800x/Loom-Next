@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomContactSearchHint">نام یا نشانی لوم</string>
+    <string name="LoomContactLookupTitle">یافتن نشانی دقیق: %1$s</string>
+    <string name="LoomContactNoKnownPeers">هنوز مخاطب شناخته‌شده‌ای نیست. نام کاربری یا نشانی دقیق لوم را جست‌وجو کنید.</string>
+    <string name="LoomContactIdentityChanged">هویت تغییر کرده است</string>
+</resources>

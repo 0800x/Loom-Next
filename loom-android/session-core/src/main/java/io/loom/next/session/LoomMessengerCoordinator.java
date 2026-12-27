@@ -34,6 +34,12 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         public final String id,title,preview;public final long epochMillis;public final int unreadCount;
         public ChatRow(String id,String title,String preview,long epochMillis,int unreadCount){this.id=id;this.title=title;this.preview=preview;this.epochMillis=epochMillis;this.unreadCount=unreadCount;}
     }
+    public static final class ContactRow {
+        public final String address,displayName,conversationId;public final boolean blocked;
+        ContactRow(String address,String displayName,String conversationId,boolean blocked){
+            this.address=address;this.displayName=displayName;this.conversationId=conversationId;this.blocked=blocked;
+        }
+    }
     public enum AttachmentState { AVAILABLE,TRANSFERRING,FAILED,SAVED,UNAVAILABLE }
     /** Presentation metadata only: no capability URL, file key or raw content. */
     public static final class AttachmentRow {
@@ -43,10 +49,20 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             this.displayName=displayName;this.sizeBytes=sizeBytes;this.state=state;this.progressPercent=progressPercent;this.status=status;
         }
     }
+    /** Local, verified quoted-message projection. The targetId is an opaque
+     * local row ID, never a server message ID or a media capability. */
+    public static final class ReplyRow {
+        public final String targetId,sender,preview;
+        public ReplyRow(String targetId,String sender,String preview){this.targetId=targetId;this.sender=sender;this.preview=preview;}
+    }
     public static final class MessageRow {
         public final String id,text;public final long epochMillis;public final boolean outgoing;public final Status status;public final AttachmentRow attachment;
+        public final boolean canReply;public final ReplyRow reply;
         public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status){this(id,text,epochMillis,outgoing,status,null);}
-        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment){this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;}
+        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment){this(id,text,epochMillis,outgoing,status,attachment,false,null);}
+        public MessageRow(String id,String text,long epochMillis,boolean outgoing,Status status,AttachmentRow attachment,boolean canReply,ReplyRow reply){
+            this.id=id;this.text=text;this.epochMillis=epochMillis;this.outgoing=outgoing;this.status=status;this.attachment=attachment;this.canReply=canReply;this.reply=reply;
+        }
     }
     public interface Port {
         void showChats(List<ChatRow> chats,boolean loading,CharSequence error);
@@ -54,6 +70,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void navigateToConversation(String id,CharSequence title);
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
+        default void showContacts(List<ContactRow> contacts,boolean loading,CharSequence error) {}
         default void accountPresentationChanged(String displayName,String address) {}
         default void openOwnProfileEditor(String displayName) {}
         default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
@@ -78,6 +95,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final AtomicBoolean syncRunning=new AtomicBoolean(),promptOpen=new AtomicBoolean();
     private volatile boolean active=true,closed;
     private volatile String selected;
+    private volatile boolean contactsOpen;
     private String ownDisplayName,ownAddress;
     private ProfileApi.Snapshot profileSnapshot;
     private EncryptedChatStore store;
@@ -135,7 +153,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         return s;
     }
     private boolean local(String address){try{return address!=null&&address.equals(address(address));}catch(Exception e){return false;}}
+    public boolean attachmentsAllowed(){return files.available();}
     public void refreshChats(){selected=null;synchronize();}
+    public void refreshContacts(){contactsOpen=true;selected=null;submit(()->{try{renderContacts(null);}catch(Exception e){ui(()->view.showContacts(Collections.emptyList(),false,label(R.string.loom_chat_connection_error)));}synchronize();});}
+    public void closeContacts(){contactsOpen=false;}
     public void refreshMessages(String conversationId){selected=conversationId;synchronize();}
     private void synchronize(){
         if(closed||!active||!syncRunning.compareAndSet(false,true))return;
@@ -206,7 +227,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 String clientId=p.getString("clientId"),messageId=p.getString("id");
                 if(clientId.isEmpty()||clientId.length()>256||messageId.isEmpty()||messageId.length()>256)throw new SecurityException("Invalid message identifier");
                 store.receive(eventId,conversation,header.senderIdentityId,clientId,messageId,ciphertext,header.signature,
-                     text,sender.equals(context.session.address),order,timestamp(p.getString("createdAt")));
+                     text,sender.equals(context.session.address),order,timestamp(p.getString("createdAt")),header.replyToMessageId);
             }catch(SecurityException|IllegalArgumentException|org.json.JSONException invalid){
                 // Cryptographic failures are never rendered or acknowledged. Keep the
                 // original staged encrypted event for audit, don't spin on it forever.
@@ -292,7 +313,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 .setOnDismissListener(d->promptOpen.set(false)).show();
         });
     }
-    public void sendText(String conversationId,String plaintext){
+    public void sendText(String conversationId,String plaintext){sendText(conversationId,plaintext,null);}
+    /** replyTargetRowId comes from the current verified UI row, not a Node
+     * identifier or user supplied quote. Re-resolve against encrypted history. */
+    public void sendText(String conversationId,String plaintext,String replyTargetRowId){
         if(!active||closed){ui(()->view.sendFinished(conversationId,false,label(R.string.loom_chat_connection_error)));return;}
         submit(()->{
             boolean queued=false;
@@ -300,17 +324,25 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 store(context.session);JSONObject c=store.conversation(conversationId);
                 if(c==null)throw new SecurityException("Unknown conversation");
                 ChatApi.Peer own=own(api,context), peer=trusted(api,c.getString("peer"));
-                ChatApi.PendingMessage pending=api.prepareText(conversationId,own,peer,LoomContentProjection.encodeLiteral(plaintext),UUID.randomUUID().toString(),null);
+                String replyId=null,document;
+                if(replyTargetRowId!=null){
+                    EncryptedChatStore.ReplyTarget target=store.requireReplyTarget(conversationId,replyTargetRowId);
+                    String excerpt=quotePreview(target.rawText);
+                    if(excerpt==null)throw new SecurityException("Cannot reply to non-message control content");
+                    replyId=target.serverId;
+                    document=LoomContentProjection.encodeReply(plaintext,target.clientId,excerpt,target.senderAddress);
+                }else document=LoomContentProjection.encodeLiteral(plaintext);
+                ChatApi.PendingMessage pending=api.prepareText(conversationId,own,peer,document,UUID.randomUUID().toString(),replyId);
                 if(pending.deviceSet==null)throw new SecurityException("Missing recipient snapshot");
                 DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
-                String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
-                store.queue(conversationId,pending.clientId,pending.ciphertext,header.signature,canonical,pending.deviceSet,null,System.currentTimeMillis());
+                String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,replyId);
+                store.queue(conversationId,pending.clientId,pending.ciphertext,header.signature,canonical,pending.deviceSet,replyId,System.currentTimeMillis());
                 queued=true;ui(()->view.sendFinished(conversationId,true,null));render(null);
                 // Flush exactly the durable envelope immediately. The next sync will
                 // repeat a failed or uncertain send using the original client ID.
                 flush(api,own,context);render(null);
             }catch(Exception e){
-                int message=e instanceof EncryptedChatStore.StorageFull?R.string.loom_chat_storage_full:R.string.loom_chat_connection_error;
+                int message=e instanceof EncryptedChatStore.StorageFull?R.string.loom_chat_storage_full:e instanceof SecurityException&&replyTargetRowId!=null?R.string.loom_reply_unavailable:R.string.loom_chat_connection_error;
                 if(!queued)ui(()->view.sendFinished(conversationId,false,label(message)));
                 safeRender(label(message));
             }
@@ -421,8 +453,19 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         max=Math.min(max,ceiling);
         if(max>store.readOrder(conversation)){api.markRead(conversation,max);store.markRead(conversation,max);}
     }
+    private String quotePreview(String raw){
+        return LoomContentProjection.quotePreview(raw,node.authority,label(R.string.loom_content_attachment),label(R.string.loom_content_location),label(R.string.loom_content_unsupported));
+    }
+    private ReplyRow replyProjection(String conversation,JSONObject row){
+        try{
+            EncryptedChatStore.ReplyTarget target=store.resolveReplyTarget(conversation,row);
+            if(target==null)return null;
+            String preview=quotePreview(target.rawText);
+            return preview==null?null:new ReplyRow(target.rowId,target.senderAddress,preview);
+        }catch(Exception invalid){return null;}
+    }
     private void render(String error)throws Exception{
-        if(store==null){ui(()->view.showChats(Collections.emptyList(),false,error));return;}
+        if(store==null){ui(()->view.showChats(Collections.emptyList(),false,error));renderContacts(error);return;}
         List<JSONObject> conversations=store.conversations(),messages=store.messages(),events=store.events();
         List<MediaDraftStore.Draft> drafts=Collections.emptyList();
         if(mediaStore!=null){try{drafts=mediaStore.drafts();}catch(Exception ignored){}}
@@ -451,7 +494,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 }
                 if(time>=latest){latest=time;preview=attachment==null?projected:label(R.string.loom_content_attachment)+" "+attachment.displayName;}
                 if(!outgoing&&m.getLong("order")>read)unread++;
-                if(conversation.equals(id))visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment));
+                if(conversation.equals(id)){
+                    boolean canReply=verified&&!blockedPeers.contains(peer)&&store.canReply(conversation,mid);
+                    visible.add(new MessageRow(mid,projected,time,outgoing,Status.valueOf(m.getString("status")),attachment,canReply,replyProjection(conversation,m)));
+                }
             }
             for(MediaDraftStore.Draft draft:drafts){
                 if(!conversation.equals(draft.conversation)||store.outgoing(draft.id)!=null)continue;
@@ -468,6 +514,13 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         Collections.sort(visible,(a,b)->Long.compare(a.epochMillis,b.epochMillis));
         String currentTitle=title,currentReason=reason;boolean ready=canSend;
         ui(()->{view.showChats(chats,false,error);if(id!=null)view.showConversation(id,currentTitle,visible,false,currentReason,ready);});
+        renderContacts(error);
+    }
+    private void renderContacts(String error)throws Exception{
+        if(!contactsOpen)return;
+        List<ContactRow> rows=store==null?Collections.emptyList():
+            LoomContactProjection.project(store.pins(),store.conversations(),blockedPeers);
+        ui(()->{if(contactsOpen)view.showContacts(rows,false,error);});
     }
     private void safeRender(String error){try{render(error);}catch(Exception e){ui(()->view.showChats(null,false,error));}}
     private static long timestamp(String value){

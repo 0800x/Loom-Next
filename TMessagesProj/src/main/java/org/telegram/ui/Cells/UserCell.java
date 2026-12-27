@@ -67,6 +67,9 @@ import java.util.HashSet;
 public class UserCell extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
 
     public BackupImageView avatarImageView;
+    private final boolean loomPresentation;
+    private ImageView loomAvatarView;
+    private boolean loomBlocked;
     protected SimpleTextView nameTextView;
     protected SimpleTextView statusTextView;
     private ImageView imageView;
@@ -137,8 +140,52 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     private final int padding;
 
     public UserCell(Context context, int padding, int checkbox, boolean admin, boolean needAddButton, Theme.ResourcesProvider resourcesProvider) {
+        this(context, padding, checkbox, admin, needAddButton, resourcesProvider, false);
+    }
+
+    /** The actual UserCell's original contact-list geometry, from a verified Loom row. */
+    public static UserCell forLoom(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new UserCell(context, 58, 0, false, false, resourcesProvider, true);
+    }
+
+    private UserCell(Context context, int padding, int checkbox, boolean admin, boolean needAddButton,
+                     Theme.ResourcesProvider resourcesProvider, boolean loomPresentation) {
         super(context);
+        this.loomPresentation = loomPresentation;
         this.resourcesProvider = resourcesProvider;
+        if (loomPresentation) {
+            this.padding = padding;
+            this.callCellStyle = true;
+            statusColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
+            statusOnlineColor = statusColor;
+            avatarDrawable = new AvatarDrawable(resourcesProvider);
+            loomAvatarView = new ImageView(context);
+            loomAvatarView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            loomAvatarView.setImageDrawable(avatarDrawable);
+            addView(loomAvatarView, LayoutHelper.createFrame(44, 44, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP,
+                    LocaleController.isRTL ? 0 : 8 + padding, 6, LocaleController.isRTL ? 8 + padding : 0, 0));
+            nameTextView = new SimpleTextView(context);
+            ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+            nameTextView.setTypeface(AndroidUtilities.bold());
+            nameTextView.setTextSize(15);
+            nameTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
+            addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20,
+                    (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP,
+                    LocaleController.isRTL ? 30 : (66 + padding), 10,
+                    LocaleController.isRTL ? (66 + padding) : 30, 0));
+            statusTextView = new SimpleTextView(context);
+            statusTextView.setTextColor(statusColor);
+            statusTextView.setTextSize(13);
+            statusTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
+            addView(statusTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20,
+                    (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP,
+                    LocaleController.isRTL ? 30 : (66 + padding), 32,
+                    LocaleController.isRTL ? (66 + padding) : 30, 0));
+            botVerification = null;
+            emojiStatus = null;
+            setFocusable(true);
+            return;
+        }
 
         int additionalPadding;
         if (needAddButton) {
@@ -326,6 +373,27 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
         return nameTextView.getText();
     }
 
+    public void setLoomContact(String address, String displayName, boolean blocked, boolean divider) {
+        if (!loomPresentation || address == null || address.isEmpty() || displayName == null) {
+            throw new IllegalStateException("Dedicated authenticated Loom contact cell required");
+        }
+        setTag(address);
+        loomBlocked = blocked;
+        currentName = displayName.isEmpty() ? address : displayName;
+        currentStatus = blocked ? address + " · " + getString(R.string.LoomContactIdentityChanged) : address;
+        nameTextView.setText(currentName);
+        statusTextView.setText(currentStatus);
+        setContentDescription(currentName + ", " + currentStatus);
+        statusTextView.setTextColor(blocked ? Theme.getColor(Theme.key_text_RedRegular, resourcesProvider) : statusColor);
+        avatarDrawable.setInfo(address.hashCode(), currentName.toString(), null);
+        loomAvatarView.invalidate();
+        if (needDivider != divider) requestLayout();
+        needDivider = divider;
+        setEnabled(!blocked);
+        setWillNotDraw(!divider);
+        invalidate();
+    }
+
     public void setData(Object object, CharSequence name, CharSequence status, int resId) {
         setData(object, null, name, status, resId, false);
     }
@@ -340,6 +408,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     }
 
     public void setData(Object object, TLRPC.EncryptedChat ec, CharSequence name, CharSequence status, int resId, boolean divider) {
+        if (loomPresentation) throw new IllegalStateException("Cannot bind Telegram peer to Loom contact");
         if (object == null && name == null && status == null) {
             currentStatus = null;
             currentName = null;
@@ -526,6 +595,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     }
 
     public void update(int mask) {
+        if (loomPresentation) return;
         TLRPC.FileLocation photo = null;
         String newName = null;
         TLRPC.User currentUser = null;
@@ -771,6 +841,12 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
 
     @Override
     public void updateColors() {
+        if (loomPresentation) {
+            refreshStatusColors();
+            statusTextView.setTextColor(loomBlocked ? Theme.getColor(Theme.key_text_RedRegular, resourcesProvider) : statusColor);
+            loomAvatarView.invalidate();
+            return;
+        }
         try {
             // recolor in place (a full update(0) re-bind every theme frame is too heavy)
             final int oldStatusColor = statusColor, oldStatusOnlineColor = statusOnlineColor;
@@ -865,6 +941,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomPresentation) return;
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         emojiStatus.attach();
         botVerification.attach();
@@ -873,6 +950,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (loomPresentation) return;
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         emojiStatus.detach();
         botVerification.detach();

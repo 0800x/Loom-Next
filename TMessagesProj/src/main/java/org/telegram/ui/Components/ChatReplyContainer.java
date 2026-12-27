@@ -30,19 +30,39 @@ import java.util.HashSet;
 public class ChatReplyContainer extends FrameLayout {
 
     private final Theme.ResourcesProvider resourcesProvider;
+    private final boolean loomLocal;
 
     public Layout[] layouts = new Layout[2];
 
     public ChatReplyContainer(Context context, Theme.ResourcesProvider resourcesProvider) {
+        this(context, resourcesProvider, false);
+    }
+
+    public static ChatReplyContainer forLoom(Context context, Theme.ResourcesProvider resourcesProvider) {
+        return new ChatReplyContainer(context, resourcesProvider, true);
+    }
+
+    private ChatReplyContainer(Context context, Theme.ResourcesProvider resourcesProvider, boolean loomLocal) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+        this.loomLocal = loomLocal;
 
         for (int i = 0; i < layouts.length; ++i) {
-            layouts[i] = new Layout(context, resourcesProvider);
+            layouts[i] = new Layout(context, resourcesProvider, loomLocal);
             addView(layouts[i], LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
         }
         layouts[0].setVisibility(View.VISIBLE);
         layouts[1].setVisibility(View.GONE);
+        if (loomLocal) layouts[0].active = true;
+    }
+
+    /** Plain authenticated local reply metadata; no MessageObject or media loader required. */
+    public void setLoomText(CharSequence sender, CharSequence preview) {
+        if (!loomLocal) throw new IllegalStateException("Loom reply presentation only");
+        Layout layout = current();
+        layout.icon.setImageResource(R.drawable.ic_ab_reply);
+        layout.name.setText(sender);
+        layout.obj.setText(preview);
     }
 
     public Layout current() {
@@ -114,6 +134,10 @@ public class ChatReplyContainer extends FrameLayout {
         public boolean active;
 
         public Layout(Context context, Theme.ResourcesProvider resourcesProvider) {
+            this(context, resourcesProvider, false);
+        }
+
+        private Layout(Context context, Theme.ResourcesProvider resourcesProvider, boolean loomLocal) {
             super(context);
             this.resourcesProvider = resourcesProvider;
 
@@ -128,7 +152,7 @@ public class ChatReplyContainer extends FrameLayout {
 
             obj = new SimpleTextView(context);
             obj.setTextSize(14);
-            NotificationCenter.listenEmojiLoading(obj);
+            if (!loomLocal) NotificationCenter.listenEmojiLoading(obj);
             addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
 
             objHint = new SimpleTextView(context);
@@ -137,6 +161,13 @@ public class ChatReplyContainer extends FrameLayout {
             objHint.setAlpha(0f);
             addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 52, 24, 0, 0));
 
+            if (loomLocal) {
+                objHint.setVisibility(GONE);
+                // The original text/icon rows are safe. Do not construct BackupImageView or spoiler/media state.
+                image = null;
+                updateColors();
+                return;
+            }
             SpoilerEffect replySpoilerEffect = new SpoilerEffect();
             image = new BackupImageView(context) {
                 Path path = new Path();

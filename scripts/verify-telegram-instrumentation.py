@@ -5,7 +5,7 @@ import re
 
 TEST_CLASS = "org.telegram.ui.LoomTelegramEndToEndTest"
 TEST_METHOD = "genuineTelegramLauncherAndBidirectionalDirectText"
-MARKERS = set("LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart LoomGateFileAttachmentRoundtrip LoomGateRecoveryLater LoomGateVisualLayout LoomGateOwnProfileUpdate".split())
+MARKERS = set("LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart LoomGateFileAttachmentRoundtrip LoomGateRecoveryLater LoomGateVisualLayout LoomGateOwnProfileUpdate LoomGateAuthenticatedReply LoomGateContactsAdapter LoomGateLoginActivity".split())
 
 
 def verify(raw):

@@ -66,6 +66,48 @@ public class RealNodeIntegrationTest {
         throw new AssertionError("Missing real Node event: "+kind);
     }
 
+    /** Actual same-Node routing rewrites only the msg_/rmsg_ prefix.
+     * Both directions preserve the source-side signed replyId in transport
+     * and in encrypted content. Retry is byte-identical and idempotent. */
+    private static void replyRoundTrip(Person alice,Person bob,ChatApi aliceChat,ChatApi bobChat,
+            ChatApi.Peer aliceOwn,ChatApi.Peer bobPeer,ChatApi.Peer bobOwn,ChatApi.Peer alicePeer,
+            String aliceConversation,String originalClient,String originalText,ChatApi.SendReceipt originalReceipt,ChatApi.Event originalIncoming)throws Exception{
+        String bobConversation=originalIncoming.payload.getString("conversationId"),bobTargetId=originalIncoming.payload.getString("id");
+        assertEquals(LoomReplyBinding.alias(originalReceipt.messageId),bobTargetId);
+        String replyClient=UUID.randomUUID().toString();
+        String replyDoc=LoomContentProjection.encodeReply("پاسخ واقعی 🌱",originalClient,originalText,alice.session.address);
+        ChatApi.PendingMessage reply=bobChat.prepareText(bobConversation,bobOwn,alicePeer,replyDoc,replyClient,bobTargetId);
+        ChatApi.SendReceipt bobReceipt=bobChat.send(reply);
+        ChatApi.PendingMessage restored=ChatApi.PendingMessage.restore(new JSONObject(reply.toJson().toString()));
+        assertEquals(bobTargetId,restored.replyToMessageId);assertEquals(reply.ciphertext,restored.ciphertext);
+        assertEquals(bobReceipt.messageId,bobChat.send(restored).messageId);
+        ChatApi.Event aliceIncoming=awaitEvent(aliceChat,"message.created",replyClient);
+        assertEquals(aliceConversation,aliceIncoming.payload.getString("conversationId"));
+        assertEquals(LoomReplyBinding.alias(bobReceipt.messageId),aliceIncoming.payload.getString("id"));
+        assertEquals(bobTargetId,aliceIncoming.payload.getString("replyToMessageId"));
+        assertEquals(originalReceipt.messageId,LoomReplyBinding.alias(aliceIncoming.payload.getString("replyToMessageId")));
+        assertFalse(aliceIncoming.payload.toString().contains(originalText));
+        assertEquals(replyDoc,aliceChat.decryptText(aliceIncoming,aliceOwn,bobPeer,alice.agreement));
+        assertTrue(LoomContentProjection.replyMatches(replyDoc,originalClient,alice.session.address));
+        assertFalse(LoomContentProjection.replyMatches(replyDoc,"another-client",alice.session.address));
+        JSONObject tampered=new JSONObject(aliceIncoming.payload.toString()).put("replyToMessageId",bobReceipt.messageId);
+        ChatApi.Event invalid=ChatApi.Event.restore(aliceIncoming.kind,tampered,aliceIncoming.order,aliceIncoming.eventId);
+        assertThrows(SecurityException.class,()->aliceChat.decryptText(invalid,aliceOwn,bobPeer,alice.agreement));
+
+        // Reply to the reply in the opposite direction, using Alice's rmsg
+        // identifier. Bob resolves its exact msg counterpart.
+        String backClient=UUID.randomUUID().toString();
+        String aliceTarget=aliceIncoming.payload.getString("id");
+        String backDoc=LoomContentProjection.encodeReply("second reply",replyClient,"پاسخ واقعی 🌱",bob.session.address);
+        ChatApi.PendingMessage back=aliceChat.prepareText(aliceConversation,aliceOwn,bobPeer,backDoc,backClient,aliceTarget);
+        aliceChat.send(back);
+        ChatApi.Event bobIncoming=awaitEvent(bobChat,"message.created",backClient);
+        assertEquals(bobConversation,bobIncoming.payload.getString("conversationId"));
+        assertEquals(aliceTarget,bobIncoming.payload.getString("replyToMessageId"));
+        assertEquals(bobReceipt.messageId,LoomReplyBinding.alias(bobIncoming.payload.getString("replyToMessageId")));
+        assertEquals(backDoc,bobChat.decryptText(bobIncoming,bobOwn,alicePeer,bob.agreement));
+    }
+
     /** The same actual production binary transport on the real Node used by direct text. */
     private static void fileRoundTrip(DiscoveryVerifier.Verified node,Person alice,Person bob,
             ChatApi aliceChat,ChatApi bobChat,ChatApi.Peer aliceOwn,ChatApi.Peer bobPeer,
@@ -228,6 +270,7 @@ public class RealNodeIntegrationTest {
                 assertEquals("recipient-device",awaitEvent(aliceChat,"message.delivered",clientId).payload.getString("deliveryEvidence"));
                 bobChat.markRead(incoming.payload.getString("conversationId"),incoming.payload.getLong("serverOrder"));
                 awaitEvent(aliceChat,"message.read",clientId);
+                replyRoundTrip(alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation,clientId,plaintext,receipt,incoming);
                 fileRoundTrip(node,alice,bob,aliceChat,bobChat,aliceOwn,bobPeer,bobOwn,alicePeer,conversation);
                 bobChat.revokeCurrentDevice();
                 assertEquals(0,aliceChat.resolvePeer(bob.session.address).devices.size());

@@ -3952,6 +3952,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     private org.telegram.ui.Cells.TextDetailSettingsCell loomAttachmentDetails;
     private TextView loomRemoveAttachment;
     private BottomSheet loomAttachmentSheet;
+    private ChatActivity.LoomReplyRow loomReplyDraft;
+    private FrameLayout loomReplyPanel;
+    private ChatReplyContainer loomReplyContainer;
+    private ImageView loomReplyClose;
+    private Runnable loomReplyCancel;
 
     public static ChatActivityEnterView forLoom(Activity context, SizeNotifierFrameLayout parent, ChatActivity fragment,
                                                 Theme.ResourcesProvider resourcesProvider, LoomTextSender sender) {
@@ -3965,6 +3970,23 @@ public class ChatActivityEnterView extends FrameLayout implements
         setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
         LinearLayout column = new LinearLayout(context);
         column.setOrientation(LinearLayout.VERTICAL);
+        // Original upstream ChatReplyContainer and original input-clear close affordance.
+        loomReplyPanel = new FrameLayout(context);
+        loomReplyPanel.setVisibility(GONE);
+        loomReplyContainer = ChatReplyContainer.forLoom(context, resourcesProvider);
+        loomReplyPanel.addView(loomReplyContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.NO_GRAVITY, 0, 0, 52, 0));
+        loomReplyClose = new ImageView(context);
+        loomReplyClose.setImageResource(R.drawable.input_clear);
+        loomReplyClose.setScaleType(ImageView.ScaleType.CENTER);
+        ThemeBind.colorFilter(loomReplyClose, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+        loomReplyClose.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        loomReplyClose.setContentDescription(getString(R.string.AccDescrCancelReply));
+        loomReplyClose.setFocusable(true);
+        loomReplyClose.setOnClickListener(v -> {
+            if (loomPendingDraft == null && loomReplyCancel != null) loomReplyCancel.run();
+        });
+        loomReplyPanel.addView(loomReplyClose, LayoutHelper.createFrame(52, 46, Gravity.RIGHT | Gravity.TOP));
+        column.addView(loomReplyPanel, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, dp(48)));
         loomAttachmentPreview = new LinearLayout(context);
         loomAttachmentPreview.setGravity(Gravity.CENTER_VERTICAL);
         loomAttachmentPreview.setVisibility(GONE);
@@ -3998,11 +4020,11 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomAttachButton.setVisibility(GONE);
         loomAttachButton.setOnClickListener(v -> {
             if (loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
-                    || loomAttachmentDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
+                    || loomAttachmentDraft != null || loomReplyDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
             BottomSheet.Builder sheet = new BottomSheet.Builder(parentActivity, false, resourcesProvider);
             sheet.setItems(new CharSequence[] { getString(R.string.Files) }, new int[] { R.drawable.msg_input_attach2 }, (dialog, which) -> {
                 if (which == 0 && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend
-                        && loomAttachmentDraft == null && loomPendingDraft == null) loomAttachmentActions.pick();
+                        && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null) loomAttachmentActions.pick();
             });
             BottomSheet current = sheet.create();
             if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
@@ -4068,10 +4090,18 @@ public class ChatActivityEnterView extends FrameLayout implements
         sendButton.setIconDimmed(!enabled);
         messageEditText.setEnabled(loomCanSend);
         if (loomAttachButton != null) {
-            boolean pickAllowed = loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomPendingDraft == null;
+            boolean pickAllowed = loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
             loomAttachButton.setVisibility(loomAttachmentSupported ? VISIBLE : GONE);
             loomAttachButton.setEnabled(pickAllowed);
             loomAttachButton.setAlpha(pickAllowed ? 1f : .45f);
+        }
+        if (loomReplyPanel != null) {
+            loomReplyPanel.setVisibility(loomReplyDraft == null ? GONE : VISIBLE);
+            loomReplyClose.setEnabled(loomPendingDraft == null);
+            loomReplyClose.setAlpha(loomReplyClose.isEnabled() ? 1f : .45f);
+            if (loomReplyDraft != null)
+                loomReplyContainer.setLoomText(loomReplyDraft.sender, loomReplyDraft.preview);
+            else loomReplyContainer.setLoomText("", "");
         }
         if (loomAttachmentPreview != null) {
             boolean hasDraft = loomAttachmentSupported && loomAttachmentDraft != null;
@@ -4087,6 +4117,24 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         }
 
+    }
+
+    public boolean isLoomSendPending() {
+        return loomTextOnly && loomPendingDraft != null;
+    }
+
+    public void focusLoomComposer() {
+        if (loomTextOnly && messageEditText != null && loomCanSend) {
+            messageEditText.requestFocus();
+            AndroidUtilities.showKeyboard(messageEditText);
+        }
+    }
+
+    public void setLoomReplyDraft(ChatActivity.LoomReplyRow draft, Runnable cancel) {
+        if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
+        loomReplyDraft = draft;
+        loomReplyCancel = draft == null ? null : cancel;
+        updateLoomSendButton();
     }
 
     public void setLoomAttachmentActions(LoomAttachmentActions actions) {
@@ -11076,6 +11124,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomAttachmentSupported = false;
             loomAttachmentDraft = null;
             loomAttachmentActions = null;
+            loomReplyDraft = null;
+            loomReplyCancel = null;
             if (loomAttachmentSheet != null) {
                 loomAttachmentSheet.dismiss();
                 loomAttachmentSheet = null;

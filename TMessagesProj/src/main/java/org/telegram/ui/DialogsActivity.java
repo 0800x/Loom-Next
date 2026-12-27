@@ -2726,7 +2726,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private LoomDialogsSource loomSource;
     private final ArrayList<LoomDialogRow> loomRows = new ArrayList<>();
     private RecyclerListView loomList;
-    private RecyclerListView.SelectionAdapter loomAdapter;
+    private DialogsAdapter loomAdapter;
     private TextView loomStatusView;
     private FragmentFloatingButton loomComposeButton;
     private CharSequence loomStatus;
@@ -2764,7 +2764,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             loomRows.clear();
             loomRows.addAll(rows);
-            if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+            if (loomAdapter != null) loomAdapter.setLoomRows(loomRows);
         }
         loomStatus = status;
         updateLoomStatus();
@@ -2791,38 +2791,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         // Keep the last dialog reachable behind the real floating compose control.
         loomList.setClipToPadding(false);
         loomList.setPadding(0, 0, 0, dp(76));
-        loomAdapter = new RecyclerListView.SelectionAdapter() {
-            @Override
-            public int getItemCount() { return loomRows.size(); }
-            @Override
-            public boolean isEnabled(RecyclerView.ViewHolder holder) { return true; }
-            @Override
-            public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-                DialogCell cell = new DialogCell(null, parent.getContext(), false, false, currentAccount, getResourceProvider());
-                cell.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                return new RecyclerListView.Holder(cell);
-            }
-            @Override
-            public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-                LoomDialogRow row = loomRows.get(position);
-                DialogCell.CustomDialog presentation = new DialogCell.CustomDialog();
-                presentation.id = row.displayId; // avatar seed only
-                presentation.name = row.title;
-                presentation.message = row.preview;
-                presentation.date = row.date;
-                presentation.unread_count = row.unreadCount;
-                presentation.sent = row.sentState;
-                DialogCell cell = (DialogCell) holder.itemView;
-                // Original DialogCell divider aligned to the avatar/name layout in RTL and LTR.
-                cell.useSeparator = position < loomRows.size() - 1;
-                cell.setLoomDialog(presentation);
-            }
-        };
+        loomAdapter = new DialogsAdapter(this, context, DIALOGS_TYPE_DEFAULT, 0,
+                false, new ArrayList<Long>(), currentAccount, null);
+        loomAdapter.setRecyclerListView(loomList);
         loomList.setAdapter(loomAdapter);
+        loomAdapter.setLoomRows(loomRows);
         loomList.setOnItemClickListener((view, position) -> {
-            if (loomSource != null && position >= 0 && position < loomRows.size()) {
-                // Never route via getDialogId()/numeric avatar seed.
-                loomSource.openConversation(DialogsActivity.this, loomRows.get(position).id);
+            int boundPosition = loomList.getChildAdapterPosition(view);
+            LoomDialogRow row = loomAdapter == null ? null : loomAdapter.getLoomRow(boundPosition);
+            if (loomSource != null && row != null && row.id.equals(view.getTag())) {
+                // Adapter snapshot, not mutable host indexes or numeric avatar seed.
+                loomSource.openConversation(DialogsActivity.this, row.id);
             }
         });
         root.addView(loomList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -3164,7 +3143,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             LoomDialogsSource source = loomSource;
             loomSource = null;
             loomRows.clear();
-            if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+            if (loomAdapter != null) loomAdapter.clearLoomRows();
+            if (loomList != null) {
+                loomList.setAdapter(null);
+                loomList.getRecycledViewPool().clear();
+            }
+            loomAdapter = null;
             if (loomComposeButton != null) loomComposeButton.setOnClickListener(null);
             loomComposeButton = null;
             super.onFragmentDestroy();

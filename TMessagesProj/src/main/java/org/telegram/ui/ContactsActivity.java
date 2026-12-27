@@ -177,6 +177,206 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         void didSelectContact(TLRPC.User user, String param, ContactsActivity activity);
     }
 
+    public interface LoomContactsSource {
+        void refresh(ContactsActivity screen);
+        void resolve(ContactsActivity screen, String exactAddress);
+        default void closed(ContactsActivity screen) { }
+    }
+
+    /** Immutable, already verified local peer record. No phonebook or Telegram identity. */
+    public static final class LoomContactRow {
+        public final String address, displayName, conversationId;
+        public final boolean blocked;
+        public LoomContactRow(String address, String displayName, String conversationId, boolean blocked) {
+            if (address == null || address.isEmpty() || address.length() > 320 ||
+                    displayName == null || displayName.length() > 160 ||
+                    conversationId != null && (conversationId.isEmpty() || conversationId.length() > 256)) {
+                throw new IllegalArgumentException("Invalid real Loom contact");
+            }
+            this.address = address;
+            this.displayName = displayName;
+            this.conversationId = conversationId;
+            this.blocked = blocked;
+        }
+    }
+
+    private LoomContactsSource loomSource;
+    private final ArrayList<LoomContactRow> loomRows = new ArrayList<>();
+    private boolean loomStartSearch;
+    private String loomQuery = "";
+    private CharSequence loomStatus;
+    private android.widget.TextView loomEmpty;
+    private ActionBarMenuItem loomSearchItem;
+
+    public static ContactsActivity forLoom(LoomContactsSource source) {
+        return forLoom(source, false);
+    }
+
+    public static ContactsActivity forLoom(LoomContactsSource source, boolean startSearch) {
+        if (source == null) throw new IllegalArgumentException("Authenticated Loom source required");
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        ContactsActivity fragment = new ContactsActivity(args);
+        fragment.loomSource = source;
+        fragment.loomStartSearch = startSearch;
+        return fragment;
+    }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    @Override
+    protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+
+    // Only make a local username or a complete address an explicit lookup
+    // action. The transport remains responsible for exact pinned authority.
+    public static boolean isLoomLookupQuery(String query) {
+        if (query == null || query.length() > 320) return false;
+        String value = query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!value.startsWith("@")) value = "@" + value;
+        int colon = value.indexOf(':');
+        String localName = colon < 0 ? value : value.substring(0, colon);
+        if (!localName.matches("@[a-z0-9_][a-z0-9_.-]{2,31}")) return false;
+        if (colon < 0) return true;
+        String authority = value.substring(colon + 1);
+        return !authority.isEmpty() && authority.matches("[a-z0-9.\\-:\\[\\]]+");
+    }
+
+    public void showLoomContacts(java.util.List<LoomContactRow> rows, CharSequence status) {
+        if (!isLoomTransport() || loomSource == null) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Loom snapshots must be applied on the main thread");
+        }
+        if (rows != null) {
+            HashSet<String> addresses = new HashSet<>();
+            for (LoomContactRow row : rows) {
+                if (row == null || !addresses.add(row.address)) throw new IllegalArgumentException("Duplicate Loom contact");
+            }
+            loomRows.clear();
+            loomRows.addAll(rows);
+            if (listViewAdapter != null) listViewAdapter.setLoomRows(loomRows, loomQuery);
+        }
+        loomStatus = status;
+        updateLoomContactsUi();
+    }
+
+    private void updateLoomContactsUi() {
+        if (loomEmpty != null && listViewAdapter != null) {
+            loomEmpty.setText(!TextUtils.isEmpty(loomStatus) ? loomStatus : getString(
+                    loomQuery.isEmpty() ? R.string.LoomContactNoKnownPeers : R.string.NoResult));
+            loomEmpty.setVisibility(listViewAdapter.getItemCount() == 0 ? View.VISIBLE : View.GONE);
+            listView.setFastScrollVisible(listViewAdapter.getItemCount() > 0 && loomQuery.isEmpty());
+        }
+        if (actionBar != null && !actionBar.isSearchFieldVisible()) {
+            actionBar.setSubtitle(TextUtils.isEmpty(loomStatus) ? null : loomStatus);
+        }
+    }
+
+    private void resolveLoomContact(String address) {
+        if (loomSource != null && isLoomLookupQuery(address)) {
+            String normalized = address.trim();
+            if (!normalized.startsWith("@")) normalized = "@" + normalized;
+            for (LoomContactRow row : loomRows) {
+                int colon = row.address.indexOf(':');
+                if (row.blocked && (row.address.equalsIgnoreCase(normalized)
+                        || normalized.indexOf(':') < 0 && colon > 0 && row.address.substring(0, colon).equalsIgnoreCase(normalized))) {
+                    loomStatus = getString(R.string.LoomContactIdentityChanged);
+                    updateLoomContactsUi();
+                    return;
+                }
+            }
+            if (loomSearchItem != null && loomSearchItem.getSearchField() != null) {
+                AndroidUtilities.hideKeyboard(loomSearchItem.getSearchField());
+            }
+            loomSource.resolve(this, address);
+        }
+    }
+
+    private View createLoomContactsView(Context context) {
+        actionBar.setTitle(getString(R.string.NewMessageTitle));
+        actionBar.setBackButtonDrawable(new BackDrawable(false));
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
+        });
+        loomSearchItem = actionBar.createMenu().addItem(search_button, R.drawable.outline_header_search);
+        loomSearchItem.setContentDescription(getString(R.string.SearchContacts));
+        loomSearchItem.setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+            @Override public void onSearchExpand() { }
+            @Override public void onSearchCollapse() {
+                loomQuery = "";
+                if (listViewAdapter != null) listViewAdapter.filterLoomRows(loomQuery);
+                updateLoomContactsUi();
+            }
+            @Override public void onTextChanged(EditText editText) {
+                loomQuery = editText.getText().toString();
+                if (listViewAdapter != null) listViewAdapter.filterLoomRows(loomQuery);
+                updateLoomContactsUi();
+            }
+            @Override public void onSearchPressed(EditText editText) {
+                resolveLoomContact(editText.getText().toString().trim());
+            }
+        });
+        loomSearchItem.setSearchFieldHint(getString(R.string.LoomContactSearchHint));
+        if (loomSearchItem.getSearchField() != null) {
+            loomSearchItem.getSearchField().setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN |
+                    android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            loomSearchItem.getSearchField().setSingleLine(true);
+        }
+        // Creating the original search field sets an item content-description
+        // from the hint; preserve the explicit accessible search-button label.
+        loomSearchItem.setContentDescription(getString(R.string.SearchContacts));
+
+        // Real original ContactsActivity/ContactsAdapter list, sticky letter
+        // headers, fast scroll and native UserCell geometry. No phonebook,
+        // fake presence or Telegram global-search account adapter.
+        FrameLayout root = new FrameLayout(context);
+        ThemeBind.backgroundColor(root, Theme.key_windowBackgroundWhite);
+        fragmentView = root;
+        listView = new RecyclerListView(context, getResourceProvider());
+        listViewAdapter = new ContactsAdapter(context, this, 1, false, null, null, 0);
+        listViewAdapter.setSortType(ContactsAdapter.SORT_TYPE_BY_NAME, false);
+        listViewAdapter.setSectionLetterTextSize(17);
+        listViewAdapter.includeSearch = false;
+        DefaultItemAnimator animator = new DefaultItemAnimator();
+        animator.setSupportsChangeAnimations(false);
+        animator.setAddDuration(150);
+        animator.setRemoveDuration(150);
+        listView.setItemAnimator(animator);
+        listView.setSections();
+        listView.setSectionsType(RecyclerListView.SECTIONS_TYPE_STICKY_HEADERS);
+        listView.setFastScrollEnabled(RecyclerListView.FastScroll.LETTER_TYPE);
+        listView.setVerticalScrollBarEnabled(false);
+        listView.setLayoutManager(layoutManager = new LinearLayoutManager(context));
+        listView.setAdapter(listViewAdapter);
+        listView.setClipToPadding(false);
+        scrollHelper = new RecyclerAnimationScrollHelper(listView, layoutManager);
+        root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        loomEmpty = new android.widget.TextView(context);
+        loomEmpty.setGravity(Gravity.CENTER);
+        loomEmpty.setPadding(dp(24), dp(12), dp(24), dp(12));
+        loomEmpty.setTextSize(15);
+        loomEmpty.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        loomEmpty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(loomEmpty, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        listView.setOnItemClickListener((view, position, x, y) -> {
+            int bound = listView.getChildAdapterPosition(view);
+            if (bound < 0 || listViewAdapter == null) return;
+            Object item = listViewAdapter.getItem(bound);
+            if (item instanceof LoomContactRow) {
+                LoomContactRow row = (LoomContactRow) item;
+                if (!row.blocked && row.address.equals(view.getTag())) resolveLoomContact(row.address);
+            } else if (item instanceof ContactsAdapter.LoomLookupRow) {
+                String query = ((ContactsAdapter.LoomLookupRow) item).exactQuery;
+                if (query.equals(view.getTag())) resolveLoomContact(query);
+            }
+        });
+        listViewAdapter.setLoomRows(loomRows, loomQuery);
+        updateLoomContactsUi();
+        return fragmentView;
+    }
+
     public ContactsActivity(Bundle args) {
         super(args);
     }
@@ -184,6 +384,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
+        if (isLoomTransport()) { checkPermission = false; return loomSource != null; }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.contactsDidLoad);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.encryptedChatCreated);
@@ -225,6 +426,21 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomContactsSource source = loomSource;
+            loomSource = null;
+            loomRows.clear();
+            loomQuery = "";
+            if (listViewAdapter != null) listViewAdapter.clearLoomRows();
+            if (listView != null) {
+                listView.setAdapter(null);
+                listView.getRecycledViewPool().clear();
+            }
+            listViewAdapter = null;
+            super.onFragmentDestroy();
+            if (source != null) source.closed(this);
+            return;
+        }
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.contactsDidLoad);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateInterfaces);
@@ -243,11 +459,12 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     protected boolean useSimpleActionBar() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomContactsView(context);
         searching = false;
         searchWas = false;
 
@@ -1053,6 +1270,13 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) {
+            if (actionBar != null && actionBar.isSearchFieldVisible()) {
+                if (invoked) actionBar.closeSearchField();
+                return false;
+            }
+            return super.onBackPressed(invoked);
+        }
         if (simpleActionBar.isActionModeShowed()) {
             if (invoked) hideActionMode();
             return false;
@@ -1067,6 +1291,18 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) {
+            if (loomSource != null) loomSource.refresh(this);
+            if (loomStartSearch) {
+                loomStartSearch = false;
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (loomSource != null && actionBar != null && !actionBar.isSearchFieldVisible()) {
+                        actionBar.openSearchField("", false);
+                    }
+                });
+            }
+            return;
+        }
         if (listViewAdapter != null) {
             listViewAdapter.notifyDataSetChanged();
         }
@@ -1075,6 +1311,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        if (isLoomTransport()) return;
         if (checkPermission && Build.VERSION.SDK_INT >= 23) {
             Activity activity = getParentActivity();
             if (activity != null) {
@@ -1145,6 +1382,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        if (isLoomTransport()) return;
         if (requestCode == 1) {
             for (int a = 0; a < permissions.length; a++) {
                 if (grantResults.length <= a) {
@@ -1178,6 +1416,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public void onPause() {
         super.onPause();
+        if (isLoomTransport()) return;
         if (simpleActionBar != null) {
             simpleActionBar.closeSearchField();
         }
@@ -1316,7 +1555,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
 
     private int additionNavigationBarHeight;
@@ -1332,6 +1571,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onAnimatedInsetsChanged(View view, WindowInsetsCompat insets) {
+        if (isLoomTransport()) return;
         imeInsetAnimatedHeight = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
         checkUi_emptyView();
     }
@@ -1351,6 +1591,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
+        if (isLoomTransport()) return;
         navigationBarHeight = bottom;
         statusBarInset = top;
         checkUi_listViewPadding();
@@ -1415,17 +1656,19 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public GlassSourceRenderNode getGlassSource() {
+        if (isLoomTransport()) return null;
         return getBaseSimpleGlass().getGlassSource();
     }
 
     @Override
     public GlassSourceRenderNode getFrostedGlassSource() {
+        if (isLoomTransport()) return null;
         return getBaseSimpleGlass().getFrostedGlassSource();
     }
 
     @Override
     public boolean drawEdgeNavigationBar() {
-        return !hasMainTabs;
+        return !isLoomTransport() && !hasMainTabs;
     }
 
 
@@ -1441,6 +1684,12 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onThemeColorsChanged() {
+        if (isLoomTransport()) {
+            super.onThemeColorsChanged();
+            if (loomEmpty != null) loomEmpty.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            if (listViewAdapter != null) listViewAdapter.notifyDataSetChanged();
+            return;
+        }
         try {
             super.onThemeColorsChanged();
             cellDelegateThemeColors();

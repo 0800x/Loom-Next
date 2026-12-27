@@ -57,6 +57,7 @@ jobs:
           python3 scripts/test_verify_telegram_apk.py
           python3 scripts/test_derive_arm64_preview.py
           python3 scripts/test_verify_telegram_instrumentation.py
+          python3 scripts/test_verify_telegram_visuals.py
           python3 scripts/test_resolve_debug_keystore.py
       - name: Merge genuine application manifest (before native build)
         shell: bash
@@ -155,6 +156,7 @@ jobs:
             telegram-evidence/SHA256SUMS
             telegram-evidence/TEST-SHA256SUMS
             telegram-evidence/ARM64-SHA256SUMS
+            ${{ success() && 'telegram-evidence/loom-ci-*.png' || '' }}
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: success() && !inputs.emulator_only

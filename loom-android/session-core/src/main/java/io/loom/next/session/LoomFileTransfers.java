@@ -83,6 +83,7 @@ final class LoomFileTransfers {
         if(uri==null||!"content".equals(uri.getScheme()))throw new SecurityException("User document URI required");
         return uri;
     }
+    boolean available(){return !closed.get()&&!revoked.get();}
     private void requireActive()throws IOException{if(closed.get()||revoked.get())throw new IOException("File transfer authorization ended");}
     private Operation beginLocal()throws IOException{
         requireActive();Operation operation=new Operation();

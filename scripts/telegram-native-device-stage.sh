@@ -140,19 +140,15 @@ adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.
 python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
-# Only synthetic disposable test chat and settings screenshots, created by instrumentation
-# with FLAG_SECURE temporarily lifted and immediately restored. No recovery screens.
-for image in loom-ci-dialogs.png loom-ci-chat.png loom-ci-drawer.png loom-ci-settings.png; do
-  adb exec-out run-as "$PACKAGE" cat "files/$image" > "$evidence/$image"
-  python3 - "$evidence/$image" <<'PYPNG'
-import struct,sys
-p=sys.argv[1]; raw=open(p,"rb").read()
-assert raw[:8]==b"\x89PNG\r\n\x1a\n" and raw[12:16]==b"IHDR", "Missing real test screenshot"
-w,h=struct.unpack(">II",raw[16:24])
-assert w>300 and h>400 and len(raw)>10000, "Invalid screenshot dimensions or content"
-print(p,w,h,len(raw))
-PYPNG
+# Only successful synthetic disposable test screens. The instrumented view
+# evidence binds each authentic PNG to actual upstream fragment/header bounds.
+for role in setup account contacts dialogs chat drawer settings; do
+  for suffix in png json; do
+    f="loom-ci-$role.$suffix"
+    adb exec-out run-as "$PACKAGE" cat "files/$f" > "$evidence/$f"
+  done
 done
+python3 scripts/verify-telegram-visuals.py "$evidence" --output "$evidence/visual-validation.json"
 adb shell am force-stop "$PACKAGE"
 counters e2e
 echo 'Actual Telegram launcher, fragments, cold-start and isolated Node E2E passed.'

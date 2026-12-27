@@ -43,8 +43,10 @@ import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.LoginActivity;
 import org.telegram.ui.SettingsActivity;
 import org.telegram.ui.ChangeNameActivity;
+import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.Adapters.DrawerLayoutAdapter;
 import org.telegram.ui.Components.RecyclerListView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -59,17 +61,19 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, LoomMessengerCoordinator.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, LoomMessengerCoordinator.Port {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final ActionBarLayout layout;
     private final DrawerLayoutContainer root;
     private final SharedPreferences pins;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private LoginFragment login;
+    private LoginActivity login;
+    private AccountEnrollment.State renderedEnrollmentState;
     private DialogsActivity dialogs;
     private ChatActivity chat;
     private SettingsActivity settings;
+    private ContactsActivity contacts;
     private ChangeNameActivity nameEditor;
     private DrawerLayoutAdapter drawerAdapter;
     private String accountDisplayName="",accountAddress="";
@@ -100,6 +104,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         // Actual upstream navigation and theme resources, no Telegram account initialization.
         Theme.createDialogsResources(activity);
         layout=new ActionBarLayout(activity,false);
+        layout.setFragmentStack(new ArrayList<BaseFragment>());
         activity.actionBarLayout=layout;
         WindowCompat.setDecorFitsSystemWindows(activity.getWindow(),false);
         root=new DrawerLayoutContainer(activity);
@@ -111,7 +116,6 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         bars.setAppearanceLightStatusBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_actionBarDefault))>0.5);
         bars.setAppearanceLightNavigationBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_windowBackgroundWhite))>0.5);
         ViewCompat.requestApplyInsets(root);
-        layout.setFragmentStack(new ArrayList<BaseFragment>());
         activity.getOnBackPressedDispatcher().addCallback(activity,new OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){if(!back())activity.finish();}
         });
@@ -128,14 +132,32 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
-        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;
+        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;contacts=null;
         root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
-        login=new LoginFragment(this);replace(login);
+        // Sign-out/recovery must not retain an earlier authenticated fragment under admission.
+        layout.removeAllFragments();renderedEnrollmentState=null;login=LoginActivity.forLoom(this);replace(login);
         String selected=pins.getString("selected_endpoint",null);
-        if(selected!=null){login.setAddress(selected);checkNode(selected);}
+        if(selected!=null){login.loomSetAddress(selected);checkNode(selected);}
     }
-    private void checkNode(String address){
-        if(login==null)return;login.busy(true);login.status(text(R.string.checking));
+    @Override public CharSequence text(LoginActivity.LoomLoginLabel label){
+        switch(label){
+            case WELCOME:return text(R.string.loom_welcome);
+            case NODE_ADDRESS:return text(R.string.loom_node_address);
+            case CONTINUE:return text(R.string.loom_continue);
+            case VERIFY_NODE:return text(R.string.loom_verify_node);
+            case VERIFIED_NODE:return text(R.string.loom_verified_node);
+            case USERNAME:return text(R.string.loom_username);
+            case DISPLAY_NAME:return text(R.string.loom_display_name);
+            case PASSWORD:return text(R.string.loom_password);
+            case SIGN_IN:return text(R.string.loom_sign_in);
+            case CREATE_ACCOUNT:return text(R.string.loom_create_account);
+            case EXISTING_ACCOUNT:return text(R.string.loom_existing_account);
+            default:throw new IllegalArgumentException("Unsupported Loom admission label");
+        }
+    }
+    @Override public boolean canReturnToNode(){return login!=null&&renderedEnrollmentState==null;}
+    @Override public void checkNode(String address){
+        if(login==null)return;login.loomBusy(true);login.loomStatus(text(R.string.checking));
         enrollment=null;node=null;
         submit(()->{
             try{
@@ -156,8 +178,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                         if(prior!=null&&!DiscoveryVerifier.matchesPin(verified,prior)){failed(true);return;}
                         if(!pins.edit().putString(verified.authority,verified.nodeId).commit()){failed(false);return;}
                         submit(()->{try{authorize(verified);}catch(Exception e){failed(e instanceof SecurityException);}});
-                    }).setNegativeButton(android.R.string.cancel,(d,w)->login.busy(false))
-                    .setOnCancelListener(d->login.busy(false)).show());
+                    }).setNegativeButton(android.R.string.cancel,(d,w)->login.loomBusy(false))
+                    .setOnCancelListener(d->login.loomBusy(false)).show());
             }catch(Exception e){failed(e instanceof SecurityException);}
         });
     }
@@ -168,7 +190,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(!pins.edit().putString("selected_endpoint",verified.endpoint).commit())throw new java.io.IOException("Pin write failed");
         ui(()->{node=verified;enrollment=candidate;render(state,user);});
     }
-    private void failed(boolean security){ui(()->{if(login!=null){login.nodeStep();login.status(text(security?R.string.identity_changed:R.string.failed));login.busy(false);}});}
+    private void failed(boolean security){ui(()->{if(login!=null){login.loomNodeStep();login.loomStatus(text(security?R.string.identity_changed:R.string.failed));login.loomBusy(false);}});}
     private void refreshEnrollment()throws Exception{
         AccountEnrollment.State state=enrollment.state();String user=enrollment.username();
         ui(()->render(state,user));
@@ -176,44 +198,45 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void enrollmentFailed(){
         try{
             AccountEnrollment.State state=enrollment.state();String user=enrollment.username();
-            ui(()->{render(state,user);if(login!=null)login.status(text(state==AccountEnrollment.State.PREPARED_RESELECT?R.string.loom_register_rejected_retry:R.string.loom_operation_failed));});
+            ui(()->{render(state,user);if(login!=null)login.loomStatus(text(state==AccountEnrollment.State.PREPARED_RESELECT?R.string.loom_register_rejected_retry:R.string.loom_operation_failed));});
         }catch(Exception ignored){failed(true);}
     }
     private void render(AccountEnrollment.State state,String user){
+        renderedEnrollmentState=state;
         if(state==AccountEnrollment.State.ENROLLED){showDialogs();return;}
         if(login==null)return;
         if(state==AccountEnrollment.State.PENDING_APPROVAL){
-            login.action(R.string.loom_check_approval,()->submit(()->{try{enrollment.pollPending();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
-            login.status(text(R.string.loom_pending));return;
+            login.loomAction(text(R.string.loom_check_approval),()->submit(()->{try{enrollment.pollPending();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
+            login.loomStatus(text(R.string.loom_pending));return;
         }
         if(state==AccountEnrollment.State.DEVICE_KEYS_SAVED){
-            login.action(R.string.loom_finish_enrollment,()->submit(()->{try{enrollment.resumePublication();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
-            login.secondary(R.string.loom_chat_recover_session,()->new AlertDialog.Builder(activity)
+            login.loomAction(text(R.string.loom_finish_enrollment),()->submit(()->{try{enrollment.resumePublication();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
+            login.loomSecondary(text(R.string.loom_chat_recover_session),()->new AlertDialog.Builder(activity)
                 .setTitle(R.string.loom_chat_recover_session)
                 .setMessage(R.string.loom_native_partial_recovery)
                 .setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(android.R.string.ok,(d,w)->{
-                    login.busy(true);
+                    login.loomBusy(true);
                     submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}});
                 }).show());
-            login.status(text(R.string.loom_resume));return;
+            login.loomStatus(text(R.string.loom_resume));return;
         }
-        if(state==AccountEnrollment.State.REJECTED){login.blocked();login.status(text(R.string.loom_rejected));return;}
+        if(state==AccountEnrollment.State.REJECTED){login.loomBlocked();login.loomStatus(text(R.string.loom_rejected));return;}
         boolean register=state==AccountEnrollment.State.PREPARED||state==AccountEnrollment.State.PREPARED_RESELECT;
         boolean lockUser=state!=null&&state!=AccountEnrollment.State.RESTORE_PREPARED&&state!=AccountEnrollment.State.PREPARED_RESELECT;
-        login.accountStep(user,register,state!=null,lockUser);
-        if(state==AccountEnrollment.State.REGISTRATION_REQUESTED)login.status(text(R.string.loom_registration_unknown));
-        if(state==AccountEnrollment.State.APPROVED)login.status(text(R.string.loom_approved));
-        if(state==AccountEnrollment.State.PREPARED_RESELECT)login.status(text(R.string.loom_register_rejected_retry));
-        if(state==AccountEnrollment.State.RECOVERY_REQUIRED)login.status(text(R.string.loom_recovery_required));
+        login.loomAccountStep(user,register,state!=null,lockUser);
+        if(state==AccountEnrollment.State.REGISTRATION_REQUESTED)login.loomStatus(text(R.string.loom_registration_unknown));
+        if(state==AccountEnrollment.State.APPROVED)login.loomStatus(text(R.string.loom_approved));
+        if(state==AccountEnrollment.State.PREPARED_RESELECT)login.loomStatus(text(R.string.loom_register_rejected_retry));
+        if(state==AccountEnrollment.State.RECOVERY_REQUIRED)login.loomStatus(text(R.string.loom_recovery_required));
     }
-    private void credentials(String username,String display,char[] password,boolean register){
+    @Override public void credentials(String username,String display,char[] password,boolean register){
         final String normalized=username.trim().toLowerCase(Locale.ROOT);
         if(enrollment==null||!normalized.matches("[a-z0-9_][a-z0-9_.-]{2,31}")||password.length<10||
             (register&&(password.length<12||display.trim().isEmpty()||display.length()>80))){
-            Arrays.fill(password,'\0');login.busy(false);login.status(text(R.string.loom_invalid_credentials));return;
+            Arrays.fill(password,'\0');login.loomBusy(false);login.loomStatus(text(R.string.loom_invalid_credentials));return;
         }
-        login.busy(true);
+        login.loomBusy(true);
         submit(()->{
             try{
                 if(register){
@@ -289,33 +312,44 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public CharSequence title(){return text(R.string.loom_welcome);}
     @Override public CharSequence status(){return listStatus;}
     @Override public void refresh(DialogsActivity screen){if(coordinator!=null)coordinator.refreshChats();}
-    @Override public void requestSearch(DialogsActivity screen){
-        EditTextBoldCursor input=new EditTextBoldCursor(activity);input.setHint(R.string.loom_username);input.setTextDirection(View.TEXT_DIRECTION_LTR);
-        new AlertDialog.Builder(activity).setTitle(R.string.loom_msg_find_user).setView(input)
-            .setPositiveButton(R.string.loom_msg_find_user,(d,w)->{if(coordinator!=null)coordinator.openSearch(input.getText().toString().trim());})
-            .setNegativeButton(android.R.string.cancel,null).show();
+    @Override public void requestSearch(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)openContacts(true);}
+    private void openContacts(boolean startSearch){
+        if(contacts!=null||coordinator==null||dialogs==null||chat!=null||settings!=null)return;
+        root.closeLoomDrawerImmediately();
+        ContactsActivity next=ContactsActivity.forLoom(this,startSearch);contacts=next;
+        if(!layout.presentFragment(next,false,true,false,false)){contacts=null;throw new IllegalStateException("Upstream ContactsActivity rejected");}
+    }
+    @Override public void refresh(ContactsActivity screen){if(screen==contacts&&coordinator!=null)coordinator.refreshContacts();}
+    @Override public void resolve(ContactsActivity screen,String address){if(screen==contacts&&coordinator!=null)coordinator.openSearch(address);}
+    @Override public void closed(ContactsActivity screen){if(screen==contacts){contacts=null;if(coordinator!=null)coordinator.closeContacts();}}
+    @Override public void showContacts(List<LoomMessengerCoordinator.ContactRow> contactsRows,boolean loading,CharSequence error){
+        if(contacts==null)return;
+        ArrayList<ContactsActivity.LoomContactRow> rows=new ArrayList<>();
+        if(contactsRows!=null)for(LoomMessengerCoordinator.ContactRow row:contactsRows)rows.add(
+            new ContactsActivity.LoomContactRow(row.address,row.displayName,row.conversationId,row.blocked));
+        contacts.showLoomContacts(rows,error!=null?error:loading?text(R.string.loom_msg_loading):"");
     }
     private void buildDrawer(){
         RecyclerListView list=new RecyclerListView(activity);
         list.setLayoutManager(new LinearLayoutManager(activity));
         List<DrawerLayoutAdapter.Item> items=Arrays.asList(
-            new DrawerLayoutAdapter.Item(1,activity.getString(org.telegram.messenger.R.string.NewMessageTitle),org.telegram.messenger.R.drawable.msg_newchat),
+            new DrawerLayoutAdapter.Item(1,activity.getString(org.telegram.messenger.R.string.NewMessageTitle),org.telegram.messenger.R.drawable.msg_contacts),
             new DrawerLayoutAdapter.Item(2,activity.getString(org.telegram.messenger.R.string.Settings),org.telegram.messenger.R.drawable.msg_settings));
-        drawerAdapter=new DrawerLayoutAdapter(activity,accountDisplayName,accountAddress,items);
-        list.setAdapter(drawerAdapter);
+        final DrawerLayoutAdapter installed=new DrawerLayoutAdapter(activity,accountDisplayName,accountAddress,items);
+        drawerAdapter=installed;list.setAdapter(installed);
         list.setOnItemClickListener((v,position)->{
-            int id=drawerAdapter.getId(position);
+            if(drawerAdapter!=installed||dialogs==null||coordinator==null)return;
+            int id=installed.getId(position);
             if(id<0)return;root.closeLoomDrawerImmediately();
-            if(dialogs==null||coordinator==null)return;
             if(id==1)requestNewChat(dialogs);
             else if(id==2)requestSettings(dialogs);
         });
         root.setLoomDrawer(list);
     }
     @Override public void requestNavigation(DialogsActivity screen){
-        if(screen==dialogs&&coordinator!=null&&settings==null&&chat==null)root.openLoomDrawer();
+        if(screen==dialogs&&coordinator!=null&&settings==null&&chat==null&&contacts==null)root.openLoomDrawer();
     }
-    @Override public void requestNewChat(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)requestSearch(screen);}
+    @Override public void requestNewChat(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)openContacts(false);}
     @Override public void requestSettings(DialogsActivity screen){
         if(screen!=dialogs||coordinator==null||settings!=null)return;
         if(accountDisplayName.isEmpty()||accountAddress.isEmpty()){coordinator.refreshChats();fileMessage(io.loom.next.session.core.R.string.loom_profile_load_failed);return;}
@@ -414,14 +448,18 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(!fileBusy)clearFileSelection();latestAttachments.clear();fileAllowed=false;
         ChatActivity next=ChatActivity.forLoom(id,title,this);
         chat=next;
-        if(!layout.presentFragment(next,false,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
+        if(!layout.presentFragment(next,contacts!=null,true,false,false)){chat=null;throw new IllegalStateException("Upstream ChatActivity rejected");}
         coordinator.openChat(id);
     }
     @Override public void refresh(ChatActivity screen,String id){if(screen==chat&&coordinator!=null)coordinator.refreshMessages(id);}
     @Override public void sendText(ChatActivity screen,String id,String message){if(screen==chat&&coordinator!=null)coordinator.sendText(id,message);}
+    @Override public boolean supportsReplies(ChatActivity screen,String conversationId){return screen==chat&&coordinator!=null&&conversationId.equals(screen.loomConversationId());}
+    @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
+        if(screen==chat&&coordinator!=null)coordinator.sendText(conversationId,message,targetRowId);
+    }
     @Override public void closed(ChatActivity screen,String id){if(screen==chat){chat=null;fileAllowed=false;latestAttachments.clear();if(!fileBusy)clearFileSelection();if(coordinator!=null)coordinator.refreshChats();}}
     @Override public boolean supportsAttachments(ChatActivity screen,String conversation){
-        return coordinator!=null&&chat==screen&&conversation.equals(screen.loomConversationId());
+        return coordinator!=null&&coordinator.attachmentsAllowed()&&chat==screen&&conversation.equals(screen.loomConversationId());
     }
     private void fileMessage(int res){
         if(!alive())return;
@@ -542,7 +580,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void showConversation(String id,CharSequence title,List<LoomMessengerCoordinator.MessageRow> messages,boolean loading,CharSequence error,boolean canSend){
         if(chat==null||!id.equals(chat.loomConversationId()))return;
-        fileAllowed=canSend;
+        fileAllowed=canSend&&coordinator!=null&&coordinator.attachmentsAllowed();
         List<ChatActivity.LoomMessageRow> rows=null;
         if(messages!=null){rows=new ArrayList<>();latestAttachments.clear();for(LoomMessengerCoordinator.MessageRow m:messages){
             ChatActivity.LoomAttachment attachment=null;
@@ -551,7 +589,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                 attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
                     ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status);
             }
-            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment));
+            ChatActivity.LoomReplyRow reply=m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
+            rows.add(new ChatActivity.LoomMessageRow(m.id,m.text,m.epochMillis,m.outgoing,m.outgoing?delivery(m.status):"",attachment,m.canReply,reply));
         }}
         CharSequence status=error!=null?error:loading?text(R.string.loom_msg_loading):messages!=null&&messages.isEmpty()?text(R.string.loom_msg_empty_messages):"";
         chat.showLoomMessages(id,title,rows,status,canSend);
@@ -565,60 +604,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
     @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();layout.removeAllFragments();}
-    @Override public boolean back(){if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
+    @Override public boolean back(){if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 
-    /** Protocol-specific auth form uses the actual Telegram fragment/action bar
-     * and EditTextBoldCursor, not the independent preview Activity. */
-    private static final class LoginFragment extends BaseFragment {
-        private final LoomNativeHost host;
-        private LinearLayout body,account;
-        private EditTextBoldCursor node,user,display,password;
-        private TextView status;
-        private Button verify,submit,switchMode,action,secondary;
-        private boolean registering,busy;
-        LoginFragment(LoomNativeHost host){this.host=host;}
-        @Override protected boolean usesTelegramAccountRequests(){return false;}
-        @Override public View createView(Context context){
-            actionBar.setTitle(host.text(R.string.loom_welcome));
-            ScrollView scroll=new ScrollView(context);scroll.setFillViewport(true);
-            body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(AndroidUtilities.dp(24),AndroidUtilities.dp(20),AndroidUtilities.dp(24),AndroidUtilities.dp(24));scroll.addView(body);
-            fragmentView=scroll;scroll.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-            node=field(context,R.string.loom_node_address,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);node.setTextDirection(View.TEXT_DIRECTION_LTR);
-            body.addView(node,row());verify=button(context,R.string.loom_continue);body.addView(verify,row());
-            status=new TextView(context);status.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));status.setGravity(Gravity.CENTER);body.addView(status,row());
-            account=new LinearLayout(context);account.setOrientation(LinearLayout.VERTICAL);body.addView(account,row());
-            user=field(context,R.string.loom_username,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);account.addView(user,row());
-            display=field(context,R.string.loom_display_name,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);account.addView(display,row());
-            password=field(context,R.string.loom_password,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);if(Build.VERSION.SDK_INT>=26){password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);password.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);}if(Build.VERSION.SDK_INT>=29)password.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);account.addView(password,row());
-            submit=button(context,R.string.loom_sign_in);account.addView(submit,row());switchMode=button(context,R.string.loom_create_account);account.addView(switchMode,row());
-            action=button(context,R.string.loom_continue);body.addView(action,row());
-            secondary=button(context,R.string.loom_chat_recover_session);body.addView(secondary,row());
-            verify.setOnClickListener(v->{if(!busy)host.checkNode(node.getText().toString().trim());});
-            switchMode.setOnClickListener(v->{if(!busy)mode(!registering);});
-            submit.setOnClickListener(v->{
-                if(busy)return;android.text.Editable value=password.getText();char[] pass=new char[value.length()];value.getChars(0,value.length(),pass,0);value.clear();
-                host.credentials(user.getText().toString(),display.getText().toString(),pass,registering);
-            });
-            nodeStep();status(host.text(R.string.loom_verify_node));return fragmentView;
-        }
-        private EditTextBoldCursor field(Context context,int hint,int type){
-            EditTextBoldCursor v=new EditTextBoldCursor(context);v.setHint(hint);v.setInputType(type);v.setSingleLine(true);v.setSaveEnabled(false);
-            v.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));v.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));v.setTextSize(17);v.setMinHeight(AndroidUtilities.dp(52));return v;
-        }
-        private Button button(Context c,int title){Button b=new Button(c);b.setText(title);b.setAllCaps(false);return b;}
-        private LinearLayout.LayoutParams row(){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=AndroidUtilities.dp(10);return p;}
-        void setAddress(String value){node.setText(value);}
-        void status(String value){status.setText(value);}
-        void busy(boolean value){busy=value;verify.setEnabled(!value);submit.setEnabled(!value);switchMode.setEnabled(!value);action.setEnabled(!value);secondary.setEnabled(!value);}
-        void nodeStep(){account.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);node.setVisibility(View.VISIBLE);verify.setVisibility(View.VISIBLE);busy(false);}
-        void accountStep(String username,boolean register,boolean lockMode,boolean lockUser){
-            node.setVisibility(View.GONE);verify.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);account.setVisibility(View.VISIBLE);
-            if(username!=null)user.setText(username);user.setEnabled(!lockUser);switchMode.setVisibility(lockMode?View.GONE:View.VISIBLE);mode(register);busy(false);status(host.text(R.string.loom_verified_node));
-        }
-        void action(int label,Runnable operation){blocked();action.setVisibility(View.VISIBLE);action.setText(label);action.setOnClickListener(v->{if(!busy){busy(true);operation.run();}});busy(false);}
-        void secondary(int label,Runnable operation){secondary.setVisibility(View.VISIBLE);secondary.setText(label);secondary.setOnClickListener(v->{if(!busy)operation.run();});}
-        void blocked(){node.setVisibility(View.GONE);verify.setVisibility(View.GONE);account.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);busy(false);}
-        private void mode(boolean value){registering=value;display.setVisibility(value?View.VISIBLE:View.GONE);submit.setText(value?R.string.loom_create_account:R.string.loom_sign_in);switchMode.setText(value?R.string.loom_existing_account:R.string.loom_create_account);}
-    }
 }
