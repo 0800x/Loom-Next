@@ -132,7 +132,7 @@ android {
     defaultConfig.versionCode = loomNative ? 3 : Integer.parseInt(APP_VERSION_CODE)
 
     defaultConfig {
-        minSdk 23
+        minSdk = loomNative ? 24 : 23
         targetSdk 36
         versionName = loomNative ? '0.0.1-alpha' : APP_VERSION_NAME
         if (loomNative) testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'

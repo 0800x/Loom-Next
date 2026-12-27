@@ -69,7 +69,14 @@ public class LoomTelegramEndToEndTest {
     }
     private static ViewInteraction visible(org.hamcrest.Matcher<View> match)throws Exception{return waitFor(match,false);}
     private static void fill(int hint,String value)throws Exception{
-        visible(withHint(hint)).perform(replaceText(value),closeSoftKeyboard());
+        long deadline=System.currentTimeMillis()+90000;Throwable last=null;
+        do{try{
+            ViewInteraction field=onView(withHint(hint));
+            field.check(matches(isEnabled()));
+            try{field.perform(scrollTo());}catch(RuntimeException ignored){}
+            field.perform(replaceText(value),closeSoftKeyboard());return;
+        }catch(AssertionError|RuntimeException e){last=e;Thread.sleep(300);}}while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Expected Loom field was not available",last);
     }
     private static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
     private static String recoveryWords()throws Exception{

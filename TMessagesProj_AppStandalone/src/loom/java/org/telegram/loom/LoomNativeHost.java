@@ -152,6 +152,14 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }
         if(state==AccountEnrollment.State.DEVICE_KEYS_SAVED){
             login.action(R.string.loom_finish_enrollment,()->submit(()->{try{enrollment.resumePublication();refreshEnrollment();}catch(Exception e){enrollmentFailed();}}));
+            login.secondary(R.string.loom_chat_recover_session,()->new AlertDialog.Builder(activity)
+                .setTitle(R.string.loom_chat_recover_session)
+                .setMessage(R.string.loom_native_partial_recovery)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->{
+                    login.busy(true);
+                    submit(()->{try{enrollment.prepareDeviceRecovery();refreshEnrollment();}catch(Exception e){enrollmentFailed();}});
+                }).show());
             login.status(text(R.string.loom_resume));return;
         }
         if(state==AccountEnrollment.State.REJECTED){login.blocked();login.status(text(R.string.loom_rejected));return;}
@@ -350,7 +358,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         private LinearLayout body,account;
         private EditTextBoldCursor node,user,display,password;
         private TextView status;
-        private Button verify,submit,switchMode,action;
+        private Button verify,submit,switchMode,action,secondary;
         private boolean registering,busy;
         LoginFragment(LoomNativeHost host){this.host=host;}
         @Override protected boolean usesTelegramAccountRequests(){return false;}
@@ -368,6 +376,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             password=field(context,R.string.loom_password,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);if(Build.VERSION.SDK_INT>=26){password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);password.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);}if(Build.VERSION.SDK_INT>=29)password.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);account.addView(password,row());
             submit=button(context,R.string.loom_sign_in);account.addView(submit,row());switchMode=button(context,R.string.loom_create_account);account.addView(switchMode,row());
             action=button(context,R.string.loom_continue);body.addView(action,row());
+            secondary=button(context,R.string.loom_chat_recover_session);body.addView(secondary,row());
             verify.setOnClickListener(v->{if(!busy)host.checkNode(node.getText().toString().trim());});
             switchMode.setOnClickListener(v->{if(!busy)mode(!registering);});
             submit.setOnClickListener(v->{
@@ -384,14 +393,15 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         private LinearLayout.LayoutParams row(){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=AndroidUtilities.dp(10);return p;}
         void setAddress(String value){node.setText(value);}
         void status(String value){status.setText(value);}
-        void busy(boolean value){busy=value;verify.setEnabled(!value);submit.setEnabled(!value);switchMode.setEnabled(!value);action.setEnabled(!value);}
-        void nodeStep(){account.setVisibility(View.GONE);action.setVisibility(View.GONE);node.setVisibility(View.VISIBLE);verify.setVisibility(View.VISIBLE);busy(false);}
+        void busy(boolean value){busy=value;verify.setEnabled(!value);submit.setEnabled(!value);switchMode.setEnabled(!value);action.setEnabled(!value);secondary.setEnabled(!value);}
+        void nodeStep(){account.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);node.setVisibility(View.VISIBLE);verify.setVisibility(View.VISIBLE);busy(false);}
         void accountStep(String username,boolean register,boolean lockMode,boolean lockUser){
-            node.setVisibility(View.GONE);verify.setVisibility(View.GONE);action.setVisibility(View.GONE);account.setVisibility(View.VISIBLE);
+            node.setVisibility(View.GONE);verify.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);account.setVisibility(View.VISIBLE);
             if(username!=null)user.setText(username);user.setEnabled(!lockUser);switchMode.setVisibility(lockMode?View.GONE:View.VISIBLE);mode(register);busy(false);status(host.text(R.string.loom_verified_node));
         }
         void action(int label,Runnable operation){blocked();action.setVisibility(View.VISIBLE);action.setText(label);action.setOnClickListener(v->{if(!busy){busy(true);operation.run();}});busy(false);}
-        void blocked(){node.setVisibility(View.GONE);verify.setVisibility(View.GONE);account.setVisibility(View.GONE);action.setVisibility(View.GONE);busy(false);}
+        void secondary(int label,Runnable operation){secondary.setVisibility(View.VISIBLE);secondary.setText(label);secondary.setOnClickListener(v->{if(!busy)operation.run();});}
+        void blocked(){node.setVisibility(View.GONE);verify.setVisibility(View.GONE);account.setVisibility(View.GONE);action.setVisibility(View.GONE);secondary.setVisibility(View.GONE);busy(false);}
         private void mode(boolean value){registering=value;display.setVisibility(value?View.VISIBLE:View.GONE);submit.setText(value?R.string.loom_create_account:R.string.loom_sign_in);switchMode.setText(value?R.string.loom_existing_account:R.string.loom_create_account);}
     }
 }

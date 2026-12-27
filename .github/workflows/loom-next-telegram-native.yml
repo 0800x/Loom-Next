@@ -47,6 +47,8 @@ jobs:
           set -euo pipefail
           mkdir -p telegram-evidence
           python3 scripts/test_verify_telegram_apk.py
+          ./gradlew -PloomNative=true :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee telegram-evidence/telegram-manifest.log
+          ./gradlew -PloomNative=true :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee telegram-evidence/telegram-javac.log
           ./gradlew -PloomNative=true :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
           mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
           mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)

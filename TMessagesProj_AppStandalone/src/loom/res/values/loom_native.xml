@@ -8,4 +8,5 @@
     <string name="loom_native_settings">Loom settings</string>
     <string name="loom_native_chat_pending">The upstream ChatActivity port is still under integration. No Telegram connection will be opened.</string>
 <string name="loom_native_backup_unconfirmed">Recovery backup is not yet confirmed. Keep the words somewhere safe before relying on this device.</string>
+<string name="loom_native_partial_recovery">Recover this device with your saved identity if enrollment cannot finish. A partially registered device may remain on the server until you remove it. Your recovery identity will stay encrypted on this device.</string>
 </resources>

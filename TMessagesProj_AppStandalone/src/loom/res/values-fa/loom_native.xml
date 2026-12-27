@@ -8,4 +8,5 @@
     <string name="loom_native_settings">تنظیمات لوم</string>
     <string name="loom_native_chat_pending">اتصال صفحهٔ اصلی گفت‌وگوی تلگرام هنوز در حال پیاده‌سازی است. هیچ ارتباطی با شبکهٔ تلگرام برقرار نمی‌شود.</string>
 <string name="loom_native_backup_unconfirmed">پشتیبان بازیابی هنوز تأیید نشده است. پیش از اتکا به این دستگاه، کلمات را در جای امن نگهداری کنید.</string>
+<string name="loom_native_partial_recovery">اگر ثبت دستگاه تکمیل نمی‌شود، با هویت ذخیره‌شده آن را بازیابی کنید. ممکن است ثبت ناقص دستگاه تا حذف آن روی سرور بماند. هویت بازیابی شما روی دستگاه رمزگذاری‌شده باقی می‌ماند.</string>
 </resources>

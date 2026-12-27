@@ -3956,7 +3956,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         messageEditText = new EditTextCaption(context, resourcesProvider);
         messageEditText.setTextSize(17);
         messageEditText.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
-        messageEditText.setHintText(getString(R.string.TypeMessage));
+        messageEditText.setHint(getString(R.string.TypeMessage));
         messageEditText.setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
         messageEditText.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -3965,6 +3965,11 @@ public class ChatActivityEnterView extends FrameLayout implements
         messageEditText.setPaddingRelative(dp(12), dp(8), dp(12), dp(8));
         messageEditText.setBackground(null);
         messageEditText.setSaveEnabled(false);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            messageEditText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            messageEditText.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) messageEditText.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
         row.addView(messageEditText, new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1));
         // Original upstream SendButton class and original send_plane_24 drawable.
         sendButton = new SendButton(context, R.drawable.send_plane_24, resourcesProvider, true);
