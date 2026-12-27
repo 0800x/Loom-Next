@@ -2425,11 +2425,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             canvas.restore();
             if (loomVideoInfo != null) {
                 if (loomVideoAction != null && loomVideoPlayIcon != null && loomPhotoWidth >= dp(32) && loomPhotoHeight >= dp(32)) {
-                    int radius = Math.min(dp(23), Math.min(loomPhotoWidth, loomPhotoHeight) / 2);
+                    int playRadius = Math.min(dp(23), Math.min(loomPhotoWidth, loomPhotoHeight) / 2);
                     int cx = Math.round(loomPhotoRect.centerX()), cy = Math.round(loomPhotoRect.centerY());
                     loomVideoOverlayPaint.setColor(0x88000000);
-                    canvas.drawCircle(cx, cy, radius, loomVideoOverlayPaint);
-                    loomVideoPlayIcon.setBounds(cx-radius, cy-radius, cx+radius, cy+radius);
+                    canvas.drawCircle(cx, cy, playRadius, loomVideoOverlayPaint);
+                    loomVideoPlayIcon.setBounds(cx-playRadius, cy-playRadius, cx+playRadius, cy+playRadius);
                     loomVideoPlayIcon.draw(canvas);
                 }
                 String duration = loomVideoInfo.duration();

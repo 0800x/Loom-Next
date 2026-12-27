@@ -11,10 +11,12 @@ LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirectionalDirectText
 group_gate="${LOOM_GROUP_GATE:-false}"
 forward_gate="${LOOM_FORWARD_GATE:-false}"
-case "$group_gate:$forward_gate" in
-  true:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
-  false:true) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
-  false:false) ;;
+controls_gate="${LOOM_CONTROLS_GATE:-false}"
+case "$group_gate:$forward_gate:$controls_gate" in
+  true:false:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
+  false:true:false) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
+  false:false:true) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
+  false:false:false) ;;
   *) echo 'Unknown or conflicting gate' >&2; exit 2 ;;
 esac
 [[ "${LOOM_TEST_NODE_URL:-}" == https://127.0.0.1:17483 ]] || { echo 'Refuse non-loopback staging URL' >&2; exit 1; }
@@ -162,6 +164,8 @@ if [[ "$group_gate" == true ]]; then
   python3 scripts/verify-group-ui-instrumentation.py "$evidence/instrumentation.txt"
 elif [[ "$forward_gate" == true ]]; then
   python3 scripts/verify-forward-ui-instrumentation.py "$evidence/instrumentation.txt"
+elif [[ "$controls_gate" == true ]]; then
+  python3 scripts/verify-direct-controls-ui-instrumentation.py "$evidence/instrumentation.txt"
 else
   python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
   # Only successful synthetic disposable test screens. The instrumented view

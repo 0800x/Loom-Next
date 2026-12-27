@@ -1,0 +1,23 @@
+name: Loom Next genuine isolated direct controls UI
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - '.github/workflows/loom-next-direct-controls-ui.yml'
+      - '.github/workflows/loom-next-telegram-build.yml'
+      - 'scripts/telegram-native-device-stage.sh'
+      - 'scripts/verify-direct-controls-ui-instrumentation.py'
+      - 'TMessagesProj_AppStandalone/src/loomAndroidTest/java/org/telegram/ui/LoomTelegramDirectControlsEndToEndTest.java'
+      - 'TMessagesProj_AppStandalone/src/loomAndroidTest/java/io/loom/next/session/DirectControlPeerFixture.java'
+      - 'loom-android/device-auth/src/main/java/io/loom/next/auth/DirectControl.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/DirectControlFold.java'
+permissions:
+  contents: read
+jobs:
+  controls:
+    name: Independent genuine direct controls UI / fresh disposable Node
+    uses: ./.github/workflows/loom-next-telegram-build.yml
+    with:
+      emulator_only: true
+      controls_only: true

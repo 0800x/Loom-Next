@@ -11,6 +11,11 @@ on:
         required: false
         default: false
         type: boolean
+      controls_only:
+        description: Independent internal direct-control gate; no public APK or visual artifact
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -19,13 +24,14 @@ jobs:
     env:
       LOOM_EMULATOR_ONLY: ${{ inputs.emulator_only }}
       LOOM_FORWARD_GATE: ${{ inputs.forward_only }}
+      LOOM_CONTROLS_GATE: ${{ inputs.controls_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Require independent internal forward gate mode
+      - name: Require independent internal feature gate mode
         run: |
-          if [[ "$LOOM_FORWARD_GATE" == true && "$LOOM_EMULATOR_ONLY" != true ]]; then
-            echo 'Forward-only is strictly internal x86_64; never distributable' >&2
+          if [[ "$LOOM_FORWARD_GATE" == true && "$LOOM_CONTROLS_GATE" == true ]] || [[ ( "$LOOM_FORWARD_GATE" == true || "$LOOM_CONTROLS_GATE" == true ) && "$LOOM_EMULATOR_ONLY" != true ]]; then
+            echo 'Feature-only gate must be distinct and internal x86_64; never distributable' >&2
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -161,7 +167,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: telegram-native-acceptance-${{ inputs.forward_only && 'forward-internal' || inputs.emulator_only && 'smoke' || 'preview' }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          name: telegram-native-acceptance-${{ inputs.controls_only && 'controls-internal' || inputs.forward_only && 'forward-internal' || inputs.emulator_only && 'smoke' || 'preview' }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: |
             telegram-evidence/*.json
             telegram-evidence/*.txt
@@ -172,7 +178,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload successful actual visual evidence (disposable test screens only)
         uses: actions/upload-artifact@v4
-        if: success() && !inputs.forward_only
+        if: success() && !inputs.forward_only && !inputs.controls_only
         with:
           name: telegram-native-visuals-${{ inputs.emulator_only && 'smoke' || 'preview' }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: |
@@ -181,7 +187,7 @@ jobs:
             telegram-evidence/visual-validation.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: success() && !inputs.emulator_only && !inputs.forward_only
+        if: success() && !inputs.emulator_only && !inputs.forward_only && !inputs.controls_only
         with:
           name: verified-telegram-native-preview-${{ github.sha }}
           path: |
