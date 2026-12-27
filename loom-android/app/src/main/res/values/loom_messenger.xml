@@ -36,4 +36,7 @@
 <string name="loom_chat_revoke_confirm">Revoke this device on the server and remove its session keys? Your existing encrypted history remains on this device. You will need the recovery words and password to enroll again.</string>
 <string name="loom_chat_revoke">Revoke and sign out</string>
 <string name="loom_chat_signout_failed">Could not confirm device revocation. Local keys were not removed.</string>
+<string name="loom_chat_storage_full">Encrypted local history is full. Synchronization is paused; existing messages and queued ciphertext are retained.</string>
+<string name="loom_chat_own_identity">My public identity</string>
+<string name="loom_chat_copy_fingerprint">Copy public fingerprint</string>
 </resources>

@@ -1,6 +1,7 @@
 package io.loom.next.bootstrap;
 
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -27,7 +28,7 @@ import org.json.JSONObject;
 
 /** Native onboarding. The controller does not expose a credential form until a live
  * signed nonce challenge and the encrypted local record have been checked. */
-public final class NodeActivity extends Activity {
+public final class NodeActivity extends ComponentActivity {
     private static final String DEVICE_NAME="Loom Android";
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LoomOnboardingView view;
@@ -51,6 +52,12 @@ public final class NodeActivity extends Activity {
             }
         });
         setContentView(view);
+        getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true){
+            @Override public void handleOnBackPressed(){
+                if(messenger!=null&&messenger.view().handleBack())return;
+                setEnabled(false);getOnBackPressedDispatcher().onBackPressed();setEnabled(true);
+            }
+        });
         String selected=pins.getString("selected_endpoint",null);
         if(selected!=null){view.setNodeAddress(selected);view.setBusy(true);request(selected);}
     }
@@ -198,6 +205,5 @@ public final class NodeActivity extends Activity {
     private void failure(Exception e){ui(()->{if(e instanceof SecurityException)blocked();else{view.closeAccountGate();view.setBusy(false);view.showStatus(getString(R.string.failed));}});}
     @Override protected void onResume(){super.onResume();if(messenger!=null)messenger.start();}
     @Override protected void onPause(){if(messenger!=null)messenger.pause();super.onPause();}
-    @Override public void onBackPressed(){if(messenger!=null&&messenger.view().handleBack())return;super.onBackPressed();}
     @Override protected void onDestroy(){if(messenger!=null)messenger.close();worker.shutdownNow();super.onDestroy();}
 }

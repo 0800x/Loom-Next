@@ -199,10 +199,10 @@ public final class AccountEnrollment {
     }
     /** Scoped credentials for encrypted messages. Never pass to the view or log them. */
     static final class DeviceContext implements AutoCloseable{
-        final AccountApi.Session session;final String identityPublicKey;final VerifiedDevice local;
+        final AccountApi.Session session;final String identityPublicKey,identityFingerprint;final VerifiedDevice local;
         final byte[] signingSeed,agreementSeed;
-        DeviceContext(AccountApi.Session session,String identityPublicKey,VerifiedDevice local,byte[] signing,byte[] agreement){
-            this.session=session;this.identityPublicKey=identityPublicKey;this.local=local;this.signingSeed=signing;this.agreementSeed=agreement;
+        DeviceContext(AccountApi.Session session,String identityPublicKey,String identityFingerprint,VerifiedDevice local,byte[] signing,byte[] agreement){
+            this.session=session;this.identityPublicKey=identityPublicKey;this.identityFingerprint=identityFingerprint;this.local=local;this.signingSeed=signing;this.agreementSeed=agreement;
         }
         @Override public void close(){Arrays.fill(signingSeed,(byte)0);Arrays.fill(agreementSeed,(byte)0);}
     }
@@ -216,7 +216,7 @@ public final class AccountEnrollment {
                 if(!session.identityId.equals(key.identityId))throw new SecurityException("Identity does not match enrolled session");
                 DeviceBundle b=reconstruct(r,identity,signing,agreement);
                 VerifiedDevice verified=VerifiedDevice.verify(new JSONObject(new String(b.wireBytes(),StandardCharsets.UTF_8)),key.identityId,key.publicKey);
-                DeviceContext ctx=new DeviceContext(session,key.publicKey,verified,signing,agreement);
+                DeviceContext ctx=new DeviceContext(session,key.publicKey,key.fingerprint,verified,signing,agreement);
                 signing=null;agreement=null;return ctx;
             }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
         }

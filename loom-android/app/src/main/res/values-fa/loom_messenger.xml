@@ -36,4 +36,7 @@
 <string name="loom_chat_revoke_confirm">دسترسی این دستگاه به سرور لغو و کلیدهای نشست حذف شود؟ تاریخچهٔ موجود به‌صورت رمزگذاری‌شده روی دستگاه می‌ماند. برای ثبت دوباره به کلمات بازیابی و گذرواژه نیاز دارید.</string>
 <string name="loom_chat_revoke">لغو دسترسی و خروج</string>
 <string name="loom_chat_signout_failed">لغو دسترسی دستگاه تأیید نشد. کلیدهای محلی حذف نشده‌اند.</string>
+<string name="loom_chat_storage_full">فضای تاریخچهٔ رمزگذاری‌شده پر شده است. همگام‌سازی متوقف شده و پیام‌های موجود و صف حفظ شده‌اند.</string>
+<string name="loom_chat_own_identity">هویت عمومی من</string>
+<string name="loom_chat_copy_fingerprint">کپی اثرانگشت عمومی</string>
 </resources>

@@ -11,11 +11,22 @@ permissions:
 jobs:
   custody:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          path: .staging-upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Install original Loom Node dependencies
+        run: npm ci --prefix .staging-upstream/services/loom_server
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -37,7 +48,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: ./gradlew -p loom-android :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          script: bash scripts/with-staging-node.sh .staging-upstream bash scripts/android-instrumentation-stage.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

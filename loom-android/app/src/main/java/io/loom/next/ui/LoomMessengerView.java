@@ -48,6 +48,7 @@ public final class LoomMessengerView extends LinearLayout {
         void refreshMessages(String conversationId);
         void openSearch(String query);
         void signOut();
+        void showOwnIdentity();
     }
 
     public enum Status { QUEUED, SENDING, SENT, DELIVERED, READ, FAILED, RECEIVED }
@@ -203,12 +204,14 @@ public final class LoomMessengerView extends LinearLayout {
         popup.getMenu().add(0,1,0,R.string.loom_msg_refresh);
         if(currentId==null){
             popup.getMenu().add(0,2,1,R.string.loom_msg_find_user);
-            popup.getMenu().add(0,3,2,R.string.loom_msg_sign_out);
+            popup.getMenu().add(0,4,2,R.string.loom_chat_own_identity);
+            popup.getMenu().add(0,3,3,R.string.loom_msg_sign_out);
         }
         popup.setOnMenuItemClickListener(item->{
             if(item.getItemId()==1)refresh();
             else if(item.getItemId()==2)startSearch();
             else if(item.getItemId()==3)delegate.signOut();
+            else if(item.getItemId()==4)delegate.showOwnIdentity();
             return true;
         });popup.show();
     }

@@ -18,6 +18,7 @@ import org.json.JSONObject;
  * after decrypted content is committed. Never evicts history or replay evidence
  * silently. An alpha-sized 4 MiB limit fails closed instead of losing records. */
 final class EncryptedChatStore {
+    static final class StorageFull extends IOException{StorageFull(){super("Encrypted local chat store is full");}}
     private final KeystoreVault vault;
     private JSONObject root;
     private final String ownIdentity;
@@ -48,7 +49,7 @@ final class EncryptedChatStore {
     private JSONObject copy()throws JSONException{return new JSONObject(root.toString());}
     private void commit(JSONObject next)throws IOException,GeneralSecurityException{
         byte[] bytes=next.toString().getBytes(StandardCharsets.UTF_8);
-        try{vault.save(bytes);root=next;}finally{Arrays.fill(bytes,(byte)0);}
+        try{if(bytes.length>4*1024*1024)throw new StorageFull();vault.save(bytes);root=next;}finally{Arrays.fill(bytes,(byte)0);}
     }
     private static String key(String address){return address.toLowerCase(Locale.ROOT);}
     private static List<JSONObject> values(JSONObject x)throws JSONException{
@@ -180,6 +181,11 @@ final class EncryptedChatStore {
         JSONObject n=copy(),ms=n.getJSONObject("messages");Iterator<String> all=ms.keys();
         while(all.hasNext()){JSONObject m=ms.getJSONObject(all.next());if(!m.getBoolean("outgoing")&&ids.contains(m.getString("clientId")))m.put("acknowledged",true);}
         commit(n);
+    }
+    boolean hasUnverified(String conversation)throws JSONException{
+        for(String section:new String[]{"events","quarantine"})for(JSONObject e:values(root.getJSONObject(section)))
+            if("message.created".equals(e.optString("kind"))&&conversation.equals(e.getJSONObject("payload").optString("conversationId")))return true;
+        return false;
     }
     long readOrder(String conversation)throws JSONException{return root.getJSONObject("reads").optLong(conversation,0);}
     void markRead(String conversation,long order)throws Exception{

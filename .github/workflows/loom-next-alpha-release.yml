@@ -1,0 +1,212 @@
+name: Loom Next signed alpha release
+on:
+  push:
+    tags: ['v0.0.1-alpha']
+permissions:
+  contents: read
+concurrency:
+  group: loom-next-alpha-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Verify tag and exact-SHA interoperability evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: tag
+        name: Require exact explicit tag reachable from develop
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$REQUESTED_REF" = refs/tags/v0.0.1-alpha
+          sha="$(git rev-parse "$REQUESTED_REF^{commit}")"
+          test "$sha" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$sha" refs/remotes/origin/develop
+          test -f LICENSE
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Require exact production, real Node, and Android emulator results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.tag.outputs.sha }}
+          RELEASE_TAG: v0.0.1-alpha
+        run: python3 scripts/verify-alpha-release-gates.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-gates-${{ steps.tag.outputs.sha }}
+          path: release-gates.json
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    name: Build and verify actual unsigned release candidate
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Install exact Android SDK components
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          "platforms;android-36" "build-tools;36.0.0"
+      - name: Test release variant, lint and build unsigned release
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -p loom-android :node-transport:test :node-identity:test :device-auth:test :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --no-daemon --stacktrace | tee release-build.log
+          apk=loom-android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          mkdir -p release
+          cp "$apk" release/Loom-0.0.1-alpha-unsigned.apk
+          "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging "$apk" > release/apk-metadata.txt
+          grep -F "package: name='io.loom.next.bootstrap'" release/apk-metadata.txt
+          grep -F "versionName='0.0.1-alpha'" release/apk-metadata.txt
+          grep -Eq "versionCode='([3-9]|[1-9][0-9]+)'" release/apk-metadata.txt
+          # Refuse pre-signed ZIP or mislabeled debug APK.
+          if "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify "$apk"; then
+            echo "Expected unsigned APK, refusing an already signed output." >&2
+            exit 1
+          fi
+          (cd release && sha256sum Loom-0.0.1-alpha-unsigned.apk > UNSIGNED-SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-alpha-${{ needs.gate.outputs.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-build-reports-${{ needs.gate.outputs.sha }}
+          path: |
+            release-build.log
+            loom-android/app/build/reports/
+            loom-android/app/build/test-results/
+          retention-days: 14
+
+  sign:
+    name: Sign release with dedicated Android release certificate
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-alpha-${{ needs.gate.outputs.sha }}
+          path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-gates-${{ needs.gate.outputs.sha }}
+          path: gates
+      - name: Install exact Android signing tools
+        run: >-
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+      - name: Align, securely sign and verify application certificate
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.LOOM_ANDROID_KEYSTORE_B64 }}
+          KS_PASSWORD: ${{ secrets.LOOM_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LOOM_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.LOOM_ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.LOOM_ANDROID_CERT_SHA256 }}
+          RELEASE_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Missing Android release keystore secret}"
+          : "${KS_PASSWORD:?Missing Android release keystore password}"
+          : "${KEY_ALIAS:?Missing Android release keystore alias}"
+          : "${KEY_PASSWORD:?Missing Android release key password}"
+          : "${EXPECTED_CERT:?Missing pinned public Android release certificate SHA-256}"
+          expected="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+          (cd unsigned && sha256sum -c UNSIGNED-SHA256SUMS)
+          python3 -c 'import json,os; x=json.load(open("gates/release-gates.json")); assert x["head_sha"]==os.environ["RELEASE_SHA"] and x["tag"]=="v0.0.1-alpha"'
+          mkdir -p signed
+          btools="${ANDROID_HOME}/build-tools/36.0.0"
+          keyfile="$(mktemp "${RUNNER_TEMP}/loom-release-key.XXXXXX")"
+          aligned="$(mktemp "${RUNNER_TEMP}/loom-release-aligned.XXXXXX.apk")"
+          trap 'rm -f "$keyfile" "$aligned"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$keyfile"
+          test -s "$keyfile"
+          "$btools/zipalign" -P 16 -f -v 4 unsigned/Loom-0.0.1-alpha-unsigned.apk "$aligned"
+          "$btools/apksigner" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASSWORD --key-pass env:KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out signed/Loom-0.0.1-alpha.apk "$aligned"
+          "$btools/apksigner" verify --verbose --print-certs signed/Loom-0.0.1-alpha.apk > signed/APK-SIGNATURE.txt
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' signed/APK-SIGNATURE.txt
+          actual="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2}' signed/APK-SIGNATURE.txt | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$actual" = "$expected"
+          "$btools/zipalign" -c -P 16 -v 4 signed/Loom-0.0.1-alpha.apk
+          "$btools/aapt" dump badging signed/Loom-0.0.1-alpha.apk > signed/APK-METADATA.txt
+          grep -F "versionName='0.0.1-alpha'" signed/APK-METADATA.txt
+          grep -F "package: name='io.loom.next.bootstrap'" signed/APK-METADATA.txt
+          cp gates/release-gates.json signed/RELEASE-GATES.json
+          printf '%s\n' "$RELEASE_SHA" > signed/COMMIT.txt
+          (cd signed && sha256sum Loom-0.0.1-alpha.apk APK-SIGNATURE.txt APK-METADATA.txt RELEASE-GATES.json COMMIT.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-alpha-${{ needs.gate.outputs.sha }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 30
+
+  draft:
+    name: Create gated draft prerelease with checksums and scope
+    needs: [gate, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-alpha-${{ needs.gate.outputs.sha }}
+          path: signed
+      - name: Validate artifact and create release draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.gate.outputs.sha }}
+          TAG: v0.0.1-alpha
+        run: |
+          set -euo pipefail
+          (cd signed && sha256sum -c SHA256SUMS)
+          test "$(cat signed/COMMIT.txt)" = "$RELEASE_SHA"
+          # Refuse to overwrite any existing release, including a draft.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; review it instead of overwriting." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Loom 0.0.1-alpha · Native Android
+          This is a prerelease, not a feature-complete replacement for Loom's Flutter client or Telegram.
+          The verified scope is native node onboarding, device-bound account enrollment and direct encrypted text messaging with existing Loom nodes; see RELEASE-GATES.json for exact build and test evidence.
+          Known limitations: not all attachment/media types, calls, groups, MLS, DTN or Flutter/Telegram feature parity are supported. Android emulator tests are not exhaustive real-device compatibility or a security audit. Direct-v1 is not claimed to provide forward secrecy.
+          Android APK is signed with the configured release certificate. Verify SHA256SUMS and APK-SIGNATURE.txt before installing. The prior diagnostic build used a debug key; Android may not upgrade between different certificates.
+          NOTES
+          printf '\nExact source commit: %s\n\n' "$RELEASE_SHA" >> notes.md
+          gh release create "$TAG" --verify-tag --draft --prerelease --repo "$GITHUB_REPOSITORY" --title "Loom 0.0.1-alpha" --notes-file notes.md signed/Loom-0.0.1-alpha.apk signed/SHA256SUMS signed/APK-SIGNATURE.txt signed/APK-METADATA.txt signed/RELEASE-GATES.json signed/COMMIT.txt

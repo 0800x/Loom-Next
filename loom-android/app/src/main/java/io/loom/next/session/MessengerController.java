@@ -93,20 +93,24 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
                     }
                 }
                 // Small pages and bounded iterations; persist event+cursor before processing.
+                processEvents(api,own,context);
+                int pageSize=3;
                 for(int pageNumber=0;pageNumber<4;pageNumber++){
-                    ChatApi.SyncPage page=api.sync(store.cursor(),20);
+                    ChatApi.SyncPage page=api.sync(store.cursor(),pageSize);
                     ArrayList<JSONObject> rows=new ArrayList<>();
                     for(ChatApi.Event e:page.events)rows.add(new JSONObject().put("eventId",e.eventId).put("kind",e.kind).put("order",e.order).put("payload",e.payload));
-                    if(!rows.isEmpty()||!page.nextCursor.equals(store.cursor()))store.stage(page.nextCursor,rows);
+                    try{if(!rows.isEmpty()||!page.nextCursor.equals(store.cursor()))store.stage(page.nextCursor,rows);}
+                    catch(EncryptedChatStore.StorageFull full){if(pageSize>1){pageSize=1;pageNumber--;continue;}throw full;}
+                    processEvents(api,own,context);
                     if(!page.hasMore)break;
                 }
-                processEvents(api,own,context);
                 flush(api,own,context);
                 List<String> acks=store.pendingAcks();if(!acks.isEmpty()){api.ackReceived(acks);store.acknowledge(acks);}
                 String id=selected;
                 if(active&&id!=null)markRead(api,id);
                 render(null);
-            }catch(SecurityException e){safeRender(label(R.string.loom_chat_security_blocked));}
+            }catch(EncryptedChatStore.StorageFull e){safeRender(label(R.string.loom_chat_storage_full));}
+            catch(SecurityException e){safeRender(label(R.string.loom_chat_security_blocked));}
             catch(Exception e){safeRender(label(R.string.loom_chat_connection_error));}
             finally{syncRunning.set(false);}
         });
@@ -156,7 +160,8 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
             JSONObject c=store.conversation(conversation);
             if(c==null){store.failQueued(id);continue;}
             ChatApi.Peer peer=trusted(api,c.getString("peer"));
-            if(!ChatApi.deviceSet(own,peer).equals(m.getString("deviceSet"))){
+            ChatApi.Peer freshOwn=own(api,context);
+            if(!ChatApi.deviceSet(freshOwn,peer).equals(m.getString("deviceSet"))){
                 // Do not deliver old ciphertext after active devices change; do not
                 // re-encrypt under the same idempotence key. User sees explicit failure.
                 store.failQueued(id);continue;
@@ -232,21 +237,23 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
                 ChatApi.PendingMessage pending=api.prepareText(conversationId,own,peer,plaintext,UUID.randomUUID().toString(),null);
                 if(pending.deviceSet==null)throw new SecurityException("Missing recipient snapshot");
                 DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
-                store.queue(conversationId,pending.clientId,pending.ciphertext,header.signature,plaintext,pending.deviceSet,null,System.currentTimeMillis());
+                String canonical=DirectMessageCodec.decrypt(pending.ciphertext,context.session.address,context.local,context.local,context.agreementSeed,peer.identityId,null);
+                store.queue(conversationId,pending.clientId,pending.ciphertext,header.signature,canonical,pending.deviceSet,null,System.currentTimeMillis());
                 queued=true;ui(()->view.sendFinished(conversationId,true,null));render(null);
                 // Flush exactly the durable envelope immediately. The next sync will
                 // repeat a failed or uncertain send using the original client ID.
                 flush(api,own,context);render(null);
             }catch(Exception e){
-                if(!queued)ui(()->view.sendFinished(conversationId,false,label(R.string.loom_chat_connection_error)));
-                safeRender(label(R.string.loom_chat_connection_error));
+                int message=e instanceof EncryptedChatStore.StorageFull?R.string.loom_chat_storage_full:R.string.loom_chat_connection_error;
+                if(!queued)ui(()->view.sendFinished(conversationId,false,label(message)));
+                safeRender(label(message));
             }
         });
     }
     private void markRead(ChatApi api,String conversation)throws Exception{
         if(store.conversation(conversation)==null)return;
         // Never skip over a staged, unverified message in the same conversation.
-        for(JSONObject e:store.events())if("message.created".equals(e.optString("kind"))&&conversation.equals(e.getJSONObject("payload").optString("conversationId")))return;
+        if(store.hasUnverified(conversation))return;
         long max=0;for(JSONObject m:store.messages())if(conversation.equals(m.getString("conversation"))&&!m.getBoolean("outgoing"))max=Math.max(max,m.getLong("order"));
         if(max>store.readOrder(conversation)){api.markRead(conversation,max);store.markRead(conversation,max);}
     }
@@ -283,6 +290,18 @@ public final class MessengerController implements LoomMessengerView.Delegate,Aut
             SimpleDateFormat format=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT);format.setLenient(false);format.setTimeZone(TimeZone.getTimeZone("UTC"));
             Date date=format.parse(value);return date==null?0:date.getTime();
         }catch(Exception e){return 0;}
+    }
+    @Override public void showOwnIdentity(){
+        submit(()->{
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext()){
+                String publicDetails=context.session.address+"\n\n"+context.identityFingerprint;
+                ui(()->new AlertDialog.Builder(activity).setTitle(R.string.loom_chat_own_identity).setMessage(publicDetails)
+                    .setPositiveButton(R.string.loom_chat_copy_fingerprint,(d,w)->{
+                        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        if(clipboard!=null)clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Loom public identity",publicDetails));
+                    }).setNegativeButton(android.R.string.cancel,null).show());
+            }catch(Exception e){safeRender(label(R.string.loom_chat_security_blocked));}
+        });
     }
     @Override public void signOut(){
         // Second, explicit confirmation describes the consequences. No destructive
