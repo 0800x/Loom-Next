@@ -50,7 +50,7 @@ public final class LoomMessengerView extends LinearLayout {
         void signOut();
     }
 
-    public enum Status { QUEUED, SENDING, SENT, FAILED, RECEIVED }
+    public enum Status { QUEUED, SENDING, SENT, DELIVERED, READ, FAILED, RECEIVED }
 
     public static final class Chat {
         public final String id, title, preview;
@@ -208,10 +208,7 @@ public final class LoomMessengerView extends LinearLayout {
         popup.setOnMenuItemClickListener(item->{
             if(item.getItemId()==1)refresh();
             else if(item.getItemId()==2)startSearch();
-            else if(item.getItemId()==3)new AlertDialog.Builder(getContext()).setMessage(R.string.loom_msg_sign_out_confirm)
-                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.loom_msg_sign_out,(d,w)->{
-                    clearSensitiveState();delegate.signOut();
-                }).show();
+            else if(item.getItemId()==3)delegate.signOut();
             return true;
         });popup.show();
     }
@@ -380,7 +377,7 @@ public final class LoomMessengerView extends LinearLayout {
         return android.text.format.DateUtils.isToday(millis)?time(millis):DateFormat.getDateFormat(getContext()).format(new Date(millis));
     }
     private String day(long millis){return millis<=0?"":DateFormat.getDateFormat(getContext()).format(new Date(millis));}
-    private int statusResource(Status s){switch(s){case QUEUED:return R.string.loom_msg_queued;case SENDING:return R.string.loom_msg_sending;case SENT:return R.string.loom_msg_sent;case FAILED:return R.string.loom_msg_failed;default:return R.string.loom_msg_received;}}
+    private int statusResource(Status s){switch(s){case QUEUED:return R.string.loom_msg_queued;case SENDING:return R.string.loom_msg_sending;case SENT:return R.string.loom_msg_sent;case DELIVERED:return R.string.loom_msg_delivered;case READ:return R.string.loom_msg_read;case FAILED:return R.string.loom_msg_failed;default:return R.string.loom_msg_received;}}
 
     private final class ChatAdapter extends BaseAdapter {
         final ArrayList<Chat> rows=new ArrayList<>();
@@ -454,7 +451,7 @@ public final class LoomMessengerView extends LinearLayout {
             String timestamp=time(m.epochMillis);
             String status=m.outgoing?getContext().getString(statusResource(m.status)):"";
             meta.setText(timestamp+(status.isEmpty()?"":"  "+status));
-            meta.setTextColor(m.status==Status.FAILED?0xffd56464:secondary);
+            meta.setTextColor(m.status==Status.FAILED?0xffd56464:m.status==Status.READ?accent:secondary);
         }
     }
     private enum Icon { MENU,BACK,SEARCH,MORE,REFRESH,SEND }

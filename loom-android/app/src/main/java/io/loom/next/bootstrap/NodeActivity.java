@@ -15,6 +15,7 @@ import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.session.AccountApi;
 import io.loom.next.session.AccountEnrollment;
 import io.loom.next.session.KeystoreVault;
+import io.loom.next.session.MessengerController;
 import io.loom.next.transport.NodeTransport;
 import io.loom.next.ui.LoomOnboardingView;
 import java.util.Arrays;
@@ -31,6 +32,8 @@ public final class NodeActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LoomOnboardingView view;
     private AccountEnrollment enrollment;
+    private DiscoveryVerifier.Verified verifiedNode;
+    private MessengerController messenger;
     private SharedPreferences pins;
     private boolean alive(){return !isDestroyed()&&!isFinishing();}
     private void ui(Runnable r){runOnUiThread(()->{if(alive())r.run();});}
@@ -86,10 +89,10 @@ public final class NodeActivity extends Activity {
         AccountEnrollment.State state=candidate.state(); // also checks origin + node ID
         String user=candidate.username();
         if(!pins.edit().putString("selected_endpoint",n.endpoint).commit())throw new java.io.IOException("Local pin persistence failed");
-        ui(()->{enrollment=candidate;render(state,user);});
+        ui(()->{enrollment=candidate;verifiedNode=n;render(state,user);});
     }
     private void render(AccountEnrollment.State state,String username){
-        if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED){
+        if(state==null || state==AccountEnrollment.State.PREPARED || state==AccountEnrollment.State.RESTORE_PREPARED || state==AccountEnrollment.State.APPROVED || state==AccountEnrollment.State.REGISTRATION_REQUESTED || state==AccountEnrollment.State.SIGNED_OUT){
             view.showAccountAfterVerifiedChallenge(true,true);
             view.configureAccount(username,state==AccountEnrollment.State.PREPARED,state!=null);
             if(state==AccountEnrollment.State.APPROVED)view.showStatus(getString(R.string.loom_approved));
@@ -105,9 +108,15 @@ public final class NodeActivity extends Activity {
             view.showStatus(getString(R.string.loom_resume));return;
         }
         if(state==AccountEnrollment.State.REJECTED){view.showEnrolled();view.showStatus(getString(R.string.loom_rejected));return;}
-        view.showEnrolled();
-        view.showStatus(getString(R.string.loom_enrolled));
-        // Next integration stage: open only the verified encrypted messenger controller.
+        if(state==AccountEnrollment.State.ENROLLED&&verifiedNode!=null){
+            if(messenger!=null)messenger.close();
+            messenger=new MessengerController(this,verifiedNode,pins.getString(verifiedNode.authority,null),enrollment,()->{
+                messenger.close();messenger=null;setContentView(view);
+                worker.submit(()->{try{refreshState();}catch(Exception e){operationFailed();}});
+            });
+            setContentView(messenger.view());messenger.start();return;
+        }
+        view.showEnrolled();view.showStatus(getString(R.string.loom_enrolled));
     }
     private void refreshState()throws Exception{
         AccountEnrollment.State state=enrollment.state();String username=enrollment.username();
@@ -187,5 +196,8 @@ public final class NodeActivity extends Activity {
     }
     private void blocked(){view.closeAccountGate();view.setBusy(false);view.showStatus(getString(R.string.identity_changed));}
     private void failure(Exception e){ui(()->{if(e instanceof SecurityException)blocked();else{view.closeAccountGate();view.setBusy(false);view.showStatus(getString(R.string.failed));}});}
-    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();if(messenger!=null)messenger.start();}
+    @Override protected void onPause(){if(messenger!=null)messenger.pause();super.onPause();}
+    @Override public void onBackPressed(){if(messenger!=null&&messenger.view().handleBack())return;super.onBackPressed();}
+    @Override protected void onDestroy(){if(messenger!=null)messenger.close();worker.shutdownNow();super.onDestroy();}
 }

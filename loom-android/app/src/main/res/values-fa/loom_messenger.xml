@@ -24,4 +24,16 @@
     <string name="loom_msg_failed">ارسال نشد</string>
     <string name="loom_msg_received">دریافت شد</string>
     <string name="loom_msg_unread">%1$d خوانده‌نشده</string>
+
+<string name="loom_msg_delivered">✓✓</string>
+<string name="loom_msg_read">✓✓ خوانده شد</string>
+<string name="loom_chat_security_blocked">هویت یا پیام تأیید نشد. ارسال رمزگذاری‌شده تا تأیید هویت مسدود است.</string>
+<string name="loom_chat_connection_error">عملیات شبکه کامل نشد. پیام‌های ذخیره‌شده در صف می‌مانند؛ برای تلاش دوباره تازه‌سازی کنید.</string>
+<string name="loom_chat_lookup_failed">کاربر تأییدشده‌ای در این سرور لوم پیدا نشد. نام کاربری یا نشانی دقیق را وارد کنید.</string>
+<string name="loom_chat_verify_peer">تأیید هویت مخاطب</string>
+<string name="loom_chat_peer_fingerprint">پیش از فعال‌سازی پیام‌های رمزگذاری‌شده، اثرانگشت زیر را از راهی مستقل و مطمئن با %1$s مقایسه کنید.\n\n%2$s</string>
+<string name="loom_chat_pin_peer">اثرانگشت مطابقت دارد</string>
+<string name="loom_chat_revoke_confirm">دسترسی این دستگاه به سرور لغو و کلیدهای نشست حذف شود؟ تاریخچهٔ موجود به‌صورت رمزگذاری‌شده روی دستگاه می‌ماند. برای ثبت دوباره به کلمات بازیابی و گذرواژه نیاز دارید.</string>
+<string name="loom_chat_revoke">لغو دسترسی و خروج</string>
+<string name="loom_chat_signout_failed">لغو دسترسی دستگاه تأیید نشد. کلیدهای محلی حذف نشده‌اند.</string>
 </resources>

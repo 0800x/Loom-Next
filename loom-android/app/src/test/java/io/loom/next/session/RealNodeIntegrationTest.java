@@ -2,12 +2,8 @@ package io.loom.next.session;
 
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
-import io.loom.next.auth.DeviceProofSigner;
-import io.loom.next.auth.DirectMessageCodec;
-import io.loom.next.auth.VerifiedDevice;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.transport.NodeTransport;
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import javax.net.ssl.HttpsURLConnection;
@@ -15,15 +11,10 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.Assert.*;
@@ -33,7 +24,6 @@ import static org.junit.Assume.assumeTrue;
 public class RealNodeIntegrationTest {
     private static final String ORIGIN = "https://127.0.0.1:17483";
     private static final String PASSWORD = "local-disposable-account-" + UUID.randomUUID();
-    private static final byte[] EMPTY = new byte[0];
 
     private static class Person {
         final byte[] identity = DeviceBundle.generateSecret();
@@ -56,56 +46,17 @@ public class RealNodeIntegrationTest {
         }
     }
 
-    private static JSONObject request(Person person, String method, String path, JSONObject json, int expected) throws Exception {
-        byte[] body = json == null ? EMPTY : json.toString().getBytes(StandardCharsets.UTF_8);
-        URI target = URI.create(ORIGIN + path);
-        HttpsURLConnection c = (HttpsURLConnection) target.toURL().openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(5000);
-        c.setReadTimeout(5000);
-        c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("Accept","application/json");
-        c.setRequestProperty("Authorization","Bearer " + person.session.accessToken);
-        for(Map.Entry<String,String> h : DeviceProofSigner.headers(person.signing,method,target,body,person.session.deviceId,person.session.accessToken).entrySet())
-            c.setRequestProperty(h.getKey(),h.getValue());
-        try {
-            if(json != null) {
-                c.setRequestProperty("Content-Type","application/json");
-                c.setDoOutput(true);
-                c.setFixedLengthStreamingMode(body.length);
-                try(OutputStream out = c.getOutputStream()) { out.write(body); }
-            }
-            assertEquals("Unexpected response for " + path,expected,c.getResponseCode());
-            try(InputStream in = c.getInputStream()) {
-                return new JSONObject(new String(in.readAllBytes(),StandardCharsets.UTF_8));
-            }
-        } finally { c.disconnect(); }
-    }
-
-    private static List<VerifiedDevice> devices(Person requester, Person owner) throws Exception {
-        JSONObject profile = request(requester,"POST","/api/v1/users/resolve",new JSONObject().put("address",owner.session.address),200);
-        JSONObject identity = profile.getJSONObject("identity");
-        assertEquals(owner.key.identityId,identity.getString("identityId"));
-        assertEquals(owner.key.publicKey,identity.getString("publicKey"));
-        JSONArray raw = profile.getJSONArray("devices");
-        List<VerifiedDevice> result = new ArrayList<>();
-        for(int i=0;i<raw.length();i++) result.add(VerifiedDevice.verify(raw.getJSONObject(i),owner.key.identityId,owner.key.publicKey));
-        assertEquals(1,result.size());
-        return result;
-    }
-
-    private static JSONObject awaitEvent(Person person, String kind, String clientId) throws Exception {
-        long deadline = System.nanoTime()+15_000_000_000L;
+    private static ChatApi.Event awaitEvent(ChatApi api,String kind,String clientId) throws Exception {
+        long deadline=System.nanoTime()+15_000_000_000L;
+        String cursor=null;
         do {
-            JSONArray events = request(person,"GET","/api/v1/sync?limit=200",null,200).getJSONArray("events");
-            for(int i=0;i<events.length();i++) {
-                JSONObject event = events.getJSONObject(i);
-                JSONObject payload = event.getJSONObject("payload");
-                if(kind.equals(event.getString("kind")) && clientId.equals(payload.optString("clientId"))) return payload;
-            }
-            Thread.sleep(150);
-        } while(System.nanoTime()<deadline);
-        throw new AssertionError("Missing real Node event: " + kind);
+            ChatApi.SyncPage page=api.sync(cursor,200);
+            for(ChatApi.Event event:page.events)
+                if(kind.equals(event.kind)&&clientId.equals(event.payload.optString("clientId")))return event;
+            cursor=page.nextCursor;
+            if(!page.hasMore)Thread.sleep(150);
+        }while(System.nanoTime()<deadline);
+        throw new AssertionError("Missing real Node event: "+kind);
     }
 
     @Test public void signedEnrollmentRefreshAndEncryptedRoundTrip() throws Exception {
@@ -128,29 +79,44 @@ public class RealNodeIntegrationTest {
             Person alice = new Person(api,"alice");
             Person bob = new Person(api,"bob");
 
-            // Resolve actual server-published dual-signed devices.
-            VerifiedDevice aliceDevice = devices(bob,alice).get(0);
-            VerifiedDevice bobDevice = devices(alice,bob).get(0);
-            String conversation = request(alice,"POST","/api/v1/conversations",new JSONObject().put("address",bob.session.address),201).getString("conversationId");
-            String plaintext = "سلام از تست واقعی 🌱 " + UUID.randomUUID();
-            List<VerifiedDevice> active = List.of(aliceDevice,bobDevice);
-            String ciphertext = DirectMessageCodec.encrypt(alice.session.address,aliceDevice,alice.signing,bob.key.identityId,active,plaintext,null);
-            assertFalse(ciphertext.contains(plaintext));
-            String clientId = UUID.randomUUID().toString();
-            JSONObject outgoing = new JSONObject().put("conversationId",conversation).put("clientId",clientId)
-                .put("type","TEXT").put("ciphertext",ciphertext).put("protocolVersion","Loom-Direct-v1").put("metadata",new JSONObject().put("e2ee",true));
-            JSONObject receipt = request(alice,"POST","/api/v1/messages",outgoing,201);
-            assertEquals("durably_queued",receipt.getString("routing"));
-            assertEquals(receipt.getString("messageId"),request(alice,"POST","/api/v1/messages",outgoing,201).getString("messageId"));
-            JSONObject incoming = awaitEvent(bob,"message.created",clientId);
-            assertFalse(conversation.equals(incoming.getString("conversationId")));
-            assertEquals(alice.session.address,incoming.getString("senderAddress"));
-            assertEquals(ciphertext,incoming.getString("ciphertext"));
-            assertEquals(plaintext,DirectMessageCodec.decrypt(incoming.getString("ciphertext"),alice.session.address,aliceDevice,bobDevice,bob.agreement,alice.key.identityId,null));
-            request(bob,"POST","/api/v1/messages/received",new JSONObject().put("clientIds",new JSONArray().put(clientId)),200);
-            assertEquals("recipient-device",awaitEvent(alice,"message.delivered",clientId).getString("deliveryEvidence"));
-            request(bob,"POST","/api/v1/conversations/"+incoming.getString("conversationId")+"/read",new JSONObject().put("throughOrder",incoming.getLong("serverOrder")),200);
-            awaitEvent(alice,"message.read",clientId);
+            try(ChatApi aliceChat=new ChatApi(node,node.nodeId,alice.session,alice.signing);
+                ChatApi bobChat=new ChatApi(node,node.nodeId,bob.session,bob.signing)) {
+                ChatApi.Peer aliceOwn=aliceChat.resolvePeer(alice.session.address);
+                ChatApi.Peer bobPeer=aliceChat.resolvePeer(bob.session.address);
+                ChatApi.Peer bobOwn=bobChat.resolvePeer(bob.session.address);
+                ChatApi.Peer alicePeer=bobChat.resolvePeer(alice.session.address);
+                aliceOwn.requirePin(alice.key.identityId,alice.key.publicKey);
+                bobPeer.requirePin(bob.key.identityId,bob.key.publicKey);
+                bobOwn.requirePin(bob.key.identityId,bob.key.publicKey);
+                alicePeer.requirePin(alice.key.identityId,alice.key.publicKey);
+                assertThrows(SecurityException.class,()->bobPeer.requirePin(alice.key.identityId,alice.key.publicKey));
+                String conversation=aliceChat.openDirect(bobPeer).id;
+                assertTrue(aliceChat.listConversations().stream().anyMatch(c->conversation.equals(c.id)&&bob.session.address.equals(c.peerAddress)));
+                String plaintext="سلام از تست واقعی 🌱 "+UUID.randomUUID();
+                String clientId=UUID.randomUUID().toString();
+                ChatApi.PendingMessage outgoing=aliceChat.prepareText(conversation,aliceOwn,bobPeer,plaintext,clientId,null);
+                assertFalse(outgoing.ciphertext.contains(plaintext));
+                ChatApi.SendReceipt receipt=aliceChat.send(outgoing);
+                assertEquals("durably_queued",receipt.routing);
+                ChatApi.PendingMessage restored=ChatApi.PendingMessage.restore(new JSONObject(outgoing.toJson().toString()));
+                assertEquals(ChatApi.deviceSet(aliceOwn,bobPeer),restored.deviceSet);
+                assertEquals(receipt.messageId,aliceChat.send(restored).messageId);
+                ChatApi.Event incoming=awaitEvent(bobChat,"message.created",clientId);
+                assertFalse(conversation.equals(incoming.payload.getString("conversationId")));
+                assertEquals(alice.session.address,incoming.payload.getString("senderAddress"));
+                assertEquals(outgoing.ciphertext,incoming.payload.getString("ciphertext"));
+                ChatApi.Event recovered=ChatApi.Event.restore(incoming.kind,incoming.payload,incoming.order,incoming.eventId);
+                assertEquals(plaintext,bobChat.decryptText(recovered,bobOwn,alicePeer,bob.agreement));
+                assertThrows(SecurityException.class,()->bobChat.decryptText(recovered,bobOwn,alicePeer,alice.agreement));
+                bobChat.ackReceived(List.of(clientId));
+                assertEquals("recipient-device",awaitEvent(aliceChat,"message.delivered",clientId).payload.getString("deliveryEvidence"));
+                bobChat.markRead(incoming.payload.getString("conversationId"),incoming.payload.getLong("serverOrder"));
+                awaitEvent(aliceChat,"message.read",clientId);
+                bobChat.revokeCurrentDevice();
+                assertEquals(0,aliceChat.resolvePeer(bob.session.address).devices.size());
+                assertNotEquals(restored.deviceSet,ChatApi.deviceSet(aliceOwn,aliceChat.resolvePeer(bob.session.address)));
+                assertThrows(IllegalStateException.class,()->bobChat.sync(null,20));
+            }
         } finally { HttpsURLConnection.setDefaultSSLSocketFactory(original); }
     }
 }

@@ -24,7 +24,7 @@ public final class AccountEnrollment {
     private final AccountApi api;
     private final String origin,nodeId;
     private static final Object LOCK=new Object();
-    public enum State { PREPARED, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED }
+    public enum State { PREPARED, RESTORE_PREPARED, REGISTRATION_REQUESTED, PENDING_APPROVAL, APPROVED, REJECTED, DEVICE_KEYS_SAVED, ENROLLED, SIGNED_OUT }
     public static final class Result {
         public final State state; public final String requestId;
         private Result(State state,String requestId){this.state=state;this.requestId=requestId;}
@@ -113,7 +113,7 @@ public final class AccountEnrollment {
                 JSONObject record=read();
                 if(record!=null){
                     String state=record.getString("state");
-                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state))
+                    if(!State.PREPARED.name().equals(state) && !State.RESTORE_PREPARED.name().equals(state) && !State.REGISTRATION_REQUESTED.name().equals(state) && !State.PENDING_APPROVAL.name().equals(state) && !State.APPROVED.name().equals(state) && !State.SIGNED_OUT.name().equals(state))
                         throw new IllegalStateException("Existing local enrolled device cannot be overwritten");
                     prior=entropy(record);
                     if(!normalized.equals(record.getString("username")) || !MessageDigest.isEqual(prior,secret))
@@ -219,6 +219,16 @@ public final class AccountEnrollment {
                 DeviceContext ctx=new DeviceContext(session,key.publicKey,verified,signing,agreement);
                 signing=null;agreement=null;return ctx;
             }finally{if(identity!=null)Arrays.fill(identity,(byte)0);if(signing!=null)Arrays.fill(signing,(byte)0);if(agreement!=null)Arrays.fill(agreement,(byte)0);}
+        }
+    }
+    /** Called only after ChatApi verifies server-side revocation for the exact device.
+      * Keep recovery entropy encrypted, remove all session/device credentials. */
+    void finishSignOut(String deviceId)throws Exception{
+        synchronized(LOCK){
+            JSONObject r=read();
+            if(r==null||!State.ENROLLED.name().equals(r.getString("state"))||!deviceId.equals(r.getString("deviceId")))throw new SecurityException("Revocation does not match saved device");
+            for(String field:new String[]{"identityId","accountId","deviceId","address","accessToken","refreshToken","accessExpiresAt","deviceSigningSeed","deviceAgreementSeed","deviceBundle","bundleCreatedAtMillis","registrationRequestId"})r.remove(field);
+            r.put("state",State.SIGNED_OUT.name());save(r);
         }
     }
     private static void storeSession(JSONObject r,AccountApi.Session session)throws JSONException{

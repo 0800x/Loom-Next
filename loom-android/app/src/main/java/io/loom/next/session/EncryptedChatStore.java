@@ -1,0 +1,188 @@
+package io.loom.next.session;
+
+import android.content.Context;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Single-worker encrypted inbox/outbox, address pins and sync cursor. A page is
+ * durably staged before advancing the cursor, and delivery is acknowledged only
+ * after decrypted content is committed. Never evicts history or replay evidence
+ * silently. An alpha-sized 4 MiB limit fails closed instead of losing records. */
+final class EncryptedChatStore {
+    private final KeystoreVault vault;
+    private JSONObject root;
+    private final String ownIdentity;
+    EncryptedChatStore(Context context,AccountApi.Session session)throws Exception{
+        this(new KeystoreVault(context,namespace(session.deviceId),"LoomNextChatVault-v1:"+session.deviceId,4*1024*1024),session);
+    }
+    private static String namespace(String deviceId)throws Exception{
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(deviceId.getBytes(StandardCharsets.UTF_8));
+        StringBuilder name=new StringBuilder("chat-");for(int i=0;i<16;i++)name.append(String.format(Locale.ROOT,"%02x",digest[i]&255));return name.toString();
+    }
+    EncryptedChatStore(KeystoreVault vault,AccountApi.Session session)throws Exception{
+        this.vault=vault;ownIdentity=session.identityId;
+        byte[] bytes=vault.load();
+        if(bytes!=null){
+            try{root=new JSONObject(new String(bytes,StandardCharsets.UTF_8));}
+            finally{Arrays.fill(bytes,(byte)0);}
+            if(root.getInt("version")!=1||!session.nodeId.equals(root.getString("node"))||!session.accountId.equals(root.getString("account"))||
+               !session.deviceId.equals(root.getString("device"))||!session.identityId.equals(root.getString("identity")))
+                throw new SecurityException("Chat store belongs to another account/device");
+        }else{
+            root=new JSONObject().put("version",1).put("node",session.nodeId).put("account",session.accountId)
+              .put("device",session.deviceId).put("identity",session.identityId).put("cursor",JSONObject.NULL)
+              .put("pins",new JSONObject()).put("conversations",new JSONObject()).put("messages",new JSONObject())
+              .put("events",new JSONObject()).put("quarantine",new JSONObject()).put("reads",new JSONObject());
+            commit(root);
+        }
+    }
+    private JSONObject copy()throws JSONException{return new JSONObject(root.toString());}
+    private void commit(JSONObject next)throws IOException,GeneralSecurityException{
+        byte[] bytes=next.toString().getBytes(StandardCharsets.UTF_8);
+        try{vault.save(bytes);root=next;}finally{Arrays.fill(bytes,(byte)0);}
+    }
+    private static String key(String address){return address.toLowerCase(Locale.ROOT);}
+    private static List<JSONObject> values(JSONObject x)throws JSONException{
+        ArrayList<JSONObject> result=new ArrayList<>();Iterator<String> keys=x.keys();
+        while(keys.hasNext())result.add(new JSONObject(x.getJSONObject(keys.next()).toString()));
+        return result;
+    }
+    String cursor(){return root.isNull("cursor")?null:root.optString("cursor",null);}
+    JSONObject pinFor(String address)throws JSONException{
+        JSONObject p=root.getJSONObject("pins").optJSONObject(key(address));return p==null?null:new JSONObject(p.toString());
+    }
+    boolean isPinned(String address,String identity,String publicKey,String nodeId)throws JSONException{
+        JSONObject p=pinFor(address);
+        if(p==null)return false;
+        if(!identity.equals(p.getString("identity"))||!publicKey.equals(p.getString("publicKey"))||!nodeId.equals(p.getString("node")))
+            throw new SecurityException("Pinned contact identity changed");
+        return true;
+    }
+    void pin(String address,String identity,String publicKey,String nodeId)throws Exception{
+        if(isPinned(address,identity,publicKey,nodeId))return;
+        JSONObject n=copy();n.getJSONObject("pins").put(key(address),new JSONObject().put("address",address)
+                .put("identity",identity).put("publicKey",publicKey).put("node",nodeId));commit(n);
+    }
+    void conversation(String id,String peer,String title)throws Exception{
+        JSONObject n=copy(), cs=n.getJSONObject("conversations"),old=cs.optJSONObject(id);
+        if(old!=null&&!key(peer).equals(key(old.getString("peer"))))throw new SecurityException("Conversation peer changed");
+        if(old!=null&&title.equals(old.optString("title"))&&peer.equals(old.optString("peer")))return;
+        cs.put(id,new JSONObject().put("id",id).put("peer",peer).put("title",title));commit(n);
+    }
+    JSONObject conversation(String id)throws JSONException{
+        JSONObject c=root.getJSONObject("conversations").optJSONObject(id);return c==null?null:new JSONObject(c.toString());
+    }
+    List<JSONObject> conversations()throws JSONException{return values(root.getJSONObject("conversations"));}
+    List<JSONObject> messages()throws JSONException{return values(root.getJSONObject("messages"));}
+    List<JSONObject> events()throws JSONException{return values(root.getJSONObject("events"));}
+    List<JSONObject> queued()throws JSONException{
+        ArrayList<JSONObject> list=new ArrayList<>();for(JSONObject m:messages())if(m.getBoolean("outgoing")&&"QUEUED".equals(m.getString("status")))list.add(m);return list;
+    }
+    /** Stage all relevant events and move the cursor atomically. No plaintext or
+      * server data is trusted merely because it was in a TLS response. */
+    void stage(String nextCursor,List<JSONObject> incoming)throws Exception{
+        if(nextCursor==null||nextCursor.length()>256)throw new IOException("Malformed sync cursor");
+        JSONObject n=copy(), events=n.getJSONObject("events"), rejected=n.getJSONObject("quarantine");
+        for(JSONObject event:incoming){
+            String id=event.getString("eventId");
+            if(id.isEmpty()||id.length()>512)throw new IOException("Invalid event ID");
+            if(events.has(id)||rejected.has(id))continue;
+            String kind=event.getString("kind");
+            if("message.created".equals(kind)||"message.delivered".equals(kind)||"message.read".equals(kind))
+                events.put(id,new JSONObject(event.toString()));
+        }
+        n.put("cursor",nextCursor);commit(n);
+    }
+    void discardEvent(String eventId)throws Exception{
+        JSONObject n=copy();n.getJSONObject("events").remove(eventId);commit(n);
+    }
+    void quarantine(String eventId,String reason)throws Exception{
+        JSONObject n=copy(), es=n.getJSONObject("events");JSONObject ev=es.optJSONObject(eventId);
+        if(ev==null)return;ev.put("reason",reason);n.getJSONObject("quarantine").put(eventId,ev);es.remove(eventId);commit(n);
+    }
+    private static String messageKey(String identity,String clientId){return identity+"|"+clientId;}
+    private static JSONObject replay(JSONObject messages,String identity,String signature)throws JSONException{
+        Iterator<String> keys=messages.keys();
+        while(keys.hasNext()){JSONObject m=messages.getJSONObject(keys.next());if(identity.equals(m.optString("senderIdentity"))&&signature.equals(m.optString("signature")))return m;}
+        return null;
+    }
+    void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{
+        JSONObject n=copy(), ms=n.getJSONObject("messages");
+        if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
+        String id=messageKey(ownIdentity,clientId);
+        if(ms.has(id)||replay(ms,ownIdentity,signature)!=null)throw new SecurityException("Duplicate outgoing message");
+        ms.put(id,new JSONObject().put("id",id).put("clientId",clientId).put("conversation",conversation).put("senderIdentity",ownIdentity)
+            .put("ciphertext",ciphertext).put("signature",signature).put("text",plaintext).put("deviceSet",deviceSet)
+            .put("replyId",replyId==null?JSONObject.NULL:replyId).put("time",time).put("order",0).put("outgoing",true).put("status","QUEUED").put("acknowledged",true));
+        commit(n);
+    }
+    void sent(String clientId,String messageId,long order,long time)throws Exception{
+        JSONObject n=copy(),m=n.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));
+        if(m==null)throw new SecurityException("Unknown sent message");
+        if(m.has("messageId")&&!messageId.equals(m.getString("messageId")))throw new SecurityException("Server message ID changed");
+        m.put("messageId",messageId).put("order",order).put("time",time);
+        if("QUEUED".equals(m.getString("status")))m.put("status","SENT");
+        commit(n);
+    }
+    void failQueued(String clientId)throws Exception{
+        JSONObject n=copy(),m=n.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));
+        if(m!=null&&"QUEUED".equals(m.getString("status"))){m.put("status","FAILED");commit(n);}
+    }
+    /** Save authenticated/decrypted content and remove staged event in one durable
+     * transaction. Replays with changed routing/IDs are retained in quarantine. */
+    boolean receive(String eventId,String conversation,String senderIdentity,String clientId,String messageId,
+                    String ciphertext,String signature,String plaintext,boolean outgoing,long order,long time)throws Exception{
+        JSONObject n=copy(),ms=n.getJSONObject("messages"),events=n.getJSONObject("events");
+        if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
+        if(outgoing!=ownIdentity.equals(senderIdentity))throw new SecurityException("Sender direction mismatch");
+        String id=messageKey(senderIdentity,clientId);
+        JSONObject old=ms.optJSONObject(id),duplicate=replay(ms,senderIdentity,signature);
+        boolean conflictingServerId=false;Iterator<String> messageIds=ms.keys();
+        while(messageIds.hasNext()){JSONObject m=ms.getJSONObject(messageIds.next());if(messageId.equals(m.optString("messageId",""))&&!id.equals(m.getString("id")))conflictingServerId=true;}
+        if(conflictingServerId||(duplicate!=null&&!id.equals(duplicate.getString("id")))||
+           (old!=null&&(!ciphertext.equals(old.getString("ciphertext"))||!conversation.equals(old.getString("conversation"))||
+             !plaintext.equals(old.getString("text"))||(old.has("messageId")&&!messageId.equals(old.getString("messageId")))))){
+            JSONObject ev=events.optJSONObject(eventId);if(ev!=null)n.getJSONObject("quarantine").put(eventId,ev.put("reason","replay-or-message-conflict"));
+            events.remove(eventId);commit(n);return false;
+        }
+        if(old==null){
+            old=new JSONObject().put("id",id).put("clientId",clientId).put("conversation",conversation).put("senderIdentity",senderIdentity)
+               .put("ciphertext",ciphertext).put("signature",signature).put("text",plaintext).put("outgoing",outgoing)
+               .put("status",outgoing?"SENT":"RECEIVED").put("acknowledged",outgoing);
+            ms.put(id,old);
+        }else if(outgoing&&"QUEUED".equals(old.getString("status")))old.put("status","SENT");
+        old.put("messageId",messageId).put("order",order).put("time",time);
+        events.remove(eventId);commit(n);return true;
+    }
+    void receipt(String eventId,String clientId,String messageId,boolean read)throws Exception{
+        JSONObject n=copy(),m=n.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));
+        if(m==null||!messageId.equals(m.optString("messageId","")))return; // retry after own message.created
+        if(read||!"READ".equals(m.getString("status")))m.put("status",read?"READ":"DELIVERED");
+        n.getJSONObject("events").remove(eventId);commit(n);
+    }
+    List<String> pendingAcks()throws JSONException{
+        List<String> ids=new ArrayList<>();java.util.HashMap<String,Integer> counts=new java.util.HashMap<>();
+        List<JSONObject> all=messages();
+        for(JSONObject m:all)if(!m.getBoolean("outgoing")){String id=m.getString("clientId");Integer n=counts.get(id);counts.put(id,n==null?1:n+1);}
+        for(JSONObject m:all)if(!m.getBoolean("outgoing")&&!m.getBoolean("acknowledged")&&ids.size()<50&&Integer.valueOf(1).equals(counts.get(m.getString("clientId"))))ids.add(m.getString("clientId"));
+        return ids;
+    }
+    void acknowledge(List<String> ids)throws Exception{
+        JSONObject n=copy(),ms=n.getJSONObject("messages");Iterator<String> all=ms.keys();
+        while(all.hasNext()){JSONObject m=ms.getJSONObject(all.next());if(!m.getBoolean("outgoing")&&ids.contains(m.getString("clientId")))m.put("acknowledged",true);}
+        commit(n);
+    }
+    long readOrder(String conversation)throws JSONException{return root.getJSONObject("reads").optLong(conversation,0);}
+    void markRead(String conversation,long order)throws Exception{
+        if(order<=readOrder(conversation))return;JSONObject n=copy();n.getJSONObject("reads").put(conversation,order);commit(n);
+    }
+}
