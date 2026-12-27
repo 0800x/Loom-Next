@@ -190,6 +190,184 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private int versionViewPressCount = 0;
 
+    /** Verified Loom account presentation; the host retains credentials and executes account operations. */
+    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, SIGN_OUT }
+
+    public interface LoomSettingsSource {
+        CharSequence displayName();
+        CharSequence address();
+        CharSequence actionTitle(LoomSettingsAction action);
+        default CharSequence actionSubtitle(LoomSettingsAction action) { return null; }
+        void onAction(SettingsActivity screen, LoomSettingsAction action);
+        default void closed(SettingsActivity screen) {}
+    }
+
+    private LoomSettingsSource loomSettingsSource;
+    private RecyclerListView loomSettingsList;
+    private TextView loomProfileName, loomProfileAddress;
+    private ImageView loomProfileAvatarView;
+    private AvatarDrawable loomProfileAvatarDrawable;
+    private String loomProfileDisplayName, loomProfilePublicAddress;
+    private static final int LOOM_PROFILE = 0, LOOM_GAP = 1, LOOM_ACTION = 2;
+
+    public static SettingsActivity forLoom(LoomSettingsSource source) {
+        if (source == null || TextUtils.isEmpty(source.displayName()) || TextUtils.isEmpty(source.address()))
+            throw new IllegalArgumentException("Verified Loom account identity required");
+        for (LoomSettingsAction action : LoomSettingsAction.values()) {
+            if (TextUtils.isEmpty(source.actionTitle(action))) throw new IllegalArgumentException("Missing localized action title");
+        }
+        Bundle args = new Bundle();
+        args.putBoolean("loom_transport", true);
+        SettingsActivity screen = new SettingsActivity(args);
+        screen.loomSettingsSource = source;
+        screen.loomProfileDisplayName = source.displayName().toString();
+        screen.loomProfilePublicAddress = source.address().toString();
+        return screen;
+    }
+
+    public boolean isLoomTransport() {
+        return arguments != null && arguments.getBoolean("loom_transport", false);
+    }
+
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+
+    private static LoomSettingsAction loomActionAt(int position) {
+        switch (position) {
+            case 2: return LoomSettingsAction.EDIT_DISPLAY_NAME;
+            case 3: return LoomSettingsAction.BACKUP_RECOVERY;
+            case 4: return LoomSettingsAction.IDENTITY_FINGERPRINT;
+            case 5: return LoomSettingsAction.RECOVER_SESSION;
+            case 7: return LoomSettingsAction.SIGN_OUT;
+            default: return null;
+        }
+    }
+
+    private View createLoomProfile(Context context) {
+        // Original SettingsActivity profile proportions/typography; upstream initials renderer only.
+        // No fake TLRPC.User, ImageReceiver, ImageUpdater, camera, or remote photo account.
+        LinearLayout profile = new LinearLayout(context);
+        profile.setOrientation(LinearLayout.VERTICAL);
+        profile.setGravity(Gravity.CENTER_HORIZONTAL);
+        profile.setPadding(dp(20), dp(18), dp(20), dp(20));
+        profile.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        loomProfileAvatarView = new ImageView(context);
+        loomProfileAvatarDrawable = new AvatarDrawable();
+        loomProfileAvatarView.setImageDrawable(loomProfileAvatarDrawable);
+        loomProfileAvatarView.setScaleType(ImageView.ScaleType.FIT_XY);
+        loomProfileAvatarView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        profile.addView(loomProfileAvatarView, new LinearLayout.LayoutParams(dp(90), dp(90)));
+        loomProfileName = new TextView(context);
+        loomProfileName.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+        loomProfileName.setTypeface(AndroidUtilities.bold());
+        loomProfileName.setGravity(Gravity.CENTER);
+        loomProfileName.setMaxLines(2);
+        loomProfileName.setEllipsize(TextUtils.TruncateAt.END);
+        loomProfileName.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
+        nameParams.topMargin = dp(12);
+        profile.addView(loomProfileName, nameParams);
+        loomProfileAddress = new TextView(context);
+        loomProfileAddress.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        loomProfileAddress.setGravity(Gravity.CENTER);
+        loomProfileAddress.setTextDirection(View.TEXT_DIRECTION_LTR);
+        loomProfileAddress.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        LinearLayout.LayoutParams addressParams = new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
+        addressParams.topMargin = dp(4);
+        profile.addView(loomProfileAddress, addressParams);
+        bindLoomProfile();
+        return profile;
+    }
+
+    /** Apply only server-confirmed public identity on the main thread. */
+    public void showLoomProfile(CharSequence displayName, CharSequence address) {
+        if (!isLoomTransport() || loomSettingsSource == null || TextUtils.isEmpty(displayName) || TextUtils.isEmpty(address)) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Profile snapshots must be applied on the main thread");
+        loomProfileDisplayName = displayName.toString();
+        loomProfilePublicAddress = address.toString();
+        bindLoomProfile();
+    }
+
+    private void bindLoomProfile() {
+        if (loomProfileAvatarDrawable == null || loomProfileDisplayName == null || loomProfilePublicAddress == null) return;
+        loomProfileAvatarDrawable.setInfo(DialogsActivity.LoomDialogRow.avatarSeed(loomProfilePublicAddress), loomProfileDisplayName, null);
+        loomProfileAvatarView.invalidate();
+        loomProfileName.setText(loomProfileDisplayName);
+        loomProfileName.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        loomProfileAddress.setText(loomProfilePublicAddress);
+        loomProfileAddress.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+    }
+
+    private void bindLoomSetting(SettingCell cell, LoomSettingsAction action) {
+        int top, bottom, icon;
+        switch (action) {
+            case EDIT_DISPLAY_NAME:
+                top = IconBackgroundColors.BLUE.top; bottom = IconBackgroundColors.BLUE.bottom; icon = R.drawable.settings_account; break;
+            case BACKUP_RECOVERY:
+                top = IconBackgroundColors.ORANGE.top; bottom = IconBackgroundColors.ORANGE.bottom; icon = R.drawable.settings_data; break;
+            case IDENTITY_FINGERPRINT:
+                top = IconBackgroundColors.GREEN.top; bottom = IconBackgroundColors.GREEN.bottom; icon = R.drawable.settings_privacy; break;
+            case RECOVER_SESSION:
+                top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.settings_devices; break;
+            case SIGN_OUT:
+                top = IconBackgroundColors.RED.top; bottom = IconBackgroundColors.RED.bottom; icon = R.drawable.msg_leave; break;
+            default: throw new IllegalArgumentException("Unsupported Loom setting");
+        }
+        cell.set(top, bottom, icon, loomSettingsSource.actionTitle(action), loomSettingsSource.actionSubtitle(action), null);
+        if (action == LoomSettingsAction.SIGN_OUT) cell.iconView.setColorFilter(0xffffffff, PorterDuff.Mode.SRC_IN);
+        else cell.iconView.clearColorFilter();
+        cell.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+    }
+
+    private View createLoomSettings(Context context) {
+        setHasOwnBackground(true);
+        FrameLayout root = new FrameLayout(context);
+        root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        loomSettingsList = new RecyclerListView(context, getResourceProvider());
+        loomSettingsList.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
+        loomSettingsList.setVerticalScrollBarEnabled(false);
+        loomSettingsList.setAdapter(new RecyclerListView.SelectionAdapter() {
+            @Override public int getItemCount() { return loomSettingsSource == null ? 0 : 8; }
+            @Override public int getItemViewType(int position) {
+                return position == 0 ? LOOM_PROFILE : loomActionAt(position) == null ? LOOM_GAP : LOOM_ACTION;
+            }
+            @Override public boolean isEnabled(RecyclerView.ViewHolder holder) { return holder.getItemViewType() == LOOM_ACTION; }
+            @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+                View row;
+                if (type == LOOM_PROFILE) {
+                    row = createLoomProfile(parent.getContext());
+                } else if (type == LOOM_ACTION) {
+                    row = new SettingCell(parent.getContext(), getResourceProvider());
+                } else {
+                    row = new View(parent.getContext());
+                    row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                }
+                row.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, type == LOOM_GAP ? dp(12) : LayoutHelper.WRAP_CONTENT));
+                return new RecyclerListView.Holder(row);
+            }
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                LoomSettingsAction action = loomActionAt(position);
+                if (position == 0) bindLoomProfile();
+                else if (action != null && loomSettingsSource != null) bindLoomSetting((SettingCell) holder.itemView, action);
+            }
+        });
+        loomSettingsList.setOnItemClickListener((view, position) -> {
+            LoomSettingsAction action = loomActionAt(position);
+            if (action != null && loomSettingsSource != null)
+                loomSettingsSource.onAction(SettingsActivity.this, action);
+        });
+        root.addView(loomSettingsList, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (actionBar != null) {
+            actionBar.setTitle(getString(R.string.Settings));
+            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            actionBar.setBackButtonContentDescription(getString(R.string.AccDescrGoBack));
+            actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
+            });
+        }
+        return fragmentView = root;
+    }
+
     public SettingsActivity() {
         this(null);
     }
@@ -202,6 +380,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomSettingsSource != null && super.onFragmentCreate();
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
             observersGroup = null;
@@ -230,11 +409,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     protected boolean useSimpleActionBar() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomSettings(context);
         setHasOwnBackground(true);
         contentView = new SizeNotifierFrameLayout(context) {
             @Override
@@ -493,6 +673,20 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomSettingsSource source = loomSettingsSource;
+            loomSettingsSource = null;
+            if (loomProfileName != null) loomProfileName.setText("");
+            if (loomProfileAddress != null) loomProfileAddress.setText("");
+            if (loomProfileAvatarView != null) loomProfileAvatarView.setImageDrawable(null);
+            loomProfileDisplayName = loomProfilePublicAddress = null;
+            loomProfileAvatarDrawable = null;
+            if (loomSettingsList != null && loomSettingsList.getAdapter() != null)
+                loomSettingsList.getAdapter().notifyDataSetChanged();
+            super.onFragmentDestroy();
+            if (source != null) source.closed(this);
+            return;
+        }
         super.onFragmentDestroy();
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
@@ -502,6 +696,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.starBalanceUpdated) {
             setInfo();
             if (listView != null) {
@@ -517,6 +712,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     }
 
     public void setInfo() {
+        if (isLoomTransport()) return;
         setInfo(getUserConfig().getCurrentUser());
     }
 
@@ -544,6 +740,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private int lastNavigationBarColor;
 
     public void updateColors() {
+        if (isLoomTransport()) {
+            if (fragmentView != null) fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+            if (loomSettingsList != null && loomSettingsList.getAdapter() != null) loomSettingsList.getAdapter().notifyDataSetChanged();
+            return;
+        }
         titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
         subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
         searchItem.updateColor();
@@ -608,6 +809,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) return;
         if (listView.adapter != null) {
             listView.adapter.update(false);
         }
@@ -1043,7 +1245,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
     @Override
     public boolean drawEdgeNavigationBar() {
@@ -1247,6 +1449,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (isLoomTransport()) return super.onBackPressed(invoked);
         if (simpleActionBar.isSearchFieldVisible()) {
             if (invoked) simpleActionBar.closeSearchField();
             return false;
@@ -1749,22 +1952,26 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public GlassSourceRenderNode getGlassSource() {
-        return getBaseSimpleGlass().getGlassSource();
+        return isLoomTransport() ? null : getBaseSimpleGlass().getGlassSource();
     }
 
     @Override
     public GlassSourceRenderNode getFrostedGlassSource() {
-        return getBaseSimpleGlass().getFrostedGlassSource();
+        return isLoomTransport() ? null : getBaseSimpleGlass().getFrostedGlassSource();
     }
 
     @Override
     public void onParentScrollToTop() {
+        if (isLoomTransport()) {
+            if (loomSettingsList != null) loomSettingsList.smoothScrollToPosition(0);
+            return;
+        }
         listView.smoothScrollToPosition(0);
     }
 
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
-        return !animatorSearchPageVisible.getValue();
+        return isLoomTransport() ? super.isSwipeBackEnabled(event) : !animatorSearchPageVisible.getValue();
     }
 
     @Override

@@ -4004,9 +4004,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (which == 0 && loomAttachmentActions != null && loomAttachmentSupported && loomCanSend
                         && loomAttachmentDraft == null && loomPendingDraft == null) loomAttachmentActions.pick();
             });
-            loomAttachmentSheet = sheet.create();
-            loomAttachmentSheet.setOnDismissListener(dialog -> loomAttachmentSheet = null);
-            loomAttachmentSheet.show();
+            BottomSheet current = sheet.create();
+            if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
+            loomAttachmentSheet = current;
+            current.setOnDismissListener(dialog -> { if (loomAttachmentSheet == current) loomAttachmentSheet = null; });
+            current.show();
+            if (!current.isShowing() && loomAttachmentSheet == current) loomAttachmentSheet = null;
         });
         row.addView(loomAttachButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         messageEditText = new EditTextCaption(context, resourcesProvider);

@@ -22,6 +22,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import org.telegram.ui.ActionBar.DrawerLayoutContainer;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.auth.MediaCipher;
 import io.loom.next.auth.VerifiedFileAttachment;
@@ -40,6 +43,11 @@ import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.SettingsActivity;
+import org.telegram.ui.ChangeNameActivity;
+import org.telegram.ui.Adapters.DrawerLayoutAdapter;
+import org.telegram.ui.Components.RecyclerListView;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -51,15 +59,20 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, LoomMessengerCoordinator.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, LoomMessengerCoordinator.Port {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final ActionBarLayout layout;
+    private final DrawerLayoutContainer root;
     private final SharedPreferences pins;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LoginFragment login;
     private DialogsActivity dialogs;
     private ChatActivity chat;
+    private SettingsActivity settings;
+    private ChangeNameActivity nameEditor;
+    private DrawerLayoutAdapter drawerAdapter;
+    private String accountDisplayName="",accountAddress="";
     private DiscoveryVerifier.Verified node;
     private AccountEnrollment enrollment;
     private LoomMessengerCoordinator coordinator;
@@ -88,9 +101,16 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         Theme.createDialogsResources(activity);
         layout=new ActionBarLayout(activity,false);
         activity.actionBarLayout=layout;
-        FrameLayout root=new FrameLayout(activity);
+        WindowCompat.setDecorFitsSystemWindows(activity.getWindow(),false);
+        root=new DrawerLayoutContainer(activity);
+        root.setParentActionBarLayout(layout);root.setActionBarLayout(layout);layout.setDrawerLayoutContainer(root);
+        activity.drawerLayoutContainer=root;
         root.addView(layout,new FrameLayout.LayoutParams(-1,-1));
         activity.frameLayout=root;activity.setContentView(root);
+        androidx.core.view.WindowInsetsControllerCompat bars=WindowCompat.getInsetsController(activity.getWindow(),root);
+        bars.setAppearanceLightStatusBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_actionBarDefault))>0.5);
+        bars.setAppearanceLightNavigationBars(androidx.core.graphics.ColorUtils.calculateLuminance(Theme.getColor(Theme.key_windowBackgroundWhite))>0.5);
+        ViewCompat.requestApplyInsets(root);
         layout.setFragmentStack(new ArrayList<BaseFragment>());
         activity.getOnBackPressedDispatcher().addCallback(activity,new OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){if(!back())activity.finish();}
@@ -108,7 +128,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         }else if(!layout.presentFragment(screen,true,true,false,false))throw new IllegalStateException("Upstream navigation rejected");
     }
     private void showLogin(){
-        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
+        if(coordinator!=null){coordinator.close();coordinator=null;}dialogs=null;chat=null;settings=null;nameEditor=null;
+        root.closeLoomDrawer();root.setLoomDrawer(null);drawerAdapter=null;accountDisplayName="";accountAddress="";clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();fileAllowed=false;
         login=new LoginFragment(this);replace(login);
         String selected=pins.getString("selected_endpoint",null);
         if(selected!=null){login.setAddress(selected);checkNode(selected);}
@@ -214,7 +235,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                 chosen[0]=true;
                 submit(()->{try{
                     List<String> words=enrollment.recoveryWords();
-                    activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password));else Arrays.fill(password,'\0');});
+                    activity.runOnUiThread(()->{if(alive())phraseDialog(words,phrase->doRegister(username,display,password,phrase,false),()->cancelPassword(password),()->doRegister(username,display,password,null,true));else Arrays.fill(password,'\0');});
                 }catch(Exception e){Arrays.fill(password,'\0');enrollmentFailed();}});
             })
             .setNegativeButton(R.string.loom_native_backup_later,(dialog,which)->{chosen[0]=true;doRegister(username,display,password,null,true);}).create();
@@ -233,7 +254,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             catch(Exception e){enrollmentFailed();}finally{Arrays.fill(password,'\0');}});
     }
     private interface PhraseAction{void accept(String phrase);}
-    private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled){
+    private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled){phraseDialog(words,accepted,cancelled,null);}
+    private void phraseDialog(List<String> words,PhraseAction accepted,Runnable cancelled,Runnable defer){
         if(!foreground){cancelled.run();return;}
         ScrollView scroll=new ScrollView(activity);LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(AndroidUtilities.dp(20),AndroidUtilities.dp(12),AndroidUtilities.dp(20),AndroidUtilities.dp(12));scroll.addView(body);
@@ -245,8 +267,10 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setSaveEnabled(false);if(Build.VERSION.SDK_INT>=26){input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);}if(Build.VERSION.SDK_INT>=29)input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);body.addView(input);
         boolean[] submitted={false};
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(R.string.loom_recovery_title).setView(scroll)
-            .setPositiveButton(android.R.string.ok,null).setNegativeButton(android.R.string.cancel,null).create();
+        AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle(R.string.loom_recovery_title).setView(scroll)
+            .setPositiveButton(android.R.string.ok,null).setNegativeButton(android.R.string.cancel,null);
+        if(defer!=null)builder.setNeutralButton(R.string.loom_native_backup_later,(d,w)->{submitted[0]=true;defer.run();});
+        AlertDialog dialog=builder.create();
         dialog.setOnDismissListener(d->{input.getText().clear();if(shown!=null)shown.setText("");if(sensitiveDialog==dialog)sensitiveDialog=null;if(!submitted[0])cancelled.run();});
         sensitiveDialog=dialog;if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -260,7 +284,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(coordinator!=null)return;
         dialogs=DialogsActivity.forLoom(this);
         coordinator=new LoomMessengerCoordinator(activity,node,pins.getString(node.authority,null),enrollment,this::showLogin,this);
-        replace(dialogs);login=null;if(foreground)coordinator.start();
+        replace(dialogs);login=null;buildDrawer();if(foreground)coordinator.start();
     }
     @Override public CharSequence title(){return text(R.string.loom_welcome);}
     @Override public CharSequence status(){return listStatus;}
@@ -271,15 +295,72 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             .setPositiveButton(R.string.loom_msg_find_user,(d,w)->{if(coordinator!=null)coordinator.openSearch(input.getText().toString().trim());})
             .setNegativeButton(android.R.string.cancel,null).show();
     }
+    private void buildDrawer(){
+        RecyclerListView list=new RecyclerListView(activity);
+        list.setLayoutManager(new LinearLayoutManager(activity));
+        List<DrawerLayoutAdapter.Item> items=Arrays.asList(
+            new DrawerLayoutAdapter.Item(1,activity.getString(org.telegram.messenger.R.string.NewMessageTitle),org.telegram.messenger.R.drawable.msg_newchat),
+            new DrawerLayoutAdapter.Item(2,activity.getString(org.telegram.messenger.R.string.Settings),org.telegram.messenger.R.drawable.msg_settings));
+        drawerAdapter=new DrawerLayoutAdapter(activity,accountDisplayName,accountAddress,items);
+        list.setAdapter(drawerAdapter);
+        list.setOnItemClickListener((v,position)->{
+            int id=drawerAdapter.getId(position);
+            if(id<0)return;root.closeLoomDrawerImmediately();
+            if(dialogs==null||coordinator==null)return;
+            if(id==1)requestNewChat(dialogs);
+            else if(id==2)requestSettings(dialogs);
+        });
+        root.setLoomDrawer(list);
+    }
+    @Override public void requestNavigation(DialogsActivity screen){
+        if(screen==dialogs&&coordinator!=null&&settings==null&&chat==null)root.openLoomDrawer();
+    }
+    @Override public void requestNewChat(DialogsActivity screen){if(screen==dialogs&&coordinator!=null)requestSearch(screen);}
     @Override public void requestSettings(DialogsActivity screen){
-        String[] actions={text(R.string.loom_native_backup_title),text(R.string.loom_chat_own_identity),text(R.string.loom_chat_recover_session),text(R.string.loom_msg_sign_out)};
-        new AlertDialog.Builder(activity).setTitle(R.string.loom_native_settings).setItems(actions,(d,w)->{
-            if(coordinator==null)return;
-            if(w==0)revealBackup();
-            else if(w==1)coordinator.showOwnIdentity();
-            else if(w==2)coordinator.recoverSession();
-            else if(w==3)coordinator.signOut();
-        }).show();
+        if(screen!=dialogs||coordinator==null||settings!=null)return;
+        if(accountDisplayName.isEmpty()||accountAddress.isEmpty()){coordinator.refreshChats();fileMessage(io.loom.next.session.core.R.string.loom_profile_load_failed);return;}
+        root.closeLoomDrawerImmediately();
+        SettingsActivity next=SettingsActivity.forLoom(this);settings=next;
+        if(!layout.presentFragment(next,false,true,false,false)){settings=null;throw new IllegalStateException("Upstream SettingsActivity rejected");}
+    }
+    @Override public String displayName(){return accountDisplayName;}
+    @Override public String address(){return accountAddress;}
+    @Override public CharSequence actionTitle(SettingsActivity.LoomSettingsAction action){
+        switch(action){
+            case EDIT_DISPLAY_NAME:return activity.getString(io.loom.next.session.core.R.string.loom_profile_edit_name);
+            case BACKUP_RECOVERY:return text(R.string.loom_native_backup_title);
+            case IDENTITY_FINGERPRINT:return text(R.string.loom_chat_own_identity);
+            case RECOVER_SESSION:return text(R.string.loom_chat_recover_session);
+            case SIGN_OUT:return text(R.string.loom_msg_sign_out);
+            default:throw new IllegalArgumentException("Unsupported Loom setting");
+        }
+    }
+    @Override public void onAction(SettingsActivity screen,SettingsActivity.LoomSettingsAction action){
+        if(screen!=settings||coordinator==null)return;
+        switch(action){
+            case EDIT_DISPLAY_NAME:coordinator.openProfileEditor();break;
+            case BACKUP_RECOVERY:revealBackup();break;
+            case IDENTITY_FINGERPRINT:coordinator.showOwnIdentity();break;
+            case RECOVER_SESSION:coordinator.recoverSession();break;
+            case SIGN_OUT:coordinator.signOut();break;
+        }
+    }
+    @Override public void closed(SettingsActivity screen){if(settings==screen)settings=null;}
+    @Override public void accountPresentationChanged(String displayName,String address){
+        accountDisplayName=displayName;accountAddress=address;
+        if(drawerAdapter!=null)drawerAdapter.setProfile(displayName,address);
+        if(settings!=null)settings.showLoomProfile(displayName,address);
+    }
+    @Override public void openOwnProfileEditor(String displayName){
+        if(settings==null||coordinator==null||nameEditor!=null)return;
+        ChangeNameActivity next=ChangeNameActivity.forLoom(displayName,this,null);nameEditor=next;
+        if(!layout.presentFragment(next,false,true,false,false)){nameEditor=null;throw new IllegalStateException("Upstream ChangeNameActivity rejected");}
+    }
+    @Override public void saveName(ChangeNameActivity screen,String name){if(screen==nameEditor&&coordinator!=null)coordinator.saveProfileName(name);}
+    @Override public void closed(ChangeNameActivity screen){if(nameEditor==screen){nameEditor=null;if(coordinator!=null)coordinator.closeProfileEditor();}}
+    @Override public void profileEditResult(boolean accepted,String name,CharSequence error){
+        if(nameEditor!=null)nameEditor.finishLoomSave(accepted,error);
+        else if(settings!=null&&!accepted)new AlertDialog.Builder(activity).setMessage(error).setPositiveButton(android.R.string.ok,null).show();
     }
     private void revealBackup(){
         submit(()->{
@@ -363,6 +444,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void selectedDocument(String conversation,Uri uri){
         if(uri==null||!"content".equals(uri.getScheme())){fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);return;}
         clearFileSelection();
+        if(chat!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);
         final long generation=fileSelectionGeneration;
         final CancellationSignal signal=new CancellationSignal();fileInfoSignal=signal;
         final java.util.concurrent.atomic.AtomicBoolean done=new java.util.concurrent.atomic.AtomicBoolean();
@@ -397,7 +479,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         });}catch(java.util.concurrent.RejectedExecutionException e){done.set(true);timeout.cancel(false);fileInfoSignal=null;fileMessage(io.loom.next.session.core.R.string.loom_file_selection_failed);}
     }
     @Override public void clearAttachment(ChatActivity screen,String conversation){
-        if(screen!=chat||fileBusy||!conversation.equals(selectedFileConversation))return;
+        if(screen!=chat||fileBusy||!conversation.equals(screen.loomConversationId()))return;
         clearFileSelection();screen.setLoomAttachmentDraft(conversation,null);
     }
     @Override public void sendAttachment(ChatActivity screen,String conversation,String caption){
@@ -483,7 +565,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void resume(){foreground=true;layout.onResume();if(coordinator!=null)coordinator.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
     @Override public void pause(){foreground=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
     @Override public void destroy(){destroyed=true;foreground=false;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();worker.shutdownNow();layout.removeAllFragments();}
-    @Override public boolean back(){if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
+    @Override public boolean back(){if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 
     /** Protocol-specific auth form uses the actual Telegram fragment/action bar

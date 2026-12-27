@@ -39,6 +39,9 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public final class ChatApi implements AutoCloseable {
     private static final int SMALL_RESPONSE = 256 * 1024;
+    // Profile contains a bounded canonical PNG (up to 450,000 base64 chars),
+    // in addition to the signed device list. Do not truncate legitimate profiles.
+    private static final int PROFILE_RESPONSE = 1024 * 1024;
     private static final int SYNC_RESPONSE = 8 * 1024 * 1024;
     private static final int REQUEST_LIMIT = 1024 * 1024;
     private static final long SAFE_INTEGER=9007199254740991L;
@@ -145,7 +148,7 @@ public final class ChatApi implements AutoCloseable {
 
     public Peer resolvePeer(String address) throws IOException,JSONException {
         if(!localAddress(address,node.authority))throw new IllegalArgumentException("Only accounts on your connected node are supported");
-        JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,SMALL_RESPONSE);
+        JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,PROFILE_RESPONSE);
         return parsePeer(response,address,true);
     }
     private Peer parsePeer(JSONObject j,String expectedAddress,boolean includeDevices) throws IOException,JSONException {
@@ -178,7 +181,7 @@ public final class ChatApi implements AutoCloseable {
     public Conversation openDirect(Peer pinnedPeer) throws IOException,JSONException {
         requirePeer(pinnedPeer);
         if(session.address.equals(pinnedPeer.address))throw new IllegalArgumentException("Choose another account");
-        JSONObject result=request("POST","/api/v1/conversations",new JSONObject().put("address",pinnedPeer.address),201,SMALL_RESPONSE);
+        JSONObject result=request("POST","/api/v1/conversations",new JSONObject().put("address",pinnedPeer.address),201,PROFILE_RESPONSE);
         if(!pinnedPeer.address.equals(string(result,"peerAddress",512)))throw new SecurityException("Conversation peer mismatch");
         Peer profile=parsePeer(result.getJSONObject("profile"),pinnedPeer.address,false);
         profile.requirePin(pinnedPeer.identityId,pinnedPeer.publicKey);
@@ -306,6 +309,10 @@ public final class ChatApi implements AutoCloseable {
         private static final long serialVersionUID=1L;
         public final int status;
         HttpError(int status){super("Loom request failed (HTTP "+status+")");this.status=status;}
+    }
+    /** Package-private, exact own-profile endpoint used by ProfileApi. */
+    JSONObject requestOwnProfile(JSONObject update)throws IOException,JSONException {
+        return request(update==null?"GET":"PUT","/api/v1/profile",update,200,PROFILE_RESPONSE);
     }
     private JSONObject request(String method,String path,JSONObject json,int expected,int maxResponse) throws IOException,JSONException {
         ensureLiveNode();

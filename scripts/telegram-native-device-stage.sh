@@ -137,9 +137,22 @@ cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
 adb shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
-# This requires the exact sole started/completed test, final code -1 and all
-# seven explicit genuine E2E PASS markers. No test waiver.
+# This requires the exact sole started/completed test, final code -1 and
+# all required explicit genuine E2E PASS markers. No test waiver.
 python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
+# Only synthetic disposable test chat and settings screenshots, created by instrumentation
+# with FLAG_SECURE temporarily lifted and immediately restored. No recovery screens.
+for image in loom-ci-dialogs.png loom-ci-chat.png loom-ci-drawer.png loom-ci-settings.png; do
+  adb exec-out run-as "$PACKAGE" cat "files/$image" > "$evidence/$image"
+  python3 - "$evidence/$image" <<'PYPNG'
+import struct,sys
+p=sys.argv[1]; raw=open(p,"rb").read()
+assert raw[:8]==b"\x89PNG\r\n\x1a\n" and raw[12:16]==b"IHDR", "Missing real test screenshot"
+w,h=struct.unpack(">II",raw[16:24])
+assert w>300 and h>400 and len(raw)>10000, "Invalid screenshot dimensions or content"
+print(p,w,h,len(raw))
+PYPNG
+done
 adb shell am force-stop "$PACKAGE"
 counters e2e
 echo 'Actual Telegram launcher, fragments, cold-start and isolated Node E2E passed.'

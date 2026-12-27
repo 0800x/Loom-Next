@@ -2687,6 +2687,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         void refresh(DialogsActivity screen);
         void requestSearch(DialogsActivity screen);
         default void requestSettings(DialogsActivity screen) {}
+        // Both delegates are real navigation; the host supplies the drawer and verified Loom lookup.
+        default void requestNavigation(DialogsActivity screen) { requestSettings(screen); }
+        default void requestNewChat(DialogsActivity screen) { requestSearch(screen); }
         void openConversation(DialogsActivity screen, String loomConversationId);
         void closed(DialogsActivity screen);
     }
@@ -2725,6 +2728,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private RecyclerListView loomList;
     private RecyclerListView.SelectionAdapter loomAdapter;
     private TextView loomStatusView;
+    private FragmentFloatingButton loomComposeButton;
     private CharSequence loomStatus;
 
     public static DialogsActivity forLoom(LoomDialogsSource source) {
@@ -2784,6 +2788,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         loomList = new RecyclerListView(context, getResourceProvider());
         loomList.setLayoutManager(new LinearLayoutManager(context));
         loomList.setVerticalScrollBarEnabled(false);
+        // Keep the last dialog reachable behind the real floating compose control.
+        loomList.setClipToPadding(false);
+        loomList.setPadding(0, 0, 0, dp(76));
         loomAdapter = new RecyclerListView.SelectionAdapter() {
             @Override
             public int getItemCount() { return loomRows.size(); }
@@ -2806,6 +2813,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentation.unread_count = row.unreadCount;
                 presentation.sent = row.sentState;
                 DialogCell cell = (DialogCell) holder.itemView;
+                // Original DialogCell divider aligned to the avatar/name layout in RTL and LTR.
+                cell.useSeparator = position < loomRows.size() - 1;
                 cell.setLoomDialog(presentation);
             }
         };
@@ -2824,6 +2833,30 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         loomStatusView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
         loomStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(loomStatusView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Actual upstream DialogsActivity floating-button mechanics, static compose icon only.
+        // No story/contacts/Telegram-account route is enabled.
+        loomComposeButton = new FragmentFloatingButton(context, getResourceProvider());
+        loomComposeButton.setImageResource(R.drawable.filled_fab_compose_32);
+        loomComposeButton.setContentDescription(LocaleController.getString(R.string.NewMessageTitle));
+        loomComposeButton.setFocusable(true);
+        loomComposeButton.setOnClickListener(v -> {
+            if (loomSource != null) loomSource.requestNewChat(DialogsActivity.this);
+        });
+        root.addView(loomComposeButton, FragmentFloatingButton.createDefaultLayoutParams());
+        loomList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
+                if (loomComposeButton == null || recyclerView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                        || Math.abs(dy) <= 1) return;
+                // Same direction-based hide/reveal as the upstream dialog list.
+                boolean visible = dy < 0 || !recyclerView.canScrollVertically(-1);
+                if (loomComposeButton.getButtonVisible() != visible) loomComposeButton.setButtonVisible(visible, true);
+            }
+            @Override public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                if (loomComposeButton != null && !recyclerView.canScrollVertically(-1))
+                    loomComposeButton.setButtonVisible(true, true);
+            }
+        });
         updateLoomStatus();
         return root;
     }
@@ -3132,6 +3165,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             loomSource = null;
             loomRows.clear();
             if (loomAdapter != null) loomAdapter.notifyDataSetChanged();
+            if (loomComposeButton != null) loomComposeButton.setOnClickListener(null);
+            loomComposeButton = null;
             super.onFragmentDestroy();
             if (source != null) source.closed(this);
             return;
@@ -3171,13 +3206,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public ActionBar createActionBar(Context context) {
         if (isLoomTransport()) {
             ActionBar bar = super.createActionBar(context);
+            bar.setOccupyStatusBar(true);
             if (loomSource != null) bar.setTitle(loomSource.title());
+            // Original ActionBar hamburger drawable/selector and accessibility, not a settings gear.
+            bar.setBackButtonDrawable(new MenuDrawable());
+            bar.setBackButtonContentDescription(LocaleController.getString(R.string.AccDescrOpenMenu));
+            bar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                @Override public void onItemClick(int id) {
+                    if (id == -1 && loomSource != null) loomSource.requestNavigation(DialogsActivity.this);
+                }
+            });
             ActionBarMenuItem loomSearch = bar.createMenu().addItem(0, R.drawable.outline_header_search);
             loomSearch.setContentDescription(LocaleController.getString(R.string.Search));
-            loomSearch.setOnClickListener(v -> { if (loomSource != null) loomSource.requestSearch(this); });
-            ActionBarMenuItem loomSettings = bar.createMenu().addItem(1, R.drawable.msg_settings);
-            loomSettings.setContentDescription(LocaleController.getString(R.string.Settings));
-            loomSettings.setOnClickListener(v -> { if (loomSource != null) loomSource.requestSettings(this); });
+            loomSearch.setOnClickListener(v -> { if (loomSource != null) loomSource.requestSearch(DialogsActivity.this); });
             return bar;
         }
         ActionBar actionBar = new ActionBar(context, resourceProvider) {

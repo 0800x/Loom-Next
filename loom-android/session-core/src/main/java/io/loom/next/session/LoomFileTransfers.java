@@ -20,7 +20,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 
 /** File-only Loom content-v1 worker. No clear file is persisted. Account/device
  * scoped durable encrypted staging and network transfers do not depend on the
@@ -73,7 +72,8 @@ final class LoomFileTransfers {
     private final Port port;
     private final AtomicBoolean closed=new AtomicBoolean(),revoked=new AtomicBoolean(),resumePending=new AtomicBoolean();
     private final AtomicReference<Operation> localOperation=new AtomicReference<>();
-    private final ReentrantLock exportLock=new ReentrantLock();
+    // Process-wide barrier: a prior Activity may still be inside a provider write.
+    private static final ProcessExportBarrier EXPORT_BARRIER=new ProcessExportBarrier();
 
     LoomFileTransfers(Context context,DiscoveryVerifier.Verified node,String pin,AccountEnrollment enrollment,Port port){
         this.app=context.getApplicationContext();this.node=node;this.pin=pin;this.enrollment=enrollment;this.port=port;
@@ -98,8 +98,7 @@ final class LoomFileTransfers {
     void revokeAuthorization()throws IOException{
         revoked.set(true);Operation op=localOperation.get();if(op!=null)op.cancel();
         try{
-            if(!exportLock.tryLock(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
-            exportLock.unlock();
+            if(!EXPORT_BARRIER.cancelAndDrain(5,TimeUnit.SECONDS))throw new IOException("File export cancellation still pending");
         }catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("File export cancellation interrupted");}
     }
     private byte[] read(Uri source,long declared)throws IOException{
@@ -196,7 +195,9 @@ final class LoomFileTransfers {
     void export(Binding expected,String conversation,String messageId,String authenticatedContent,Uri destination){
         MEDIA.execute(()->{
             byte[] encrypted=null,clear=null;boolean ok=false;
-            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+            try{
+                requireActive();expected.require(enrollment.localSessionForCustody());contentUri(destination);
+                try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
                     FileAttachmentApi api=new FileAttachmentApi(node,pin,context.session,context.signingSeed);
                     VerifiedFileAttachment descriptor=VerifiedFileAttachment.parse(authenticatedContent,node.authority)){
                 requireActive();expected.require(context.session);contentUri(destination);
@@ -204,11 +205,9 @@ final class LoomFileTransfers {
                 // Recheck local enrollment before touching user-selected
                 // plaintext destination and serialize with explicit signout.
                 expected.require(enrollment.localSessionForCustody());requireActive();
-                exportLock.lock();
-                try{
-                    requireActive();expected.require(enrollment.localSessionForCustody());
-                    Operation op=beginLocal();
-                    try(Operation ignored=op){
+                Operation op=beginLocal();
+                try(ProcessExportBarrier.Guard barrier=EXPORT_BARRIER.enter(op::cancel); Operation ignored=op){
+                        requireActive();expected.require(enrollment.localSessionForCustody());op.check();
                         ParcelFileDescriptor dest=app.getContentResolver().openFileDescriptor(destination,"wt",op.signal);
                         if(dest==null)throw new IOException("Export destination unavailable");
                         op.attach(dest);
@@ -220,8 +219,8 @@ final class LoomFileTransfers {
                             op.check();requireActive();out.flush();
                         }
                         op.check();ok=true;
-                    }finally{localOperation.compareAndSet(op,null);}
-                }finally{exportLock.unlock();}
+                }finally{localOperation.compareAndSet(op,null);}
+                }
             }catch(Exception ignored){}
             finally{
                 if(clear!=null)Arrays.fill(clear,(byte)0);

@@ -11,6 +11,10 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
+import android.view.WindowManager;
+import android.graphics.Bitmap;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.widget.TextView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -112,6 +116,34 @@ public class LoomTelegramEndToEndTest {
         while(words.find()){if(count++>0)p.append(' ');p.append(words.group(1));}
         assertEquals(24,count);return p.toString();
     }
+    private static void assertBelowStatusBar(org.hamcrest.Matcher<View> match)throws Exception{
+        visible(match).perform(new ViewAction(){
+            @Override public org.hamcrest.Matcher<View> getConstraints(){return isDisplayed();}
+            @Override public String getDescription(){return "Confirm actual control is below system status bar";}
+            @Override public void perform(UiController ui,View view){
+                WindowInsetsCompat insets=ViewCompat.getRootWindowInsets(view);
+                assertNotNull(insets);
+                int top=insets.getInsets(WindowInsetsCompat.Type.statusBars()|WindowInsetsCompat.Type.displayCutout()).top;
+                int[] location=new int[2];view.getLocationOnScreen(location);
+                assertTrue("Actual header overlaps system status bar",location[1]>=top);
+            }
+        });
+    }
+    /** Screenshots of disposable test chat and settings screens only. Never capture the onboarding,
+     * recovery, password, identity fingerprint or real user account screens.
+     * The app's production FLAG_SECURE policy is unchanged. */
+    private static void captureScreen(ActivityScenario<LaunchActivity> app,String filename)throws Exception{
+        Instrumentation instrumentation=InstrumentationRegistry.getInstrumentation();
+        app.onActivity(a->a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE));
+        try{
+            instrumentation.waitForIdleSync();Thread.sleep(350);
+            Bitmap image=instrumentation.getUiAutomation().takeScreenshot();
+            assertNotNull(image);
+            try(java.io.OutputStream out=instrumentation.getTargetContext().openFileOutput(filename,Context.MODE_PRIVATE)){
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,out));
+            }finally{image.recycle();}
+        }finally{app.onActivity(a->a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE));}
+    }
     private static ChatApi.Event awaitIncoming(ChatApi api,String sender)throws Exception{
         long deadline=System.currentTimeMillis()+90000;
         do{for(ChatApi.Event e:api.sync(null,200).events)
@@ -147,8 +179,16 @@ public class LoomTelegramEndToEndTest {
             intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(resultCode,result));
             visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());
             visible(withText(org.telegram.messenger.R.string.Files)).perform(click());
-            intended(hasAction(Intent.ACTION_OPEN_DOCUMENT));
+            awaitIntent(Intent.ACTION_OPEN_DOCUMENT);
         }finally{Intents.release();}
+    }
+    private static void awaitIntent(String action)throws Exception{
+        long deadline=System.currentTimeMillis()+10000;AssertionError last=null;
+        do{
+            try{intended(hasAction(action));return;}
+            catch(AssertionError failure){last=failure;Thread.sleep(100);}
+        }while(System.currentTimeMillis()<deadline);
+        throw new AssertionError("Expected exact picker intent did not arrive",last);
     }
     private static ChatApi.Event awaitAnotherIncoming(ChatApi api,String sender,String previousClientId)throws Exception{
         long deadline=System.currentTimeMillis()+90000;
@@ -206,7 +246,7 @@ public class LoomTelegramEndToEndTest {
             try{
                 Intent result=new Intent().setData(exported).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));
-                cell.perform(click());intended(hasAction(Intent.ACTION_CREATE_DOCUMENT));
+                cell.perform(click());awaitIntent(Intent.ACTION_CREATE_DOCUMENT);
             }finally{Intents.release();}
             String saved=context.getString(io.loom.next.session.core.R.string.loom_file_saved);
             visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incomingName)),withContentDescription(containsString(saved))));
@@ -258,6 +298,7 @@ public class LoomTelegramEndToEndTest {
             try(ChatApi peerApi=new ChatApi(n,n.nodeId,remote,remoteSign);ActivityScenario<LaunchActivity> app=ActivityScenario.launch(LaunchActivity.class)){
                 app.onActivity(a->{
                     assertEquals(LaunchActivity.class,a.getClass());assertNotNull(a.actionBarLayout);
+                    assertEquals(org.telegram.ui.ActionBar.DrawerLayoutContainer.class,a.frameLayout.getClass());
                     // Regression: the real upstream LocaleController must initialize exactly
                     // once without recursive singleton construction or a Telegram account.
                     org.telegram.messenger.LocaleController locale=org.telegram.messenger.LocaleController.getInstance();
@@ -270,17 +311,34 @@ public class LoomTelegramEndToEndTest {
                 visible(withText(R.string.loom_create_account)).perform(click());
                 fill(R.string.loom_username,nativeName);fill(R.string.loom_display_name,"Loom Android CI");fill(R.string.loom_password,PASSWORD);
                 visible(withText(R.string.loom_create_account)).perform(click());
-                waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button2),withText(R.string.loom_native_backup_later)),true).perform(click());
+                // Even after selecting Backup now and seeing the protected words, Later must really enroll.
+                dialogPositive(R.string.loom_native_backup_now).perform(click());
+                waitFor(org.hamcrest.Matchers.allOf(withId(android.R.id.button3),withText(R.string.loom_native_backup_later)),true).perform(click());
                 fragment(app,DialogsActivity.class);
                 // Deferred backup really was optional. Reopen through actual upstream ActionBar settings.
-                visible(withContentDescription(org.telegram.messenger.R.string.Settings)).perform(click());
+                assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu));
+                assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.Search));
+                visible(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu)).perform(click());
+                visible(withText(nativeAddress));
+                visible(org.hamcrest.Matchers.allOf(withText(org.telegram.messenger.R.string.Settings),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerActionCell.class)))).perform(click());
+                fragment(app,SettingsActivity.class);
+                visible(withText("Loom Android CI"));
+                visible(withText(io.loom.next.session.core.R.string.loom_profile_edit_name)).perform(click());
+                fragment(app,ChangeNameActivity.class);
+                fill(org.telegram.messenger.R.string.loom_profile_display_name_label,"Loom Android CI Renamed");
+                waitFor(withContentDescription(org.telegram.messenger.R.string.Done),true).perform(click());
+                fragment(app,SettingsActivity.class);
+                visible(withText("Loom Android CI Renamed"));
+                assertEquals("Loom Android CI Renamed",peerApi.resolvePeer(nativeAddress).displayName);
                 visible(withText(R.string.loom_native_backup_title)).perform(click());
                 dialogPositive(R.string.loom_native_backup_now).perform(click());
                 String phrase=recoveryWords();byte[] entropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
                 try{expected=AccountIdentity.fromEntropy(entropy);}finally{Arrays.fill(entropy,(byte)0);}
                 fill(R.string.loom_recovery_hint,phrase);dialogPositive(android.R.string.ok).perform(click());
                 visible(withText(R.string.loom_native_backup_confirmed));dialogPositive(android.R.string.ok).perform(click());
-                visible(withContentDescription(org.telegram.messenger.R.string.Search)).perform(click());
+                captureScreen(app,"loom-ci-settings.png");
+                androidx.test.espresso.Espresso.pressBack();fragment(app,DialogsActivity.class);
+                visible(org.hamcrest.Matchers.allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 visible(withHint(R.string.loom_username)).perform(replaceText(remote.address),closeSoftKeyboard());
                 dialogPositive(R.string.loom_msg_find_user).perform(click());
                 visible(withText(containsString(remoteKey.fingerprint)));dialogPositive(R.string.loom_chat_pin_peer).perform(click());
@@ -300,13 +358,22 @@ public class LoomTelegramEndToEndTest {
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(OUTGOING))));
                 fileRoundtrip(app,n,remote,remoteSign,remoteAgree,peerApi,own,nativePeer,nativeAddress,conversation,cid);
                 app.recreate();fragment(app,DialogsActivity.class);
+                visible(isAssignableFrom(DialogCell.class));
+                assertBelowStatusBar(withContentDescription(org.telegram.messenger.R.string.Search));
+                captureScreen(app,"loom-ci-dialogs.png");
+                visible(withContentDescription(org.telegram.messenger.R.string.AccDescrOpenMenu)).perform(click());
+                visible(org.hamcrest.Matchers.allOf(withText(org.telegram.messenger.R.string.Settings),isDescendantOfA(isAssignableFrom(org.telegram.ui.Cells.DrawerActionCell.class))));
+                visible(withText(nativeAddress));
+                captureScreen(app,"loom-ci-drawer.png");
+                androidx.test.espresso.Espresso.pressBack();
                 visible(isAssignableFrom(DialogCell.class)).perform(click());fragment(app,ChatActivity.class);
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(INCOMING))));
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(OUTGOING))));
+                captureScreen(app,"loom-ci-chat.png");
                 assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
                     peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
                 Bundle markers=new Bundle();
-                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip"})markers.putString(marker,"pass");
+                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip","LoomGateRecoveryLater","LoomGateVisualLayout","LoomGateOwnProfileUpdate"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
             }
         }finally{HttpsURLConnection.setDefaultSSLSocketFactory(prior);Arrays.fill(remoteIdentity,(byte)0);Arrays.fill(remoteSign,(byte)0);Arrays.fill(remoteAgree,(byte)0);}

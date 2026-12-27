@@ -5,7 +5,7 @@ import re
 
 TEST_CLASS = "org.telegram.ui.LoomTelegramEndToEndTest"
 TEST_METHOD = "genuineTelegramLauncherAndBidirectionalDirectText"
-MARKERS = set("LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart LoomGateFileAttachmentRoundtrip".split())
+MARKERS = set("LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart LoomGateFileAttachmentRoundtrip LoomGateRecoveryLater LoomGateVisualLayout LoomGateOwnProfileUpdate".split())
 
 
 def verify(raw):
@@ -61,4 +61,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with open(args.raw_output, encoding="utf-8") as f:
         verify(f.read())
-    print("Exact genuine AndroidJUnitRunner test, all seven E2E markers and final result passed")
+    print("Exact genuine AndroidJUnitRunner test, all required E2E markers and final result passed")

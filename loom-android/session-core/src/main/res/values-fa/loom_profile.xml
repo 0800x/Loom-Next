@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_profile_edit_name">ویرایش نام نمایشی</string>
+    <string name="loom_profile_load_failed">دریافت یا ذخیره نمایه ممکن نشد. اتصال را بررسی کنید و دوباره امتحان کنید.</string>
+    <string name="loom_profile_invalid_name">نام نمایشی باید بین ۱ تا ۸۰ نویسه باشد.</string>
+    <string name="loom_profile_refresh_required">نمایه تغییر کرده یا تأیید ذخیره ممکن نیست. به صفحه قبل برگردید و ویرایشگر را دوباره باز کنید.</string>
+</resources>

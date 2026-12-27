@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_profile_display_name_label">نام نمایشی</string>
+    <string name="loom_profile_name_invalid">نام نمایشی باید بین ۱ تا ۸۰ نویسه باشد.</string>
+    <string name="loom_profile_name_saving">در حال ذخیره…</string>
+    <string name="loom_profile_name_save_failed">ذخیرهٔ نام ناموفق بود. دوباره تلاش کنید.</string>
+</resources>

@@ -8,10 +8,13 @@
 
 package org.telegram.ui.ActionBar;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -25,12 +28,184 @@ import androidx.core.view.WindowInsetsCompat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocaleController;
 
 public class DrawerLayoutContainer extends FrameLayout {
 
     private INavigationLayout parentActionBarLayout;
     private ActionBarLayout actionBarLayout;
     private boolean inLayout;
+
+    // Restored Loom drawer behavior from the historical Telegram drawer
+    // (release-11.4.2-5469, fb2e545101f41303f1e2712de2e7611a9335f1c3).
+    // No Telegram account, image loading or network hooks are initialized here.
+    private FrameLayout loomDrawerOverlay;
+    private FrameLayout loomDrawerPanel;
+    private View loomDrawerScrim;
+    private View loomDrawerContent;
+    private ValueAnimator loomDrawerAnimation;
+    private boolean loomDrawerOpening;
+    private float loomDrawerPosition;
+    private int loomPreviousContentAccessibility;
+    private boolean loomAccessibilityHidden;
+
+    /** The actual Launcher supplies an account-free RecyclerListView. */
+    public void setLoomDrawer(@Nullable View drawer) {
+        closeLoomDrawerImmediately();
+        if (loomDrawerOverlay != null) {
+            removeView(loomDrawerOverlay);
+            loomDrawerOverlay = null;
+            loomDrawerPanel = null;
+            loomDrawerScrim = null;
+            loomDrawerContent = null;
+        }
+        if (drawer == null) return;
+        if (drawer.getParent() != null) {
+            throw new IllegalArgumentException("Drawer already attached");
+        }
+
+        loomDrawerOverlay = new FrameLayout(getContext());
+        // Insets are handled directly below, rather than dispatching to this
+        // overlay a second time via the original root child-dispatch routine.
+        loomDrawerOverlay.setTag("loom_drawer_overlay");
+        loomDrawerOverlay.setVisibility(GONE);
+        loomDrawerScrim = new View(getContext());
+        loomDrawerScrim.setBackgroundColor(0x99000000);
+        loomDrawerScrim.setOnClickListener(v -> closeLoomDrawer());
+        loomDrawerScrim.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        loomDrawerOverlay.addView(loomDrawerScrim,
+                new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        loomDrawerPanel = new FrameLayout(getContext());
+        loomDrawerPanel.setLayoutDirection(LocaleController.isRTL ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
+        loomDrawerPanel.setBackgroundColor(Theme.getColor(Theme.key_chats_menuBackground));
+        loomDrawerPanel.setClickable(true); // blank panel area must not dismiss or pass taps through
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                drawerWidth(), LayoutParams.MATCH_PARENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
+        loomDrawerOverlay.addView(loomDrawerPanel, panelParams);
+        loomDrawerContent = drawer;
+        loomDrawerContent.setLayoutDirection(loomDrawerPanel.getLayoutDirection());
+        loomDrawerPanel.addView(loomDrawerContent,
+                new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        addView(loomDrawerOverlay,
+                new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        applyLoomDrawerInsets();
+    }
+
+    private int drawerWidth() {
+        int width = getWidth() > 0 ? getWidth() : AndroidUtilities.displaySize.x;
+        return Math.max(AndroidUtilities.dp(120),
+                Math.min(AndroidUtilities.dp(320), width - AndroidUtilities.dp(64)));
+    }
+
+    private void applyLoomDrawerInsets() {
+        if (loomDrawerPanel == null) return;
+        loomDrawerPanel.setPadding(systemAndCutoutInsets.left, systemAndCutoutInsets.top,
+                systemAndCutoutInsets.right, systemAndCutoutInsets.bottom);
+        if (loomDrawerContent != null) {
+            loomDrawerContent.setPadding(0, 0, 0, 0);
+        }
+    }
+
+    private void setLoomDrawerPosition(float progress) {
+        loomDrawerPosition = Math.max(0f, Math.min(1f, progress));
+        if (loomDrawerPanel == null) return;
+        int direction = LocaleController.isRTL ? 1 : -1;
+        loomDrawerPanel.setTranslationX(direction * (1f - loomDrawerPosition) * drawerWidth());
+        loomDrawerScrim.setAlpha(loomDrawerPosition);
+    }
+
+    public boolean isLoomDrawerOpen() {
+        return loomDrawerOverlay != null && loomDrawerOverlay.getVisibility() == VISIBLE;
+    }
+
+    public void openLoomDrawer() {
+        if (loomDrawerOverlay == null || loomDrawerOpening || loomDrawerPosition >= 1f ||
+                parentActionBarLayout == null || parentActionBarLayout.getFragmentStack().size() != 1) return;
+        if (parentActionBarLayout.checkTransitionAnimation()) return;
+        if (parentActionBarLayout.getParentActivity() != null) {
+            View focus = parentActionBarLayout.getParentActivity().getCurrentFocus();
+            if (focus != null) AndroidUtilities.hideKeyboard(focus);
+        }
+        loomDrawerOverlay.bringToFront();
+        loomDrawerOverlay.setVisibility(VISIBLE);
+        if (actionBarLayout != null && !loomAccessibilityHidden) {
+            loomPreviousContentAccessibility = actionBarLayout.getImportantForAccessibility();
+            actionBarLayout.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            loomAccessibilityHidden = true;
+        }
+        animateLoomDrawer(true);
+    }
+
+    public void closeLoomDrawer() {
+        if (!isLoomDrawerOpen()) return;
+        animateLoomDrawer(false);
+    }
+
+    public void closeLoomDrawerImmediately() {
+        loomDrawerOpening = false;
+        cancelLoomDrawerAnimation();
+        setLoomDrawerPosition(0f);
+        if (loomDrawerOverlay != null) loomDrawerOverlay.setVisibility(GONE);
+        restoreLoomDrawerAccessibility();
+    }
+
+    private void restoreLoomDrawerAccessibility() {
+        if (actionBarLayout != null && loomAccessibilityHidden) {
+            actionBarLayout.setImportantForAccessibility(loomPreviousContentAccessibility);
+        }
+        loomAccessibilityHidden = false;
+    }
+
+    private void cancelLoomDrawerAnimation() {
+        ValueAnimator old = loomDrawerAnimation;
+        loomDrawerAnimation = null;
+        if (old != null) old.cancel();
+    }
+
+    private void animateLoomDrawer(boolean open) {
+        cancelLoomDrawerAnimation();
+        loomDrawerOpening = open;
+        ValueAnimator animation = ValueAnimator.ofFloat(loomDrawerPosition, open ? 1f : 0f);
+        loomDrawerAnimation = animation;
+        animation.setInterpolator(new DecelerateInterpolator());
+        animation.setDuration(Math.max(80, (long) (250 * Math.abs((open ? 1f : 0f) - loomDrawerPosition))));
+        animation.addUpdateListener(value -> setLoomDrawerPosition((float) value.getAnimatedValue()));
+        animation.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animator) {
+                if (loomDrawerAnimation != animation) return;
+                loomDrawerAnimation = null;
+                loomDrawerOpening = false;
+                if (!open) {
+                    setLoomDrawerPosition(0f);
+                    loomDrawerOverlay.setVisibility(GONE);
+                    restoreLoomDrawerAccessibility();
+                }
+            }
+        });
+        animation.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        closeLoomDrawerImmediately();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (loomDrawerPanel != null) {
+            ViewGroup.LayoutParams lp = loomDrawerPanel.getLayoutParams();
+            int newWidth = drawerWidth();
+            if (lp.width != newWidth) {
+                lp.width = newWidth;
+                loomDrawerPanel.setLayoutParams(lp);
+            }
+            setLoomDrawerPosition(loomDrawerPosition);
+        }
+    }
 
     public DrawerLayoutContainer(Context context) {
         super(context);
@@ -57,7 +232,7 @@ public class DrawerLayoutContainer extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        return parentActionBarLayout.checkTransitionAnimation();
+        return parentActionBarLayout != null && parentActionBarLayout.checkTransitionAnimation();
     }
 
     @Override
@@ -200,6 +375,14 @@ public class DrawerLayoutContainer extends FrameLayout {
 
             systemAndCutoutInsets = systemInsets;
             systemAndCutoutAndImeInsets = systemAndImeInsets;
+            if (loomDrawerPanel != null) applyLoomDrawerInsets();
+            if (parentActionBarLayout != null && org.telegram.messenger.BuildConfig.LOOM_NATIVE) {
+                for (BaseFragment fragment : parentActionBarLayout.getFragmentStack()) {
+                    if (fragment.getActionBar() != null) {
+                        fragment.getActionBar().setStatusBarInsetOverride(systemInsets.top);
+                    }
+                }
+            }
             requestLayout();
         }
 

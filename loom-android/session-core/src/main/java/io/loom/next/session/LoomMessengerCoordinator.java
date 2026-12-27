@@ -54,6 +54,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void navigateToConversation(String id,CharSequence title);
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
+        default void accountPresentationChanged(String displayName,String address) {}
+        default void openOwnProfileEditor(String displayName) {}
+        default void profileEditResult(boolean accepted,String displayName,CharSequence error) {}
         default void fileDraftFinished(String conversation,boolean accepted,boolean clearSelection,CharSequence error) {}
     }
     private final Activity activity;
@@ -75,6 +78,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final AtomicBoolean syncRunning=new AtomicBoolean(),promptOpen=new AtomicBoolean();
     private volatile boolean active=true,closed;
     private volatile String selected;
+    private String ownDisplayName,ownAddress;
+    private ProfileApi.Snapshot profileSnapshot;
     private EncryptedChatStore store;
     private final Runnable tick=new Runnable(){@Override public void run(){if(active&&!closed){synchronize();main.postDelayed(this,8000);}}};
     public LoomMessengerCoordinator(Activity activity,DiscoveryVerifier.Verified node,String pin,AccountEnrollment enrollment,Runnable signedOut,Port view){
@@ -108,6 +113,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         ChatApi.Peer own=api.resolvePeer(context.session.address);
         own.requirePin(context.session.identityId,context.identityPublicKey);
         if(!context.local.fingerprint.equals(own.requireDevice(context.session.deviceId).fingerprint))throw new SecurityException("Local device key differs from publication");
+        if(!java.util.Objects.equals(ownDisplayName,own.displayName)||!java.util.Objects.equals(ownAddress,own.address)){
+            ownDisplayName=own.displayName;ownAddress=own.address;
+            ui(()->view.accountPresentationChanged(own.displayName,own.address));
+        }
         return own;
     }
     private ChatApi.Peer trusted(ChatApi api,String address)throws Exception{
@@ -468,6 +477,32 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             Date date=format.parse(value);return date==null?0:date.getTime();
         }catch(Exception e){return 0;}
     }
+    public void openProfileEditor(){
+        submit(()->{
+            profileSnapshot=null;
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+                    ProfileApi api=new ProfileApi(node,pin,context.session,context.identityPublicKey,context.local,context.signingSeed)){
+                ProfileApi.Snapshot current=api.read();profileSnapshot=current;
+                ui(()->view.openOwnProfileEditor(current.displayName));
+            }catch(Exception e){ui(()->view.profileEditResult(false,null,label(R.string.loom_profile_load_failed)));}
+        });
+    }
+    public void saveProfileName(String name){
+        submit(()->{
+            ProfileApi.Snapshot expected=profileSnapshot;
+            if(expected==null){ui(()->view.profileEditResult(false,null,label(R.string.loom_profile_refresh_required)));return;}
+            try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();
+                    ProfileApi api=new ProfileApi(node,pin,context.session,context.identityPublicKey,context.local,context.signingSeed)){
+                ProfileApi.Snapshot updated=api.updateDisplayName(expected,name);profileSnapshot=updated;
+                ownDisplayName=updated.displayName;ownAddress=updated.address;
+                ui(()->{view.accountPresentationChanged(updated.displayName,updated.address);view.profileEditResult(true,updated.displayName,null);});
+            }catch(IllegalArgumentException invalid){ui(()->view.profileEditResult(false,null,label(R.string.loom_profile_invalid_name)));}
+            catch(ProfileApi.StaleProfileException|ProfileApi.UncertainUpdateException uncertain){
+                profileSnapshot=null;ui(()->view.profileEditResult(false,null,label(R.string.loom_profile_refresh_required)));
+            }catch(Exception e){ui(()->view.profileEditResult(false,null,label(R.string.loom_profile_load_failed)));}
+        });
+    }
+    public void closeProfileEditor(){submit(()->profileSnapshot=null);}
     public void showOwnIdentity(){
         submit(()->{
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext()){

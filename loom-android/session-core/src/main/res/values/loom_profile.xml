@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_profile_edit_name">Edit display name</string>
+    <string name="loom_profile_load_failed">Could not load or save your profile. Check the connection and try again.</string>
+    <string name="loom_profile_invalid_name">Enter a display name between 1 and 80 characters.</string>
+    <string name="loom_profile_refresh_required">The profile changed, or the update could not be verified. Go back and reopen this editor to refresh before retrying.</string>
+</resources>

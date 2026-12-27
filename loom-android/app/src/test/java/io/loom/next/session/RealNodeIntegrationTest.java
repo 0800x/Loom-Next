@@ -4,6 +4,7 @@ import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
 import io.loom.next.auth.MediaCipher;
 import io.loom.next.auth.VerifiedFileAttachment;
+import io.loom.next.auth.VerifiedDevice;
 import io.loom.next.identity.DiscoveryVerifier;
 import io.loom.next.transport.NodeTransport;
 import org.json.JSONObject;
@@ -135,6 +136,44 @@ public class RealNodeIntegrationTest {
         }finally{Arrays.fill(source,(byte)0);}
     }
 
+    /** Actual signed own-profile traffic against the isolated original server.
+     * Raw request seam below is test-only setup of an existing avatar; the public
+     * production API intentionally does not expose arbitrary image upload. */
+    private static void ownProfileRoundTrip(DiscoveryVerifier.Verified node,Person alice,Person bob,
+            ChatApi aliceChat,ChatApi bobChat)throws Exception{
+        VerifiedDevice aliceLocal=aliceChat.resolvePeer(alice.session.address).requireDevice(alice.session.deviceId);
+        VerifiedDevice bobLocal=bobChat.resolvePeer(bob.session.address).requireDevice(bob.session.deviceId);
+        assertThrows(SecurityException.class,()->new ProfileApi(node,node.nodeId,alice.session,alice.key.publicKey,bobLocal,alice.signing));
+        assertThrows(SecurityException.class,()->new ProfileApi(node,node.nodeId,alice.session,alice.key.publicKey,aliceLocal,bob.signing));
+        try(ProfileApi a=new ProfileApi(node,node.nodeId,alice.session,alice.key.publicKey,aliceLocal,alice.signing);
+            ProfileApi b=new ProfileApi(node,node.nodeId,bob.session,bob.key.publicKey,bobLocal,bob.signing)){
+            ProfileApi.Snapshot initial=a.read(),bobBefore=b.read();
+            assertEquals(alice.session.address,initial.address);assertEquals("alice",initial.displayName);
+            assertNull(initial.revision);assertFalse(initial.hasAvatar);assertEquals(0,initial.avatarColor);
+            assertThrows(SecurityException.class,()->a.updateDisplayName(bobBefore,"not allowed"));
+            assertThrows(IllegalArgumentException.class,()->a.updateDisplayName(initial,"bad\u0000name"));
+            ProfileApi.Snapshot first=a.updateDisplayName(initial,"امیر‌حسین 🌱");
+            assertEquals("امیر‌حسین 🌱",first.displayName);assertNotNull(first.revision);
+            assertEquals(first.displayName,bobChat.resolvePeer(alice.session.address).displayName);
+            assertEquals(first.revision,a.updateDisplayName(first,first.displayName).revision);
+            assertThrows(ProfileApi.StaleProfileException.class,()->a.updateDisplayName(initial,"stale edit"));
+            assertEquals(first.revision,a.read().revision);
+
+            String exact=ProfileApiValidationTest.png(256,256,0,"sBIT");
+            assertTrue(exact.length()>256*1024);
+            JSONObject avatar=ProfileApiValidationTest.avatar(exact,4);
+            aliceChat.requestOwnProfile(new JSONObject().put("displayName","Existing avatar").put("avatar",avatar));
+            ProfileApi.Snapshot existing=a.read();
+            assertTrue(existing.hasAvatar);assertEquals(4,existing.avatarColor);
+            ProfileApi.Snapshot renamed=a.updateDisplayName(existing,"New public name");
+            assertTrue(renamed.hasAvatar);assertEquals(4,renamed.avatarColor);
+            assertNotEquals(existing.revision,renamed.revision);
+            assertEquals(exact,aliceChat.requestOwnProfile(null).getJSONObject("avatar").getString("png"));
+            assertEquals(renamed.displayName,bobChat.resolvePeer(alice.session.address).displayName);
+            assertEquals(bobBefore.revision,b.read().revision);assertEquals(bobBefore.displayName,b.read().displayName);
+        }
+    }
+
     @Test public void signedEnrollmentRefreshAndEncryptedRoundTrip() throws Exception {
         String endpoint = System.getenv("LOOM_TEST_NODE_URL");
         assumeTrue("Set by scripts/with-staging-node.sh only",endpoint != null);
@@ -157,6 +196,7 @@ public class RealNodeIntegrationTest {
 
             try(ChatApi aliceChat=new ChatApi(node,node.nodeId,alice.session,alice.signing);
                 ChatApi bobChat=new ChatApi(node,node.nodeId,bob.session,bob.signing)) {
+                ownProfileRoundTrip(node,alice,bob,aliceChat,bobChat);
                 ChatApi.Peer aliceOwn=aliceChat.resolvePeer(alice.session.address);
                 ChatApi.Peer bobPeer=aliceChat.resolvePeer(bob.session.address);
                 ChatApi.Peer bobOwn=bobChat.resolvePeer(bob.session.address);
