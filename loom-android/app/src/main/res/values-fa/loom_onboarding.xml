@@ -1,0 +1,17 @@
+<resources>
+    <string name="loom_welcome">لوم</string>
+    <string name="loom_welcome_description">گفت‌وگوهای شما در شبکهٔ خودتان.</string>
+    <string name="loom_node_address">نشانی سرور لوم</string>
+    <string name="loom_continue">ادامه</string>
+    <string name="loom_verify_node">قبل از ورود، هویت سرور را بررسی کنید.</string>
+    <string name="loom_verified_node">هویت سرور بررسی شد. به حساب لوم وارد شوید.</string>
+    <string name="loom_username">نام کاربری</string>
+    <string name="loom_password">گذرواژه</string>
+    <string name="loom_display_name">نام نمایشی</string>
+    <string name="loom_sign_in">ورود</string>
+    <string name="loom_create_account">ساخت حساب</string>
+    <string name="loom_existing_account">حساب دارید؟ وارد شوید</string>
+    <string name="loom_required_credentials">نام کاربری و گذرواژه را وارد کنید.</string>
+    <string name="loom_account_locked">ورود به حساب در این بیلد داخلی فعال نیست. بازیابی امن و ثبت دستگاه هنوز در حال پیاده‌سازی است.</string>
+</resources>
+
