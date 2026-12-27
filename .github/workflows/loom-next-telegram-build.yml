@@ -33,6 +33,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Create runner-local ephemeral Android debug signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/loom-preview-signing"
+          debug_key="$RUNNER_TEMP/loom-preview-signing/loom-preview-debug.keystore"
+          test ! -e "$debug_key"
+          keytool -genkeypair -storetype JKS -keystore "$debug_key" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          chmod 600 "$debug_key"
+          echo "LOOM_PREVIEW_DEBUG_KEYSTORE=$debug_key" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
       - name: Install exact Android SDK and NDK
         run: >-
@@ -46,6 +57,7 @@ jobs:
           python3 scripts/test_verify_telegram_apk.py
           python3 scripts/test_derive_arm64_preview.py
           python3 scripts/test_verify_telegram_instrumentation.py
+          python3 scripts/test_resolve_debug_keystore.py
       - name: Merge genuine application manifest (before native build)
         shell: bash
         run: |
@@ -81,6 +93,35 @@ jobs:
             --aapt "$tools/aapt" --baseline-buildvars "$baseline" \
             --version 0.0.1-alpha-telegram-preview --evidence telegram-evidence/structure.json
           (cd telegram-evidence && sha256sum telegram-preview.apk > SHA256SUMS && sha256sum telegram-e2e-test.apk > TEST-SHA256SUMS)
+      - name: Prepare equivalent ARM64 APK with exact Gradle debug signer
+        if: inputs.emulator_only == false
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          source=telegram-evidence/telegram-preview.apk
+          target=telegram-evidence/Loom-Next-0.0.1-alpha-telegram-preview-arm64-v8a.apk
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          python3 scripts/derive-arm64-preview.py extract "$source" "$temp/unaligned.apk"
+          "$tools/zipalign" -P 16 -f -v 4 "$temp/unaligned.apk" "$temp/aligned.apk" > telegram-evidence/arm64-zipalign.log
+          # The verified app variant uses Android's *debug* signing configuration.
+          # Reuse that exact runner key, never create or expose an official release key.
+          ./gradlew -PloomNative=true -PloomEmulatorOnly=false :TMessagesProj_AppStandalone:signingReport --no-daemon --console=plain > "$temp/signing-report.txt"
+          # Resolve only the actual afatDebug signer before emulator startup
+          # (which may change ANDROID_USER_HOME). Never guess/reuse a release key.
+          debug_key="$(python3 scripts/resolve-debug-keystore.py "$temp/signing-report.txt" telegram-evidence/apk-signature.txt --expected-store "$LOOM_PREVIEW_DEBUG_KEYSTORE")"
+          test -s "$debug_key" || { echo 'Verified Gradle debug keystore unavailable before emulator' >&2; exit 1; }
+          "$tools/apksigner" sign --ks "$debug_key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$target" "$temp/aligned.apk"
+          "$tools/zipalign" -c -P 16 -v 4 "$target" > telegram-evidence/arm64-alignment.txt
+          "$tools/apksigner" verify --verbose --print-certs "$target" > telegram-evidence/arm64-signature.txt
+          python3 -c 'import re,sys; p=r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$"; a=re.findall(p,open(sys.argv[1]).read(),re.M); b=re.findall(p,open(sys.argv[2]).read(),re.M); assert len(a)==1 and a==b, "ARM64 signer differs from tested universal APK"' telegram-evidence/apk-signature.txt telegram-evidence/arm64-signature.txt
+          "$tools/aapt" dump badging "$target" > telegram-evidence/arm64-badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" telegram-evidence/arm64-badging.txt
+          python3 scripts/derive-arm64-preview.py verify "$source" "$target" --evidence telegram-evidence/arm64-equivalence.json
+          curl --silent --show-error --fail --retry 3 https://raw.githubusercontent.com/0800x/Loom-Next/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java -o "$temp/baseline.java"
+          python3 scripts/verify-telegram-apk.py --apk "$target" --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt "$tools/aapt" --baseline-buildvars "$temp/baseline.java" --version 0.0.1-alpha-telegram-preview --evidence telegram-evidence/arm64-structure.json
+          (cd telegram-evidence && sha256sum "$(basename "$target")" > ARM64-SHA256SUMS)
       - name: Allow KVM on disposable runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -95,32 +136,14 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
-      - name: Produce ARM64-only APK from verified universal payload
+      - name: Verify unchanged tested universal and ARM64 payloads
         if: inputs.emulator_only == false
         shell: bash
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          source=telegram-evidence/telegram-preview.apk
-          target=telegram-evidence/Loom-Next-0.0.1-alpha-telegram-preview-arm64-v8a.apk
-          temp="$(mktemp -d)"
-          trap 'rm -rf -- "$temp"' EXIT
-          python3 scripts/derive-arm64-preview.py extract "$source" "$temp/unaligned.apk"
-          "$tools/zipalign" -P 16 -f -v 4 "$temp/unaligned.apk" "$temp/aligned.apk" > telegram-evidence/arm64-zipalign.log
-          # The verified app variant uses Android's *debug* signing configuration.
-          # Reuse that exact runner key, never create or expose an official release key.
-          debug_key="$HOME/.android/debug.keystore"
-          test -s "$debug_key"
-          "$tools/apksigner" sign --ks "$debug_key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$target" "$temp/aligned.apk"
-          "$tools/zipalign" -c -P 16 -v 4 "$target" > telegram-evidence/arm64-alignment.txt
-          "$tools/apksigner" verify --verbose --print-certs "$target" > telegram-evidence/arm64-signature.txt
-          python3 -c 'import re,sys; p=r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$"; a=re.findall(p,open(sys.argv[1]).read(),re.M); b=re.findall(p,open(sys.argv[2]).read(),re.M); assert len(a)==1 and a==b, "ARM64 signer differs from tested universal APK"' telegram-evidence/apk-signature.txt telegram-evidence/arm64-signature.txt
-          "$tools/aapt" dump badging "$target" > telegram-evidence/arm64-badging.txt
-          grep -Fx "native-code: 'arm64-v8a'" telegram-evidence/arm64-badging.txt
-          python3 scripts/derive-arm64-preview.py verify "$source" "$target" --evidence telegram-evidence/arm64-equivalence.json
-          curl --silent --show-error --fail --retry 3 https://raw.githubusercontent.com/0800x/Loom-Next/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java -o "$temp/baseline.java"
-          python3 scripts/verify-telegram-apk.py --apk "$target" --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" --aapt "$tools/aapt" --baseline-buildvars "$temp/baseline.java" --version 0.0.1-alpha-telegram-preview --evidence telegram-evidence/arm64-structure.json
-          (cd telegram-evidence && sha256sum "$(basename "$target")" > ARM64-SHA256SUMS)
+          cd telegram-evidence
+          sha256sum -c SHA256SUMS
+          sha256sum -c ARM64-SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -147,3 +170,10 @@ jobs:
             telegram-evidence/arm64-structure.json
             telegram-evidence/structure.json
           if-no-files-found: error
+      - name: Remove runner-local ephemeral debug key
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${LOOM_PREVIEW_DEBUG_KEYSTORE:-}" && "$LOOM_PREVIEW_DEBUG_KEYSTORE" == "$RUNNER_TEMP/loom-preview-signing/loom-preview-debug.keystore" ]]; then
+            rm -f -- "$LOOM_PREVIEW_DEBUG_KEYSTORE"
+          fi

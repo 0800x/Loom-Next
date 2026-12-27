@@ -19,7 +19,7 @@ jobs:
       emulator_only: true
   telegram-native:
     name: Full arm64-v8a and x86_64 verified genuine preview
-    needs: rapid-smoke
+    # Both run on the same SHA; full runtime gate remains mandatory for APK.
     uses: ./.github/workflows/loom-next-telegram-build.yml
     with:
       emulator_only: false
