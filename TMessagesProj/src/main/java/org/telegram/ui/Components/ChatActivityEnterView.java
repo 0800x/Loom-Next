@@ -4018,7 +4018,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private SendButton loomEditDone;
     private LoomAttachmentActions loomAttachmentActions;
     private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
-    private boolean loomAttachmentSupported, loomPhotosSupported, loomMusicSupported, loomVideosSupported;
+    private boolean loomAttachmentSupported, loomPhotosSupported, loomMusicSupported, loomVideosSupported, loomLocationSupported;
     private ImageView loomAttachButton;
     private ImageView loomSelectedPhotoThumb;
     private android.app.Dialog loomSelectedPhotoDialog;
@@ -4111,11 +4111,12 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (loomEditId != null || loomAttachmentActions == null || !loomAttachmentSupported || !loomCanSend
                     || loomAttachmentDraft != null || loomReplyDraft != null || loomPendingDraft != null || loomAttachmentSheet != null) return;
             // Original ChatAttachAlert's genuine attach-strip components in local-only mode.
-            BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity, resourcesProvider, loomPhotosSupported, loomMusicSupported, loomVideosSupported,
-                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.FILE),
-                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.PHOTO),
-                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.MUSIC),
-                    () -> loomPickMedia(ChatActivity.LoomAttachmentKind.VIDEO));
+            BottomSheet current = ChatAttachAlert.createLoomAttachmentMenu(parentActivity,resourcesProvider,loomPhotosSupported,loomMusicSupported,loomVideosSupported,loomLocationSupported,
+                    ()->loomPickMedia(ChatActivity.LoomAttachmentKind.FILE),
+                    ()->loomPickMedia(ChatActivity.LoomAttachmentKind.PHOTO),
+                    ()->loomPickMedia(ChatActivity.LoomAttachmentKind.MUSIC),
+                    ()->loomPickMedia(ChatActivity.LoomAttachmentKind.VIDEO),
+                    ()->loomPickMedia(ChatActivity.LoomAttachmentKind.LOCATION));
             if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
             loomAttachmentSheet = current;
             current.setOnDismissListener(dialog -> { if (loomAttachmentSheet == current) loomAttachmentSheet = null; });
@@ -4525,7 +4526,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                 && loomReplyDraft == null && loomPendingDraft == null
                 && (kind == ChatActivity.LoomAttachmentKind.FILE || kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported
                     || kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported
-                    || kind == ChatActivity.LoomAttachmentKind.VIDEO && loomVideosSupported))
+                    || kind == ChatActivity.LoomAttachmentKind.VIDEO && loomVideosSupported
+                    || kind == ChatActivity.LoomAttachmentKind.LOCATION && loomLocationSupported))
             loomAttachmentActions.pick(kind);
     }
 
@@ -4594,11 +4596,15 @@ public class ChatActivityEnterView extends FrameLayout implements
         setLoomAttachmentState(supported, photosSupported, musicSupported, false, draft);
     }
     public void setLoomAttachmentState(boolean supported, boolean photosSupported, boolean musicSupported, boolean videosSupported, ChatActivity.LoomAttachmentDraft draft) {
+        setLoomAttachmentState(supported,photosSupported,musicSupported,videosSupported,false,draft);
+    }
+    public void setLoomAttachmentState(boolean supported,boolean photosSupported,boolean musicSupported,boolean videosSupported,boolean locationSupported,ChatActivity.LoomAttachmentDraft draft){
         if (!loomTextOnly) throw new IllegalStateException("Loom composer only");
         loomAttachmentSupported = supported;
         loomPhotosSupported = supported && photosSupported;
         loomMusicSupported = supported && musicSupported;
         loomVideosSupported = supported && videosSupported;
+        loomLocationSupported=supported&&locationSupported;
         loomAttachmentDraft = supported && (draft == null || draft.kind == ChatActivity.LoomAttachmentKind.FILE
                 || draft.kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported
                 || draft.kind == ChatActivity.LoomAttachmentKind.MUSIC && loomMusicSupported
@@ -11594,6 +11600,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomPhotosSupported = false;
             loomMusicSupported = false;
             loomVideosSupported = false;
+            loomLocationSupported=false;
             loomAttachmentDraft = null;
             loomAutoPreviewedBitmap = null;
             dismissLoomSelectedPhoto();

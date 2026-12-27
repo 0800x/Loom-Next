@@ -8,9 +8,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Preserve an active diagnostic run, but replace obsolete queued revisions.
 concurrency:
-  group: telegram-native-acceptance-${{ github.sha }}
-  cancel-in-progress: true
+  group: loom-ui-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   rapid-smoke:
     name: Internal x86_64 genuine launcher and Node E2E

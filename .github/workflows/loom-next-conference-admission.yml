@@ -1,0 +1,76 @@
+name: Loom Next conference admission real Node and private SFU
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'native/loom_mls/**'
+      - 'native/loom_mls_jni/**'
+      - 'third_party/hax-lib-macros/**'
+      - 'third_party/hpke-rs-libcrux/**'
+      - 'third_party/openmls-basic-credential/**'
+      - 'third_party/openmls-rust-crypto/**'
+      - 'loom-android/mls-native/**'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/GroupApi.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/GroupConferenceApi.java'
+      - 'loom-android/group-session/src/main/java/io/loom/next/session/LoomGroupWorker.java'
+      - 'scripts/with-staging-conference.sh'
+      - 'scripts/with-staging-conference-disabled-test.sh'
+      - 'scripts/mint-conference-test-jwt.mjs'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/AccountApi.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/ChatApi.java'
+      - 'loom-android/app/src/test/java/io/loom/next/session/GroupApiValidationTest.java'
+      - 'scripts/verify-group-conference-real-node.sh'
+      - 'scripts/with-staging-node.sh'
+      - 'scripts/staging-tls-proxy.mjs'
+      - '.github/workflows/loom-next-conference-admission.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    name: Actual original conference admission and LiveKit (${{ matrix.version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.10.18'
+            pin: 0cc390fb33183b5c303e112efc2277dc07cd3a54
+          - version: '0.10.19'
+            pin: f8e6fe326bc33d8ec6da04e8b7a6225cd6849825
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: .staging-mls-node
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Pin original MLS toolchain and Node dependencies
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup override set 1.101.0
+          npm ci --prefix .staging-mls-node/services/loom_server
+      - name: Signed real Node, actual original OpenMLS and private LiveKit SFU
+        run: |
+          set -euo pipefail
+          bash scripts/verify-group-conference-real-node.sh .staging-mls-node 2>&1 | tee conference-node-evidence.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conference-node-${{ matrix.version }}-evidence-${{ github.sha }}
+          path: conference-node-evidence.log
+          if-no-files-found: warn

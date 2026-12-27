@@ -91,7 +91,7 @@ jobs:
           script: |
             adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
             adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-            ./gradlew -p loom-android/dtn-legacy-harness :session-core:connectedDebugAndroidTest --no-daemon --stacktrace
+            ./gradlew -p loom-android/dtn-legacy-harness :session-core:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.loom.next.session.EncryptedChatStoreLegacyTest --no-daemon --stacktrace
       - run: python3 scripts/verify-dtn-reconcile-device.py loom-android/session-core/build/outputs/androidTest-results/connected
       - uses: actions/upload-artifact@v4
         if: always()

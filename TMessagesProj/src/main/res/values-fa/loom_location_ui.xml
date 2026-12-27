@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomLocationTitle">موقعیت مکانی</string>
+    <string name="LoomLocationPickerTitle">اشتراک‌گذاری موقعیت</string>
+    <string name="LoomLocationLiveTitle">موقعیت زنده</string>
+    <string name="LoomLocationSnapshot">تصویر ثابت موقعیت بازفرست‌شده</string>
+    <string name="LoomLocationStatic">موقعیت اشتراک‌گذاری‌شده</string>
+    <string name="LoomLocationActive">اشتراک‌گذاری زنده فعال است</string>
+    <string name="LoomLocationStale">آخرین به‌روزرسانی قدیمی است</string>
+    <string name="LoomLocationStopped">اشتراک‌گذاری زنده متوقف شد</string>
+    <string name="LoomLocationExpired">مهلت اشتراک‌گذاری زنده تمام شد</string>
+    <string name="LoomLocationUnknown">وضعیت اشتراک‌گذاری زنده در دسترس نیست</string>
+    <string name="LoomLocationReported">زمان گزارش</string>
+    <string name="LoomLocationStatus">وضعیت اشتراک‌گذاری</string>
+    <string name="LoomLocationUntil">مهلت اشتراک‌گذاری</string>
+    <string name="LoomLocationMeasured">موقعیت دستگاه</string>
+    <string name="LoomLocationAccuracy">دقت تخمینی:</string>
+    <string name="LoomLocationAccuracyUnknown">دقت در دسترس نیست</string>
+    <string name="LoomLocationGetFix">دریافت موقعیت فعلی</string>
+    <string name="LoomLocationLocalPermission">موقعیت دستگاه فقط پس از اجازهٔ شما دریافت می‌شود.</string>
+    <string name="LoomLocationCurrentInfo">یک موقعیت اندازه‌گیری‌شده را در این گفت‌وگو به اشتراک بگذارید.</string>
+    <string name="LoomLocationLiveInfo">به‌روزرسانی فقط هنگام باز بودن برنامه و برای مدتی محدود انجام می‌شود.</string>
+    <string name="LoomLocationChooseDuration">مدت اشتراک‌گذاری موقعیت زنده</string>
+    <string name="LoomLocation15Min">۱۵ دقیقه</string>
+    <string name="LoomLocation30Min">۳۰ دقیقه</string>
+    <string name="LoomLocation60Min">۶۰ دقیقه</string>
+    <string name="LoomOpenInMaps">باز کردن در نقشه</string>
+    <string name="LoomLocationExternalWarning">برنامهٔ نقشهٔ خارجی این مختصات را دریافت می‌کند. فقط اگر می‌خواهید مختصات را به آن برنامه بدهید ادامه دهید.</string>
+    <string name="LoomLocationStopInfo">به‌روزرسانی‌های بعدی موقعیت متوقف می‌شوند.</string>
+    <string name="LoomLocationPrivateMap">برای حفظ حریم خصوصی این مختصات، بارگیری نقشه و جستجوی نشانی غیرفعال است.</string>
+    <string name="LoomLocationPending">در حال آماده‌سازی اشتراک‌گذاری موقعیت…</string>
+    <string name="LoomLocationUnavailable">موقعیت در دسترس نیست.</string>
+</resources>

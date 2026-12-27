@@ -1593,14 +1593,19 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     public static BottomSheet createLoomAttachmentMenu(Context context, Theme.ResourcesProvider resourcesProvider,
                                                         boolean photosAvailable, boolean musicAvailable, boolean videosAvailable,
                                                         Runnable pickFile, Runnable pickPhoto, Runnable pickMusic, Runnable pickVideo) {
+        return createLoomAttachmentMenu(context,resourcesProvider,photosAvailable,musicAvailable,videosAvailable,false,pickFile,pickPhoto,pickMusic,pickVideo,null);
+    }
+    public static BottomSheet createLoomAttachmentMenu(Context context,Theme.ResourcesProvider resourcesProvider,boolean photosAvailable,boolean musicAvailable,boolean videosAvailable,
+            boolean locationAvailable,Runnable pickFile,Runnable pickPhoto,Runnable pickMusic,Runnable pickVideo,Runnable pickLocation){
+        if(locationAvailable&&pickLocation==null)throw new IllegalArgumentException("Explicit location action required");
         if (pickFile == null || (photosAvailable && pickPhoto == null) || (musicAvailable && pickMusic == null) || (videosAvailable && pickVideo == null)) throw new IllegalArgumentException("Explicit attachment actions required");
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         BottomSheet.Builder builder = new BottomSheet.Builder(context, false, resourcesProvider);
-        if (videosAvailable) {
-            // Preserve original fixed-width attach tabs while allowing all four on narrow displays.
+        if (videosAvailable||locationAvailable) {
+            // Preserve original fixed-width attach tabs while allowing all supported tabs on narrow displays.
             android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(context);
             strip.setHorizontalScrollBarEnabled(false);
             strip.setFillViewport(true);
@@ -1631,6 +1636,11 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     GlassTabView.TabAnimation.LOOM_MUSIC_STATIC, () -> {
                         if (chosen.compareAndSet(null, pickMusic)) sheet.dismiss();
                     }), new LinearLayout.LayoutParams(dp(84), dp(48)));
+        }
+        if(locationAvailable){
+            row.addView(new LoomAttachButton(context,resourcesProvider,getString(R.string.LoomLocationTitle),GlassTabView.TabAnimation.LOOM_LOCATION_STATIC,()->{
+                if(chosen.compareAndSet(null,pickLocation))sheet.dismiss();
+            }),new LinearLayout.LayoutParams(dp(84),dp(48)));
         }
         row.addView(new LoomAttachButton(context, resourcesProvider, getString(R.string.ChatDocument),
                 GlassTabView.TabAnimation.LOOM_FILES_STATIC, () -> {

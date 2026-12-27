@@ -2608,6 +2608,10 @@ public class ChatActivity extends BaseFragment implements
         default void requestAttachment(ChatActivity screen, String conversationId) {}
         default boolean supportsPhotos(ChatActivity screen, String conversationId) { return false; }
         default boolean supportsMusic(ChatActivity screen, String conversationId) { return false; }
+        default boolean supportsLocation(ChatActivity screen,String conversationId){return false;}
+        default void requestLocation(ChatActivity screen,String conversationId){}
+        default void requestOpenLocation(ChatActivity screen,String conversationId,String messageId){}
+        default void stopLiveLocation(ChatActivity screen,String conversationId,String messageId){}
         default boolean supportsVideos(ChatActivity screen, String conversationId) { return false; }
         default void requestVideoPreview(ChatActivity screen, String conversationId, String messageId) {}
         default void requestVideoDraftPreview(ChatActivity screen, String conversationId) {}
@@ -2686,7 +2690,42 @@ public class ChatActivity extends BaseFragment implements
         public float[] waveform() { return peaks.clone(); }
     }
 
-    public enum LoomAttachmentKind { FILE, PHOTO, MUSIC, VIDEO }
+    public enum LoomAttachmentKind { FILE, PHOTO, MUSIC, VIDEO, LOCATION }
+    public enum LoomLocationState { STATIC, FORWARDED_SNAPSHOT, UNKNOWN, ACTIVE, STALE, STOPPED, EXPIRED }
+    /** Exact authenticated fold state. Reported time is a sender observation, not verified GPS accuracy. */
+    public static final class LoomLocationRow {
+        public final double latitude,longitude;
+        public final long reportedAtMillis,expiresAtMillis;
+        public final LoomLocationState state;
+        public final boolean canOpenMaps,canStop;
+        public LoomLocationRow(double latitude,double longitude,long reportedAtMillis,long expiresAtMillis,LoomLocationState state,boolean canOpenMaps,boolean canStop){
+            if(!Double.isFinite(latitude)||!Double.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180||state==null
+                    ||reportedAtMillis<1577836800000L||reportedAtMillis>=7258118400000L
+                    ||(state==LoomLocationState.STATIC||state==LoomLocationState.FORWARDED_SNAPSHOT?expiresAtMillis!=0:expiresAtMillis<1577836800000L||expiresAtMillis>=7258118400000L))
+                throw new IllegalArgumentException("Invalid verified location projection");
+            this.latitude=latitude;this.longitude=longitude;this.reportedAtMillis=reportedAtMillis;this.expiresAtMillis=expiresAtMillis;this.state=state;
+            this.canOpenMaps=canOpenMaps;
+            this.canStop=canStop&&(state==LoomLocationState.ACTIVE||state==LoomLocationState.STALE||state==LoomLocationState.UNKNOWN);
+        }
+        public String title(){return LocaleController.getString(state==LoomLocationState.STATIC||state==LoomLocationState.FORWARDED_SNAPSHOT?R.string.LoomLocationTitle:R.string.LoomLocationLiveTitle);}
+        public String statusLabel(){
+            switch(state){
+                case FORWARDED_SNAPSHOT:return LocaleController.getString(R.string.LoomLocationSnapshot);
+                case ACTIVE:return LocaleController.getString(R.string.LoomLocationActive);
+                case STALE:return LocaleController.getString(R.string.LoomLocationStale);
+                case STOPPED:return LocaleController.getString(R.string.LoomLocationStopped);
+                case EXPIRED:return LocaleController.getString(R.string.LoomLocationExpired);
+                case UNKNOWN:return LocaleController.getString(R.string.LoomLocationUnknown);
+                default:return LocaleController.getString(R.string.LoomLocationStatic);
+            }
+        }
+        public static String formatCoordinates(double lat,double lon){return String.format(java.util.Locale.US,"%.6f, %.6f",lat,lon);}
+        public static String formatLocationTime(long millis){return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT).format(new java.util.Date(millis));}
+        public String coordinates(){return formatCoordinates(latitude,longitude);}
+        public String reportedTime(){return formatLocationTime(reportedAtMillis);}
+        public String expiryTime(){return expiresAtMillis>0?formatLocationTime(expiresAtMillis):"";}
+        public boolean samePosition(LoomLocationRow other){return other!=null&&Double.compare(latitude,other.latitude)==0&&Double.compare(longitude,other.longitude)==0&&reportedAtMillis==other.reportedAtMillis;}
+    }
     /** Regular H264 MP4 presentation, after authenticated byte validation by host. Unknown descriptor values stay zero. */
     public static final class LoomVideoInfo {
         public final int width, height;
@@ -2741,7 +2780,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private static Bitmap loomBoundPreview(LoomAttachmentKind kind, Bitmap preview) {
-        if (kind == null || (preview != null && (kind != LoomAttachmentKind.PHOTO || !validLoomPhotoPreview(preview))))
+        if (kind == null || kind == LoomAttachmentKind.LOCATION || (preview != null && (kind != LoomAttachmentKind.PHOTO || !validLoomPhotoPreview(preview))))
             throw new IllegalArgumentException("Invalid bounded Loom photo presentation");
         return preview;
     }
@@ -2916,6 +2955,7 @@ public class ChatActivity extends BaseFragment implements
         public final LoomDeliveryState deliveryState;
         public final LoomAudioRow audio;
         public final LoomControlRow control;
+        public final LoomLocationRow location;
         /** Group author is a verified Loom address, never a Telegram ID or remotely invented display user. */
         public final boolean group;
         public final String senderAddress, senderDisplayName;
@@ -2947,20 +2987,27 @@ public class ChatActivity extends BaseFragment implements
         public LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                               LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
                               boolean forwarded, boolean canForward, LoomControlRow control) {
-            this(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, audio, false, null, null, 0, forwarded, canForward, control);
+            this(id,text,epochMillis,outgoing,deliveryStatus,attachment,canReply,reply,deliveryState,audio,forwarded,canForward,control,null);
+        }
+        public LoomMessageRow(String id,String text,long epochMillis,boolean outgoing,CharSequence deliveryStatus,
+                              LoomAttachment attachment,boolean canReply,LoomReplyRow reply,LoomDeliveryState deliveryState,LoomAudioRow audio,
+                              boolean forwarded,boolean canForward,LoomControlRow control,LoomLocationRow location){
+            this(id,text,epochMillis,outgoing,deliveryStatus,attachment,canReply,reply,deliveryState,audio,false,null,null,0,forwarded,canForward,control,location);
         }
         /** Group text only. Sequence from authenticated MLS event/outbox, not a made-up timestamp. */
         public static LoomMessageRow forGroup(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                               LoomDeliveryState deliveryState, String senderAddress, String senderDisplayName, long groupSequence) {
             return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, null, false, null, deliveryState, null,
-                    true, senderAddress, senderDisplayName, groupSequence, false, false, null);
+                    true, senderAddress, senderDisplayName, groupSequence, false, false, null, null);
         }
         private LoomMessageRow(String id, String text, long epochMillis, boolean outgoing, CharSequence deliveryStatus,
                                LoomAttachment attachment, boolean canReply, LoomReplyRow reply, LoomDeliveryState deliveryState, LoomAudioRow audio,
-                               boolean group, String senderAddress, String senderDisplayName, long groupSequence, boolean forwarded, boolean canForward, LoomControlRow control) {
+                               boolean group, String senderAddress, String senderDisplayName, long groupSequence, boolean forwarded, boolean canForward, LoomControlRow control,LoomLocationRow location) {
             if (id == null || id.isEmpty() || text == null || deliveryState == null) throw new IllegalArgumentException("Invalid real Loom message");
             this.control = group ? null : control;
             boolean deleted = this.control != null && this.control.deleted;
+            if(!deleted&&location!=null&&(group||attachment!=null||audio!=null))throw new IllegalArgumentException("Location is exclusive Direct content");
+            this.location=deleted?null:location;
             this.id = id; this.text = deleted ? "" : text; this.epochMillis = epochMillis > 0 && epochMillis / 1000L <= Integer.MAX_VALUE ? epochMillis : 0; this.outgoing = outgoing;
             this.group = group;
             this.senderAddress = group ? safeLoomAuthorAddress(senderAddress) : null;
@@ -2970,7 +3017,7 @@ public class ChatActivity extends BaseFragment implements
             this.attachment = deleted ? null : attachment; this.canReply = !deleted && canReply; this.reply = deleted ? null : reply;
             this.forwarded = !deleted && forwarded;
             // Direct-only text, actual confirmed source; never forward pending media/control/MLS via this UI.
-            this.canForward = !deleted && canForward && !group && attachment == null && audio == null && !text.trim().isEmpty()
+            this.canForward = !deleted && canForward && !group && attachment == null && audio == null && location == null && !text.trim().isEmpty()
                     && (!outgoing || deliveryState == LoomDeliveryState.SENT || deliveryState == LoomDeliveryState.DELIVERED || deliveryState == LoomDeliveryState.READ);
             this.deliveryState = outgoing ? deliveryState : LoomDeliveryState.NONE;
             this.audio = deleted ? null : audio;
@@ -2978,7 +3025,7 @@ public class ChatActivity extends BaseFragment implements
                 throw new IllegalArgumentException("Audio cannot be a photo");
         }
         LoomMessageRow withAudio(LoomAudioRow value) {
-            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence, forwarded, canForward, control);
+            return new LoomMessageRow(id, text, epochMillis, outgoing, deliveryStatus, attachment, canReply, reply, deliveryState, value, group, senderAddress, senderDisplayName, groupSequence, forwarded, canForward, control,location);
         }
         LoomMessageRow asDeletedMedia() {
             if (group || control != null && control.deleted) return this;
@@ -3152,6 +3199,13 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    private boolean loomCanOpenLocation(LoomMessageRow row){
+        return row!=null&&!row.group&&!loomDeletedMediaRows.contains(row.id)&&row.location!=null&&loomChatSource!=null&&loomChatSource.supportsLocation(this,loomConversationId());
+    }
+    private void openLoomLocation(String rowId){
+        LoomMessageRow row=findLoomMessageRow(rowId);
+        if(loomCanOpenLocation(row))loomChatSource.requestOpenLocation(this,loomConversationId(),row.id);
+    }
     private boolean loomCanOpenVideo(LoomMessageRow row) {
         return row != null && !row.group && !loomDeletedMediaRows.contains(row.id) && row.attachment != null && row.attachment.kind == LoomAttachmentKind.VIDEO && row.attachment.video != null
                 && row.attachment.canDownload() && loomChatSource != null && loomChatSource.supportsVideos(this, loomConversationId());
@@ -3232,7 +3286,7 @@ public class ChatActivity extends BaseFragment implements
                 && loomChatSource != null && loomChatCanSend && loomChatSource.supportsControls(this,loomConversationId());
     }
     private boolean loomCanEdit(LoomMessageRow row) {
-        return loomControlEligible(row) && row.outgoing && row.control.canEdit && row.attachment == null && row.audio == null && !row.text.trim().isEmpty()
+        return loomControlEligible(row) && row.outgoing && row.control.canEdit && row.attachment == null && row.audio == null && row.location == null && !row.text.trim().isEmpty()
                 && loomControlPendingAction == null && loomEditRow == null && loomAttachmentDraft == null && loomReplyDraft == null && loomVoiceDraft == null
                 && chatActivityEnterView != null && !chatActivityEnterView.isLoomSendPending();
     }
@@ -3259,7 +3313,7 @@ public class ChatActivity extends BaseFragment implements
     private void submitLoomEdit(String rowId,String text) {
         LoomMessageRow row = findLoomMessageRow(rowId);
         if (!java.util.Objects.equals(loomEditRow,rowId) || !loomControlEligible(row) || !row.outgoing || !row.control.canEdit
-                || row.attachment != null || row.audio != null || text == null || text.trim().isEmpty() || text.length() > 32000
+                || row.attachment != null || row.audio != null || row.location != null || text == null || text.trim().isEmpty() || text.length() > 32000
                 || loomControlPendingAction != null) {
             if (chatActivityEnterView != null) chatActivityEnterView.finishLoomEdit(false);
             return;
@@ -3334,7 +3388,8 @@ public class ChatActivity extends BaseFragment implements
     private void selectLoomReply(String opaqueId) {
         LoomMessageRow row = findLoomMessageRow(opaqueId);
         if (!loomCanReplyTo(row)) return;
-        String preview = TextUtils.isEmpty(row.text) && row.attachment != null ? row.attachment.displayName : row.text;
+        String preview = TextUtils.isEmpty(row.text) && row.attachment != null ? row.attachment.displayName
+                : TextUtils.isEmpty(row.text)&&row.location!=null?row.location.title():row.text;
         String sender = row.outgoing ? LocaleController.getString(R.string.LoomReplyYou) : loomChatTitle.toString();
         loomReplyDraft = new LoomReplyRow(row.id, sender, preview);
         updateLoomChatState();
@@ -3361,7 +3416,7 @@ public class ChatActivity extends BaseFragment implements
     private boolean openLoomMessageOptions(ChatMessageCell cell, String opaqueId) {
         LoomMessageRow row = findLoomMessageRow(opaqueId);
         if (row == null || (TextUtils.isEmpty(row.text) && !loomCanReplyTo(row) && !loomCanOpenPhoto(row) && !loomCanOpenVideo(row) && !loomCanExportAudio(row)
-                && !loomCanEdit(row) && !loomCanDelete(row) && !loomCanReact(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
+                && !loomCanEdit(row) && !loomCanDelete(row) && !loomCanReact(row) && !loomCanOpenLocation(row)) || loomChatRoot == null || !cell.isAttachedToWindow()
                 || getParentActivity() == null || !AndroidUtilities.isSafeToShow(getParentActivity())) return false;
         dismissLoomMessageOptions();
         // Actual upstream popup and ActionBarMenuSubItem rendering through ItemOptions.
@@ -3389,6 +3444,11 @@ public class ChatActivity extends BaseFragment implements
                 LoomMessageRow current = findLoomMessageRow(opaqueId);
                 if (loomCanOpenPhoto(current) || loomCanOpenVideo(current) || loomCanExportAudio(current)) loomChatSource.downloadAttachment(this, loomConversationId(), current.id);
             });
+        if(loomCanOpenLocation(row))options.add(R.drawable.msg_location,LocaleController.getString(R.string.Open),()->openLoomLocation(opaqueId));
+        if(loomCanOpenLocation(row)&&row.outgoing&&row.location.canStop)options.add(R.drawable.msg_location,LocaleController.getString(R.string.StopLiveLocation),true,()->{
+            LoomMessageRow current=findLoomMessageRow(opaqueId);
+            if(loomCanOpenLocation(current)&&current.outgoing&&current.location.canStop)loomChatSource.stopLiveLocation(this,loomConversationId(),current.id);
+        });
         if (loomCanDelete(row)) options.add(R.drawable.msg_delete,LocaleController.getString(R.string.LoomDeleteForEveryone),true,() -> confirmLoomDelete(opaqueId));
         loomMessageOptions = options;
         options.setOnDismiss(() -> { if (loomMessageOptions == options) loomMessageOptions = null; });
@@ -3638,7 +3698,8 @@ public class ChatActivity extends BaseFragment implements
             chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomChatSource != null
                     && loomChatSource.supportsPhotos(this, loomConversationId()), loomChatSource != null
                     && loomChatSource.supportsMusic(this, loomConversationId()), loomChatSource != null
-                    && loomChatSource.supportsVideos(this, loomConversationId()), loomAttachmentDraft);
+                    && loomChatSource.supportsVideos(this, loomConversationId()), loomChatSource != null
+                    && loomChatSource.supportsLocation(this,loomConversationId()), loomAttachmentDraft);
             chatActivityEnterView.setLoomReplyDraft(loomReplyDraft, this::clearLoomReply);
             chatActivityEnterView.setLoomVoiceState(loomSupportsVoice(), loomVoiceDraft);
         }
@@ -3735,9 +3796,11 @@ public class ChatActivity extends BaseFragment implements
         chatActivityEnterView.setLoomAttachmentActions(new ChatActivityEnterView.LoomAttachmentActions() {
             @Override public void pick() { pick(LoomAttachmentKind.FILE); }
             @Override public void pick(LoomAttachmentKind kind) {
-                if (loomSupportsAttachments() && loomChatCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomVoiceDraft == null
-                        && loomSupportsAttachmentKind(kind))
-                    loomChatSource.requestAttachment(ChatActivity.this, loomConversationId(), kind);
+                if(loomChatCanSend&&loomChatSource!=null&&loomAttachmentDraft==null&&loomReplyDraft==null&&loomVoiceDraft==null&&loomEditRow==null){
+                    if(kind==LoomAttachmentKind.LOCATION&&loomChatSource.supportsLocation(ChatActivity.this,loomConversationId()))
+                        loomChatSource.requestLocation(ChatActivity.this,loomConversationId());
+                    else if(loomSupportsAttachmentKind(kind))loomChatSource.requestAttachment(ChatActivity.this,loomConversationId(),kind);
+                }
             }
             @Override public void previewVideo() {
                 if (loomSupportsAttachmentKind(LoomAttachmentKind.VIDEO) && loomAttachmentDraft != null
@@ -40484,13 +40547,14 @@ public class ChatActivity extends BaseFragment implements
                 cell.setLoomForwarded(row.forwarded);
                 cell.setLoomControl(row.control, loomControlEligible(row) && row.control.canReact
                         ? emoji -> selectLoomReaction(row.id,emoji) : null);
+                cell.setLoomLocation(row.location,loomCanOpenLocation(row)?()->openLoomLocation(row.id):null);
                 cell.setLoomGroupSender(row, !rendered.pinnedTop);
                 cell.setLoomReply(row.reply, row.reply != null && findLoomMessageRow(row.reply.targetId) != null
                         ? () -> scrollToLoomReply(row.reply.targetId) : null);
                 cell.setOnLongClickListener(null);
                 cell.setLongClickable(false);
                 if (!TextUtils.isEmpty(row.text) || row.canReply || loomCanOpenPhoto(row) || loomCanOpenVideo(row) || loomCanExportAudio(row)
-                        || loomCanEdit(row) || loomCanDelete(row) || loomCanReact(row)) {
+                        || loomCanEdit(row) || loomCanDelete(row) || loomCanReact(row) || loomCanOpenLocation(row)) {
                     cell.setOnLongClickListener(v -> openLoomMessageOptions(cell, row.id));
                     cell.setFocusable(true);
                 }

@@ -87,6 +87,32 @@ public final class LoomGroupWorker implements AutoCloseable {
     }
     private void verifyRoster(GroupApi.State state)throws Exception{for(GroupApi.Member m:state.members)verifyMember(m);}
     private void verifySyncRoster(GroupApi.State state)throws Exception{byte[] serialized=catalogue(state);if(syncRosterFingerprint!=null&&java.security.MessageDigest.isEqual(syncRosterFingerprint,serialized))return;verifyRoster(state);syncRosterFingerprint=serialized;}
+    /** Isolated conference admission only. Caller must retain this actual
+     * verified worker/lease until all conference operations finish. No UI or
+     * media activation in this slice. No unverified external roster accepted. */
+    GroupConferenceApi openConference(String group)throws Exception{
+        guard();initialize();drainInternal();if(!syncSliceInternal(group,8))throw new CatchUpRequired();
+        GroupApi.State accepted=catalogue(group);if(accepted==null||!accepted.hasDevice(session.deviceId))throw new SecurityException("No verified MLS conference membership");
+        verifyRoster(accepted);guard();rosterUnchanged(accepted,api.state(group));guard();
+        return new GroupConferenceApi(api,accepted,()->{try{guard();return true;}catch(RuntimeException retired){return false;}});
+    }
+    /** Exact original room-specific OpenMLS raw exporter. Never persist or
+     * expose key to a UI DTO. Returned bytes belong to caller, which MUST wipe. */
+    byte[] exportConferenceKey(String group,String callId)throws Exception{
+        guard();try(GroupConferenceApi conference=openConference(group)){
+            GroupConferenceApi.Call call=conference.view().call;
+            if(call==null||call.phase!=GroupConferenceApi.Phase.ACTIVE||!call.id.equals(callId))throw new SecurityException("Conference changed");
+            MlsCustody.Snapshot base=store.snapshot();MlsCustody.Candidate candidate=store.nativeCall(base,fields("exportCallKey",group)
+                .put("epoch",call.epoch).put("bytes",arr(utf8("Loom-GroupCall-v1:"+call.id))));
+            byte[] key=bytes(candidate.result().getJSONArray("bytes"),32);boolean transferred=false;
+            try{if(key.length!=32)throw new SecurityException("Invalid conference exporter");
+                guard();GroupConferenceApi.Call fresh=conference.view().call;
+                if(fresh==null||fresh.phase!=GroupConferenceApi.Phase.ACTIVE||!fresh.id.equals(call.id)||fresh.epoch!=call.epoch)throw new SecurityException("Conference epoch changed");
+                store.save(base,candidate);guard();transferred=true;return key;
+            }finally{if(!transferred)Arrays.fill(key,(byte)0);}
+        }
+    }
+
     private void rosterUnchanged(GroupApi.State before,GroupApi.State latest)throws Exception{
         if(!before.id.equals(latest.id)||before.epoch!=latest.epoch||before.revision!=latest.revision||!before.title.equals(latest.title)||before.members.size()!=latest.members.size())throw new SecurityException("Group membership changed; sync first");
         for(GroupApi.Member m:before.members)if(!m.same(latest.requireDevice(m.deviceId)))throw new SecurityException("Group credential changed; sync first");

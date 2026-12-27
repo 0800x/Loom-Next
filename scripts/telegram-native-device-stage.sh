@@ -12,11 +12,13 @@ TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirect
 group_gate="${LOOM_GROUP_GATE:-false}"
 forward_gate="${LOOM_FORWARD_GATE:-false}"
 controls_gate="${LOOM_CONTROLS_GATE:-false}"
-case "$group_gate:$forward_gate:$controls_gate" in
-  true:false:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
-  false:true:false) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
-  false:false:true) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
-  false:false:false) ;;
+location_gate="${LOOM_LOCATION_GATE:-false}"
+case "$group_gate:$forward_gate:$controls_gate:$location_gate" in
+  true:false:false:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
+  false:true:false:false) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
+  false:false:true:false) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
+  false:false:false:true) TEST=org.telegram.ui.LoomTelegramLocationEndToEndTest#genuineStaticLocationPermissionAndPrivateViewer ;;
+  false:false:false:false) ;;
   *) echo 'Unknown or conflicting gate' >&2; exit 2 ;;
 esac
 [[ "${LOOM_TEST_NODE_URL:-}" == https://127.0.0.1:17483 ]] || { echo 'Refuse non-loopback staging URL' >&2; exit 1; }
@@ -63,11 +65,13 @@ echo "App UID: $app_uid"
 # TCP port. Reject rather than merely detect every other app IP packet, and
 # additionally reject all non-loopback guest egress (including system resolvers).
 # No host firewall changes. Guest is a disposable CI emulator.
+gps_pid=""
 cleanup() {
   result=$?
   trap - EXIT INT TERM
   LOOM_ADB_TIMEOUT=8
   phase "device-cleanup-exit=$result"
+  if [[ -n "$gps_pid" ]] && jobs -pr | grep -Fxq "$gps_pid"; then kill -TERM "$gps_pid" 2>/dev/null || true; wait "$gps_pid" 2>/dev/null || true; fi
   if [[ "$result" -ne 0 ]]; then
     # Crash buffer only, from this disposable emulator. Preserve a concrete
     # startup/renderer stack trace without dumping unrelated/logged UI content.
@@ -152,6 +156,21 @@ adb shell pidof "$PACKAGE" | grep -E '[0-9]+'
 adb shell am force-stop "$PACKAGE"
 counters coldstart
 adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
+# Real emulator GPS HAL only: no app mock provider, testing API, shell permission grant,
+# user device or guessed location. Repeated synthetic updates ensure a fresh fix AFTER
+# explicit foreground user consent and each one-shot request. Never print coordinates.
+if [[ "$location_gate" == true ]]; then
+  phase synthetic-avd-gps-start
+  serial="$(adb get-serialno | tr -d '\r')"
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]]
+  [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+  adb shell cmd location set-location-enabled true --user 0
+  adb shell cmd location is-location-enabled --user 0 | tr -d '\r' | grep -Fx true
+  feed_fix(){ timeout --kill-after=3s 8s "$ADB_BIN" -s "$serial" emu geo fix -123.456789 12.345678 0 8 | tr -d '\r' | grep -Fxq OK; }
+  feed_fix
+  ( trap 'exit 0' TERM INT; while feed_fix; do sleep 1; done; echo 'Synthetic AVD GPS feed stopped unexpectedly' >&2; exit 1 ) &
+  gps_pid=$!
+fi
 phase exact-instrumentation-start
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
@@ -166,6 +185,9 @@ elif [[ "$forward_gate" == true ]]; then
   python3 scripts/verify-forward-ui-instrumentation.py "$evidence/instrumentation.txt"
 elif [[ "$controls_gate" == true ]]; then
   python3 scripts/verify-direct-controls-ui-instrumentation.py "$evidence/instrumentation.txt"
+elif [[ "$location_gate" == true ]]; then
+  [[ -n "$gps_pid" ]] && jobs -pr | grep -Fxq "$gps_pid"
+  python3 scripts/verify-location-ui-instrumentation.py "$evidence/instrumentation.txt"
 else
   python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
   # Only successful synthetic disposable test screens. The instrumented view

@@ -302,10 +302,181 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         void didSelectLocation(TLRPC.MessageMedia location, int live, boolean notify, int scheduleDate, long payStars);
     }
 
-    public LocationActivity(int type) {
-        super();
-        locationType = type;
-        AndroidUtilities.fixGoogleMapsBug();
+    /** Location screen uses original Telegram list/cells but no map SDK, geocoder, venue bot or account. */
+    public static final class LoomLocationFix {
+        public final double latitude,longitude;
+        public final float accuracyMeters;
+        public final long capturedAtMillis;
+        public LoomLocationFix(double latitude,double longitude,float accuracyMeters,long capturedAtMillis){
+            if(!Double.isFinite(latitude)||!Double.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180
+                    ||!Float.isFinite(accuracyMeters)||(accuracyMeters<0&&accuracyMeters!=-1)||capturedAtMillis<1577836800000L||capturedAtMillis>=7258118400000L)
+                throw new IllegalArgumentException("Invalid local measured fix");
+            this.latitude=latitude;this.longitude=longitude;this.accuracyMeters=accuracyMeters;this.capturedAtMillis=capturedAtMillis;
+        }
+    }
+    public interface LoomLocationSource {
+        default boolean supportsLive(){return false;}
+        void requestFix(LocationActivity screen);
+        void sendCurrent(LocationActivity screen);
+        default void startLive(LocationActivity screen,int minutes){}
+        default void openMaps(LocationActivity screen){}
+        default void stopLive(LocationActivity screen){}
+        void closed(LocationActivity screen);
+    }
+    private LoomLocationSource loomLocationSource;
+    private LoomLocationFix loomFix;
+    private ChatActivity.LoomLocationRow loomViewedLocation;
+    private boolean loomViewing,loomFixLoading,loomFixCanSend,loomLocationPending;
+    private CharSequence loomLocationStatus="";
+    private TextView loomLocationStatusView;
+    private AlertDialog loomLocationDialog;
+
+    public static LocationActivity forLoom(LoomLocationSource source){
+        if(source==null)throw new IllegalArgumentException("Local location source required");
+        android.os.Bundle args=new android.os.Bundle();args.putBoolean("loom_transport",true);
+        LocationActivity screen=new LocationActivity(LOCATION_TYPE_SEND_WITH_LIVE,args);screen.loomLocationSource=source;return screen;
+    }
+    public static LocationActivity forLoomView(ChatActivity.LoomLocationRow location,LoomLocationSource source){
+        if(location==null||source==null)throw new IllegalArgumentException("Verified location required");
+        android.os.Bundle args=new android.os.Bundle();args.putBoolean("loom_transport",true);
+        LocationActivity screen=new LocationActivity(LOCATION_TYPE_LIVE_VIEW,args);screen.loomLocationSource=source;screen.loomViewing=true;screen.loomViewedLocation=location;return screen;
+    }
+    public boolean isLoomTransport(){return arguments!=null&&arguments.getBoolean("loom_transport",false);}
+    @Override protected boolean usesTelegramAccountRequests(){return !isLoomTransport();}
+    public RecyclerListView getLoomLocationList(){return isLoomTransport()?listView:null;}
+    public boolean hasLoomFix(){return isLoomTransport()&&loomFix!=null&&loomFixCanSend;}
+    public void showLoomFix(LoomLocationFix fix,boolean loading,boolean canSend,CharSequence status){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Location fix must be main-thread");
+        if(!isLoomTransport()||loomLocationSource==null||loomViewing)return;
+        loomFix=fix;loomFixLoading=loading;loomFixCanSend=fix!=null&&canSend&&!loading;
+        loomLocationStatus=status==null?"":status;
+        if(!loomFixCanSend)dismissLoomLocationDialog();
+        updateLoomLocationRows();
+    }
+    public void showLoomLocation(ChatActivity.LoomLocationRow location,CharSequence status){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Location snapshot must be main-thread");
+        if(!isLoomTransport()||loomLocationSource==null||!loomViewing)return;
+        // Exact viewer identity is owned by host. A null result revokes previously shown coordinates.
+        if(location==null||loomViewedLocation==null||!loomViewedLocation.samePosition(location))dismissLoomLocationDialog();
+        loomViewedLocation=location;loomLocationStatus=status==null?"":status;updateLoomLocationRows();
+    }
+    public boolean finishLoomLocationSend(boolean accepted,CharSequence status){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Location outcome must be main-thread");
+        if(!isLoomTransport()||loomLocationSource==null||!loomLocationPending)return false;
+        loomLocationPending=false;loomLocationStatus=status==null?"":status;updateLoomLocationRows();
+        if(accepted&&!loomViewing)finishFragment();
+        return true;
+    }
+    private void dismissLoomLocationDialog(){
+        AlertDialog dialog=loomLocationDialog;loomLocationDialog=null;if(dialog!=null)dialog.dismiss();
+    }
+    private void updateLoomLocationRows(){
+        if(adapter==null||loomLocationSource==null)return;
+        java.util.ArrayList<LocationActivityAdapter.LoomEntry> entries=new java.util.ArrayList<>();
+        if(loomViewing){
+            ChatActivity.LoomLocationRow location=loomViewedLocation;
+            if(location!=null){
+                entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,location.title(),location.coordinates(),false));
+                entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,getString(R.string.LoomLocationReported),location.reportedTime(),false));
+                entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,getString(R.string.LoomLocationStatus),location.statusLabel(),false));
+                if(location.expiresAtMillis>0)entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,getString(R.string.LoomLocationUntil),location.expiryTime(),false));
+                if(location.canOpenMaps)entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.OPEN_MAPS,getString(R.string.LoomOpenInMaps),getString(R.string.LoomLocationExternalWarning),!loomLocationPending));
+                if(location.canStop)entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.STOP_LIVE,getString(R.string.StopLiveLocation),getString(R.string.LoomLocationStopInfo),!loomLocationPending));
+            }
+        }else{
+            if(loomFix!=null){
+                String accuracy=loomFix.accuracyMeters<0?getString(R.string.LoomLocationAccuracyUnknown)
+                        :getString(R.string.LoomLocationAccuracy)+" "+Math.round(loomFix.accuracyMeters)+" m";
+                entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,getString(R.string.LoomLocationMeasured),ChatActivity.LoomLocationRow.formatCoordinates(loomFix.latitude,loomFix.longitude),false));
+                entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.DETAIL,accuracy,ChatActivity.LoomLocationRow.formatLocationTime(loomFix.capturedAtMillis),false));
+            }
+            entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.REFRESH,getString(loomFix==null?R.string.LoomLocationGetFix:R.string.Refresh),
+                    getString(R.string.LoomLocationLocalPermission),!loomFixLoading&&!loomLocationPending));
+            entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.SEND_CURRENT,getString(R.string.SendLocation),getString(R.string.LoomLocationCurrentInfo),loomFixCanSend&&!loomLocationPending));
+            if(loomLocationSource.supportsLive())entries.add(new LocationActivityAdapter.LoomEntry(LocationActivityAdapter.LoomAction.SEND_LIVE,
+                    getString(R.string.SendLiveLocation),getString(R.string.LoomLocationLiveInfo),loomFixCanSend&&!loomLocationPending));
+        }
+        adapter.setLoomEntries(entries);
+        if(loomLocationStatusView!=null){
+            CharSequence extra=loomLocationPending?getString(R.string.LoomLocationPending):loomLocationStatus;
+            if(loomViewing&&loomViewedLocation==null&&TextUtils.isEmpty(extra))extra=getString(R.string.LoomLocationUnavailable);
+            loomLocationStatusView.setText(getString(R.string.LoomLocationPrivateMap)+(TextUtils.isEmpty(extra)?"":"\n"+extra));
+        }
+    }
+    private void chooseLoomLocationAction(LocationActivityAdapter.LoomEntry entry){
+        if(loomLocationSource==null||entry==null||!entry.enabled||loomLocationPending)return;
+        switch(entry.action){
+            case REFRESH:
+                if(loomViewing||loomFixLoading)return;
+                loomFixLoading=true;loomFixCanSend=false;loomLocationStatus=getString(R.string.Loading);updateLoomLocationRows();
+                try{loomLocationSource.requestFix(this);}catch(RuntimeException failure){showLoomFix(null,false,false,getString(R.string.LoomLocationUnavailable));}
+                break;
+            case SEND_CURRENT:
+                if(loomViewing||!loomFixCanSend)return;
+                loomLocationPending=true;updateLoomLocationRows();
+                try{loomLocationSource.sendCurrent(this);}catch(RuntimeException failure){finishLoomLocationSend(false,getString(R.string.LoomLocationUnavailable));}
+                break;
+            case SEND_LIVE:
+                if(loomViewing||!loomFixCanSend||!loomLocationSource.supportsLive()||getParentActivity()==null||!AndroidUtilities.isSafeToShow(getParentActivity()))return;
+                dismissLoomLocationDialog();
+                AlertDialog.Builder duration=new AlertDialog.Builder(getParentActivity(),getResourceProvider());
+                duration.setTitle(getString(R.string.LoomLocationChooseDuration));
+                duration.setMessage(getString(R.string.LoomLocationLiveInfo));
+                final int[] minutes={15,30,60};
+                duration.setItems(new CharSequence[]{getString(R.string.LoomLocation15Min),getString(R.string.LoomLocation30Min),getString(R.string.LoomLocation60Min)},(dialog,which)->{
+                    if(loomLocationSource==null||!loomFixCanSend||loomLocationPending||!loomLocationSource.supportsLive()||which<0||which>=minutes.length)return;
+                    loomLocationPending=true;updateLoomLocationRows();
+                    try{loomLocationSource.startLive(this,minutes[which]);}catch(RuntimeException failure){finishLoomLocationSend(false,getString(R.string.LoomLocationUnavailable));}
+                });
+                duration.setNegativeButton(getString(R.string.Cancel),null);
+                loomLocationDialog=duration.create();showDialog(loomLocationDialog);
+                break;
+            case OPEN_MAPS:
+                if(!loomViewing||loomViewedLocation==null||!loomViewedLocation.canOpenMaps||getParentActivity()==null||!AndroidUtilities.isSafeToShow(getParentActivity()))return;
+                dismissLoomLocationDialog();
+                ChatActivity.LoomLocationRow selected=loomViewedLocation;
+                AlertDialog.Builder maps=new AlertDialog.Builder(getParentActivity(),getResourceProvider());
+                maps.setTitle(getString(R.string.LoomOpenInMaps));maps.setMessage(getString(R.string.LoomLocationExternalWarning));
+                maps.setNegativeButton(getString(R.string.Cancel),null);
+                maps.setPositiveButton(getString(R.string.LoomOpenInMaps),(dialog,which)->{
+                    if(loomLocationSource!=null&&loomViewedLocation!=null&&loomViewedLocation.canOpenMaps&&selected.samePosition(loomViewedLocation))
+                        loomLocationSource.openMaps(this);
+                });
+                loomLocationDialog=maps.create();showDialog(loomLocationDialog);
+                break;
+            case STOP_LIVE:
+                if(!loomViewing||loomViewedLocation==null||!loomViewedLocation.canStop)return;
+                loomLocationPending=true;updateLoomLocationRows();
+                try{loomLocationSource.stopLive(this);}catch(RuntimeException failure){finishLoomLocationSend(false,getString(R.string.LoomLocationUnavailable));}
+                break;
+            default:break;
+        }
+    }
+    private View createLoomLocationView(Context context){
+        setHasOwnBackground(true);
+        android.widget.LinearLayout root=new android.widget.LinearLayout(context);root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));fragmentView=root;
+        actionBar.setTitle(getString(loomViewing?R.string.LoomLocationTitle:R.string.LoomLocationPickerTitle));
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);actionBar.setBackButtonContentDescription(getString(R.string.AccDescrGoBack));
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick(){@Override public void onItemClick(int id){if(id==-1)finishFragment();}});
+        loomLocationStatusView=new TextView(context);loomLocationStatusView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText3));
+        loomLocationStatusView.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14);loomLocationStatusView.setPadding(dp(16),dp(12),dp(16),dp(12));loomLocationStatusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(loomLocationStatusView,LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+        listView=new RecyclerListView(context,getResourceProvider());listView.setLayoutManager(new LinearLayoutManager(context));
+        adapter=LocationActivityAdapter.forLoom(context,getResourceProvider());listView.setAdapter(adapter);
+        listView.setOnItemClickListener((view,position)->{
+            LocationActivityAdapter.LoomEntry row=adapter==null?null:adapter.getLoomEntry(listView.getChildAdapterPosition(view));
+            if(row!=null&&row==view.getTag())chooseLoomLocationAction(row);
+        });
+        root.addView(listView,new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,0,1));
+        updateLoomLocationRows();return root;
+    }
+
+    public LocationActivity(int type) { this(type,null); }
+    private LocationActivity(int type,android.os.Bundle args){
+        super(args);
+        locationType=type;
+        if(!isLoomTransport())AndroidUtilities.fixGoogleMapsBug();
     }
 
     private SharedMediaLayout sharedMediaLayout;
@@ -324,6 +495,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onFragmentCreate() {
+        if(isLoomTransport())return loomLocationSource!=null&&super.onFragmentCreate();
         super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.closeChats);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.locationPermissionGranted);
@@ -338,6 +510,13 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onFragmentDestroy() {
+        if(isLoomTransport()){
+            LoomLocationSource source=loomLocationSource;loomLocationSource=null;dismissLoomLocationDialog();
+            loomFix=null;loomViewedLocation=null;loomFixCanSend=false;loomFixLoading=false;loomLocationPending=false;
+            if(adapter!=null)adapter.setLoomEntries(java.util.Collections.emptyList());
+            if(listView!=null){listView.setAdapter(null);listView.getRecycledViewPool().clear();}
+            adapter=null;super.onFragmentDestroy();if(source!=null)source.closed(this);return;
+        }
         super.onFragmentDestroy();
         if (mapSnapshot != null) {
             mapSnapshot.release();
@@ -409,6 +588,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public View createView(Context context) {
+        if(isLoomTransport())return createLoomLocationView(context);
         searchWas = false;
         searching = false;
         searchInProgress = false;
@@ -1248,17 +1428,17 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     protected boolean useSimpleActionBar() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
-        applyInsets();
+        if(!isLoomTransport())applyInsets();
     }
 
     /** The header on glass over the map; the glass captures the list and a copy of the map's surface. */
@@ -2225,6 +2405,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        if(isLoomTransport()){super.onTransitionAnimationEnd(isOpen,backward);return;}
         if (isOpen && !backward) {
             try {
                 if (mapView.getView().getParent() instanceof ViewGroup) {
@@ -2782,6 +2963,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if(isLoomTransport())return;
         if (id == NotificationCenter.closeChats) {
             removeSelfFromStack(true);
         } else if (id == NotificationCenter.locationPermissionGranted) {
@@ -2887,6 +3069,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onPause() {
         super.onPause();
+        if(isLoomTransport()){dismissLoomLocationDialog();return;}
         if (mapView != null && mapsInitialized) {
             try {
                 mapView.onPause();
@@ -2905,6 +3088,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if(isLoomTransport())return super.onBackPressed(invoked);
         if (proximitySheet != null) {
             if (invoked) proximitySheet.dismiss();
             return false;
@@ -2919,6 +3103,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean finishFragment(boolean animated) {
+        if(isLoomTransport())return super.finishFragment(animated);
         if (onCheckGlScreenshot()) {
             return false;
         }
@@ -2974,6 +3159,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onBecomeFullyHidden() {
+        if(isLoomTransport()){super.onBecomeFullyHidden();return;}
         if (undoView[0] != null) {
             undoView[0].hide(true, 0);
         }
@@ -2982,6 +3168,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onResume() {
         super.onResume();
+        if(isLoomTransport())return;
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         AndroidUtilities.removeAdjustResize(getParentActivity(), classGuid);
         if (mapView != null && mapsInitialized) {
@@ -3041,6 +3228,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if(isLoomTransport())return super.getThemeDescriptions();
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
@@ -3220,6 +3408,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onThemeColorsChanged() {
+        if(isLoomTransport()){super.onThemeColorsChanged();updateLoomLocationRows();return;}
         try {
             super.onThemeColorsChanged();
             cellDelegateThemeColors();

@@ -81,6 +81,7 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
     private RectF rect;
     private boolean live;
     private boolean liveDisable;
+    private final boolean loomLocal;
     private final Theme.ResourcesProvider resourcesProvider;
     public boolean useDivider;
 
@@ -93,8 +94,16 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
         }
     };
 
+    /** Actual original send-location cell; local text and availability only, never Telegram location state. */
+    public static SendLocationCell forLoom(Context context, boolean live, boolean stop, Theme.ResourcesProvider resourcesProvider) {
+        return new SendLocationCell(context,live,stop,resourcesProvider,true);
+    }
     public SendLocationCell(Context context, boolean live, boolean liveDisable, Theme.ResourcesProvider resourcesProvider) {
+        this(context,live,liveDisable,resourcesProvider,false);
+    }
+    private SendLocationCell(Context context, boolean live, boolean liveDisable, Theme.ResourcesProvider resourcesProvider, boolean loomLocal) {
         super(context);
+        this.loomLocal=loomLocal;
         this.resourcesProvider = resourcesProvider;
         this.live = live;
         this.liveDisable = liveDisable;
@@ -134,7 +143,7 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
             CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
             combinedDrawable.setCustomSize(dp(46), dp(46));
             imageView.setBackgroundDrawable(combinedDrawable);
-            if (!liveDisable) {
+            if (!liveDisable && !loomLocal) {
                 AndroidUtilities.cancelRunOnUIThread(invalidateRunnable);
                 AndroidUtilities.runOnUIThread(invalidateRunnable, 1000);
             }
@@ -152,7 +161,14 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
         return imageView;
     }
 
+    public void setLoomText(String title,String detail,boolean enabled) {
+        if(!loomLocal)throw new IllegalStateException("Local location cell required");
+        setText(title,detail);
+        titleTextView.setAlpha(enabled?1f:.5f);accurateTextView.setAlpha(enabled?1f:.5f);imageView.setAlpha(enabled?1f:.5f);
+        setEnabled(enabled);setContentDescription(title+", "+detail);
+    }
     public void setHasLocation(boolean value) {
+        if(loomLocal){setEnabled(value);return;}
         LocationController.SharingLocationInfo info = LocationController.getInstance(currentAccount).getSharingLocationInfo(dialogId);
         if (info == null) {
             titleTextView.setAlpha(value ? 1.0f : 0.5f);
@@ -178,6 +194,7 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (loomLocal) return;
         if (rect != null) {
             AndroidUtilities.cancelRunOnUIThread(invalidateRunnable);
             AndroidUtilities.runOnUIThread(invalidateRunnable, 1000);
@@ -197,6 +214,7 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
     }
 
     private void checkText() {
+        if(loomLocal)return;
         LocationController.SharingLocationInfo info = LocationController.getInstance(currentAccount).getSharingLocationInfo(dialogId);
         if (info != null) {
             if (liveDisable) {
@@ -235,7 +253,7 @@ public class SendLocationCell extends FrameLayout implements Theme.Colorable {
             }
         }
 
-        if (liveDisable) {
+        if (loomLocal || liveDisable) {
             return;
         }
         LocationController.SharingLocationInfo currentInfo = LocationController.getInstance(currentAccount).getSharingLocationInfo(dialogId);

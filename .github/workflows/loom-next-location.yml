@@ -1,0 +1,102 @@
+name: Loom Next original static and live location protocol
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/device-auth/**'
+      - 'loom-android/session-core/**'
+      - 'loom-android/dtn-legacy-harness/**'
+      - 'native/loom_mls_jni/test/host-shims/**'
+      - 'scripts/verify-location-*'
+      - 'scripts/with-staging-node.sh'
+      - '.github/workflows/loom-next-location.yml'
+permissions:
+  contents: read
+jobs:
+  original-location-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: ['0cc390fb33183b5c303e112efc2277dc07cd3a54','f8e6fe326bc33d8ec6da04e8b7a6225cd6849825']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-loom
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Pinned original Node dependencies
+        working-directory: original-loom/services/loom_server
+        run: npm ci
+      - name: Actual Java crypto, unchanged original Dart and real disposable Node (no GPS or production)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/verify-location-host.sh original-loom | tee location-host.log
+          grep -F 'JAVA_TO_UNCHANGED_ORIGINAL_DART_LOCATION_PASS' location-host.log
+          grep -F 'UNCHANGED_ORIGINAL_DART_TO_JAVA_LOCATION_PASS' location-host.log
+          grep -F 'UNCHANGED_ORIGINAL_DART_LOCATION_FOLD_PASS' location-host.log
+          grep -F 'OK (6 tests)' location-host.log
+          grep -F 'OK (1 test)' location-host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: location-host-${{ matrix.pin }}-${{ github.sha }}
+          path: location-host.log
+          if-no-files-found: warn
+          retention-days: 14
+  android-custody:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android compile SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual AndroidKeyStore/AtomicFile location projection (no sensor)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            ./gradlew -p loom-android/dtn-legacy-harness :session-core:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.loom.next.session.LocationFoldTest --no-daemon --stacktrace
+      - run: python3 scripts/verify-location-device.py loom-android/session-core/build/outputs/androidTest-results/connected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: location-android-fold-${{ github.sha }}
+          path: loom-android/session-core/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 14

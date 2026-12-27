@@ -630,6 +630,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         LOOM_GALLERY_STATIC(TabAnimationType.STATIC, R.drawable.msg_gallery),
         LOOM_MUSIC_STATIC(TabAnimationType.STATIC, R.drawable.files_music),
         LOOM_VIDEO_STATIC(TabAnimationType.STATIC, R.drawable.msg_video),
+        LOOM_LOCATION_STATIC(TabAnimationType.STATIC,R.drawable.msg_location),
         GIFT(R.raw.tab_gift, R.raw.tab_gift_reverse),
         LOCATION(R.raw.tab_location, R.raw.tab_location_reverse),
         STICKER(R.raw.tab_sticker, R.raw.tab_sticker_reverse),

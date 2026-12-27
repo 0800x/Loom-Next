@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_location_stale">Location has expired. Get a fresh GPS fix.</string>
+    <string name="loom_location_failed">Location could not be obtained or sent.</string>
+    <string name="loom_location_permission">Precise foreground location permission is required for GPS. Tap Get current location again after granting it.</string>
+    <string name="loom_location_disabled">GPS is disabled. Enable location in Android settings and try again.</string>
+    <string name="loom_location_timeout">No fresh GPS fix arrived. Move outdoors and try again.</string>
+    <string name="loom_location_measuring">Waiting for a fresh GPS fix…</string>
+    <string name="loom_location_open_failed">No installed map app could open this location.</string>
+</resources>

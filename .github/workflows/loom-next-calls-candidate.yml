@@ -1,4 +1,8 @@
 name: Loom Next genuine isolated audio call candidate
+# Preserve an active diagnostic run, but replace obsolete queued revisions.
+concurrency:
+  group: loom-ui-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 on:
   workflow_dispatch:
   push:

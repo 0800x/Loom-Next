@@ -64,6 +64,24 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     private Runnable updateRunnable;
     private final Theme.ResourcesProvider resourcesProvider;
+    private final boolean loomMode;
+    public enum LoomAction { DETAIL, REFRESH, SEND_CURRENT, SEND_LIVE, OPEN_MAPS, STOP_LIVE }
+    public static final class LoomEntry {
+        public final LoomAction action;public final String title,detail;public final boolean enabled;
+        public LoomEntry(LoomAction action,String title,String detail,boolean enabled){
+            if(action==null||title==null||detail==null)throw new IllegalArgumentException("Invalid local location row");
+            this.action=action;this.title=title;this.detail=detail;this.enabled=enabled&&action!=LoomAction.DETAIL;
+        }
+    }
+    private final java.util.ArrayList<LoomEntry> loomEntries=new java.util.ArrayList<>();
+    public static LocationActivityAdapter forLoom(Context context,Theme.ResourcesProvider provider) {
+        return new LocationActivityAdapter(context,LocationActivity.LOCATION_TYPE_SEND,0,false,provider,false,false,false,true);
+    }
+    public void setLoomEntries(java.util.List<LoomEntry> entries) {
+        if(!loomMode)throw new IllegalStateException("Local location adapter required");
+        loomEntries.clear();loomEntries.addAll(entries);notifyDataSetChanged();
+    }
+    public LoomEntry getLoomEntry(int position){return loomMode&&position>=0&&position<loomEntries.size()?loomEntries.get(position):null;}
 
     public boolean animated = true;
     public TLRPC.TL_messageMediaVenue city, street;
@@ -77,7 +95,10 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
     private boolean fromStories;
 
     public LocationActivityAdapter(Context context, int type, long did, boolean emptyView, Theme.ResourcesProvider resourcesProvider, boolean stories, boolean fromStories, boolean biz) {
-        super(stories, biz);
+        this(context,type,did,emptyView,resourcesProvider,stories,fromStories,biz,false);
+    }
+    private LocationActivityAdapter(Context context,int type,long did,boolean emptyView,Theme.ResourcesProvider resourcesProvider,boolean stories,boolean fromStories,boolean biz,boolean loomMode){
+        super(stories,biz);this.loomMode=loomMode;
         this.fromStories = fromStories;
         mContext = context;
         locationType = type;
@@ -333,6 +354,7 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public int getItemCount() {
+        if(loomMode)return loomEntries.size();
         int count;
         if (locationType == LocationActivity.LOCATION_TYPE_LIVE_VIEW) {
             count = 2;
@@ -362,6 +384,13 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+        if(loomMode){
+            LoomAction action=LoomAction.values()[viewType-100];
+            View row=action==LoomAction.DETAIL?SharingLiveLocationCell.forLoom(mContext,resourcesProvider)
+                    :SendLocationCell.forLoom(mContext,action==LoomAction.SEND_LIVE||action==LoomAction.STOP_LIVE,action==LoomAction.STOP_LIVE,resourcesProvider);
+            row.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+            return new RecyclerListView.Holder(row);
+        }
         View view;
         switch (viewType) {
             case VIEW_TYPE_PADDING:
@@ -454,6 +483,11 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+        if(loomMode){LoomEntry row=loomEntries.get(position);holder.itemView.setTag(row);
+            if(row.action==LoomAction.DETAIL)((SharingLiveLocationCell)holder.itemView).setLoomPoint(row.title,row.detail);
+            else {SendLocationCell cell=(SendLocationCell)holder.itemView;cell.useDivider=position+1<loomEntries.size();cell.setLoomText(row.title,row.detail,row.enabled);}
+            return;
+        }
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_PADDING:
                 RecyclerView.LayoutParams lp = (RecyclerView.LayoutParams) holder.itemView.getLayoutParams();
@@ -521,6 +555,7 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
     }
 
     public Object getItem(int i) {
+        if(loomMode)return getLoomEntry(i);
         if (locationType == LocationActivity.LOCATION_TYPE_GROUP) {
             if (addressName == null) {
                 return null;
@@ -559,6 +594,7 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public int getItemViewType(int position) {
+        if(loomMode)return 100+loomEntries.get(position).action.ordinal();
         if (position == getItemCount() - 1 && sharedMediaLayout != null && sharedMediaLayoutVisible) {
             return VIEW_TYPE_SHARED_STORIES;
         }
@@ -629,6 +665,7 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public void onViewAttachedToWindow(@NonNull RecyclerView.ViewHolder holder) {
+        if(loomMode)return;
         // several holders can be bound for the same position in one layout pass,
         // the cell to update is the one on the screen
         if (holder.getItemViewType() == VIEW_TYPE_SEND_LOCATION) {
@@ -639,6 +676,7 @@ public class LocationActivityAdapter extends BaseLocationAdapter implements Loca
 
     @Override
     public boolean isEnabled(RecyclerView.ViewHolder holder) {
+        if(loomMode){LoomEntry row=getLoomEntry(holder.getAdapterPosition());return row!=null&&row.enabled;}
         int viewType = holder.getItemViewType();
         if (viewType == VIEW_TYPE_LIVE_LOCATION) {
             return !(LocationController.getInstance(currentAccount).getSharingLocationInfo(dialogId) == null && gpsLocation == null);

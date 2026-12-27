@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loom_location_stale">موقعیت منقضی شده است. موقعیت تازه از GPS بگیرید.</string>
+    <string name="loom_location_failed">دریافت یا ارسال موقعیت ممکن نشد.</string>
+    <string name="loom_location_permission">برای GPS اجازهٔ موقعیت دقیق در پیش‌زمینه لازم است. پس از دادن اجازه دوباره دریافت موقعیت فعلی را بزنید.</string>
+    <string name="loom_location_disabled">GPS خاموش است. موقعیت مکانی را در تنظیمات اندروید فعال کنید و دوباره تلاش کنید.</string>
+    <string name="loom_location_timeout">موقعیت تازه از GPS دریافت نشد. در فضای باز دوباره تلاش کنید.</string>
+    <string name="loom_location_measuring">در انتظار موقعیت تازه از GPS…</string>
+    <string name="loom_location_open_failed">هیچ برنامهٔ نقشه‌ای برای بازکردن این موقعیت یافت نشد.</string>
+</resources>

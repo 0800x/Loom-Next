@@ -63,7 +63,7 @@ public final class GroupApi implements AutoCloseable {
             "key_package_claim_expired","key_package_conflict","key_package_limit","key_package_unavailable","group_busy",
             "group_paused","rate_limited","unauthorized","device_not_authorized","device_key_bundle_required",
             "invalid_device_request_signature","invalid_device_request_proof","device_request_replay_detected",
-            "stale_device_request","not_found","body_too_large","invalid_group_join_commit")));
+            "stale_device_request","not_found","body_too_large","invalid_group_join_commit","group_calls_not_configured","group_call_transport_unavailable","group_call_changed","group_call_admin_required","group_call_member_required","group_call_exists","group_call_other_device","group_call_join_locked","group_call_full","group_call_removed","group_call_owner_required","group_call_participant_unavailable","group_call_request_rate_limited","invalid_group_call","invalid_group_call_mode","invalid_group_call_lock","invalid_group_call_action","video_calls_disabled")));
     private final DiscoveryVerifier.Verified node;
     private final AccountApi.Session session;
     private final AccountApi accountApi;
@@ -392,6 +392,17 @@ public final class GroupApi implements AutoCloseable {
     private synchronized void ensureOpen(){if(seed==null)throw new IllegalStateException("MLS session closed");}
     private synchronized byte[] copySeed(){ensureOpen();return seed.clone();}
     @Override public synchronized void close(){if(seed!=null){Arrays.fill(seed,(byte)0);seed=null;}}
+
+    /** Narrow conference extension: same pin, proof, and redacted errors. */
+    JSONObject conferenceRequest(String groupId,String action,JSONObject body)throws IOException,JSONException{
+        String g=group(groupId);
+        if(action==null||!Arrays.asList("","preferences","start","join","heartbeat","leave","control").contains(action)
+                ||action.isEmpty()!=(body==null))throw new IllegalArgumentException("Invalid conference request");
+        byte[] raw=body==null?null:encode(body);if(raw!=null&&raw.length>4096)throw new IOException("Conference request bound exceeded");
+        return request(action.isEmpty()?"GET":"POST",PREFIX+"/"+g+"/call"+(action.isEmpty()?"":"/"+action),raw,200);
+    }
+    AccountApi.Session conferenceSession(){ensureOpen();return session;}
+    String conferenceAuthority(){ensureOpen();return node.authority;}
 
     private JSONObject request(String method,String path,byte[] body,int expected)throws IOException,JSONException{
         ensureOpen();accountApi.verifyLiveNode(); // fresh verified pinned proof before sending account authorization

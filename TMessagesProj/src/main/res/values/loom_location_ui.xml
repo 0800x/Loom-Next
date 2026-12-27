@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomLocationTitle">Location</string>
+    <string name="LoomLocationPickerTitle">Share location</string>
+    <string name="LoomLocationLiveTitle">Live location</string>
+    <string name="LoomLocationSnapshot">Forwarded location snapshot</string>
+    <string name="LoomLocationStatic">Shared location</string>
+    <string name="LoomLocationActive">Live sharing active</string>
+    <string name="LoomLocationStale">Last update is stale</string>
+    <string name="LoomLocationStopped">Live sharing stopped</string>
+    <string name="LoomLocationExpired">Live sharing expired</string>
+    <string name="LoomLocationUnknown">Live sharing status unavailable</string>
+    <string name="LoomLocationReported">Reported at</string>
+    <string name="LoomLocationStatus">Sharing status</string>
+    <string name="LoomLocationUntil">Sharing deadline</string>
+    <string name="LoomLocationMeasured">Device location</string>
+    <string name="LoomLocationAccuracy">Estimated accuracy:</string>
+    <string name="LoomLocationAccuracyUnknown">Accuracy unavailable</string>
+    <string name="LoomLocationGetFix">Get current location</string>
+    <string name="LoomLocationLocalPermission">Uses your device location only after permission.</string>
+    <string name="LoomLocationCurrentInfo">Share one measured point with this conversation.</string>
+    <string name="LoomLocationLiveInfo">Share updates only while the app stays in the foreground, for a limited time.</string>
+    <string name="LoomLocationChooseDuration">Choose live location duration</string>
+    <string name="LoomLocation15Min">15 minutes</string>
+    <string name="LoomLocation30Min">30 minutes</string>
+    <string name="LoomLocation60Min">60 minutes</string>
+    <string name="LoomOpenInMaps">Open in Maps</string>
+    <string name="LoomLocationExternalWarning">An external map app will receive these coordinates. Continue only if you want to share them with that app.</string>
+    <string name="LoomLocationStopInfo">Stop future location updates.</string>
+    <string name="LoomLocationPrivateMap">Map tiles and address lookup are off to protect these coordinates.</string>
+    <string name="LoomLocationPending">Preparing location share…</string>
+    <string name="LoomLocationUnavailable">Location is unavailable.</string>
+</resources>

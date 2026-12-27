@@ -86,6 +86,8 @@ public class SharingLiveLocationCell extends FrameLayout implements Theme.Colora
     }
 
     private BackupImageView avatarImageView;
+    private android.widget.ImageView loomPinView;
+    private final boolean loomLocal;
     private SimpleTextView nameTextView;
     private int distanceTextViewHeight;
     private TextView distanceTextView;
@@ -110,10 +112,36 @@ public class SharingLiveLocationCell extends FrameLayout implements Theme.Colora
         }
     };
 
+    /** Original location-detail cell, no avatar fetch, reverse-geocoding, or fake participant. */
+    public static SharingLiveLocationCell forLoom(Context context,Theme.ResourcesProvider resourcesProvider) {
+        return new SharingLiveLocationCell(context,true,16,resourcesProvider,true);
+    }
     public SharingLiveLocationCell(Context context, boolean distance, int padding, Theme.ResourcesProvider resourcesProvider) {
+        this(context,distance,padding,resourcesProvider,false);
+    }
+    private SharingLiveLocationCell(Context context, boolean distance, int padding, Theme.ResourcesProvider resourcesProvider,boolean loomLocal) {
         super(context);
+        this.loomLocal=loomLocal;
         this.resourcesProvider = resourcesProvider;
         this.padding = padding;
+        if(loomLocal){
+            loomPinView=new android.widget.ImageView(context);
+            Drawable pin=context.getDrawable(R.drawable.pin).mutate();
+            pin.setTint(Theme.getColor(Theme.key_location_sendLocationIcon,resourcesProvider));
+            placeCircleDrawable=Theme.createSimpleSelectorCircleDrawable(dp(42),Theme.getColor(Theme.key_location_placeLocationBackground,resourcesProvider),Theme.getColor(Theme.key_location_placeLocationBackground,resourcesProvider));
+            CombinedDrawable combined=new CombinedDrawable(placeCircleDrawable,pin);combined.setCustomSize(dp(42),dp(42));combined.setIconSize(dp(24),dp(24));
+            loomPinView.setBackgroundDrawable(combined);
+            addView(loomPinView,LayoutHelper.createFrame(42,42,Gravity.TOP|(LocaleController.isRTL?Gravity.RIGHT:Gravity.LEFT),LocaleController.isRTL?0:15,12,LocaleController.isRTL?15:0,0));
+            nameTextView=new SimpleTextView(context);nameTextView.setTextSize(16);nameTextView.setTypeface(AndroidUtilities.bold());
+            nameTextView.setGravity(LocaleController.isRTL?Gravity.RIGHT:Gravity.LEFT);
+            ThemeBind.textColor(nameTextView,Theme.key_windowBackgroundWhiteBlackText,resourcesProvider);
+            addView(nameTextView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,20,Gravity.TOP|(LocaleController.isRTL?Gravity.RIGHT:Gravity.LEFT),LocaleController.isRTL?16:73,12,LocaleController.isRTL?73:16,0));
+            distanceTextView=new TextView(context);distanceTextView.setSingleLine(true);distanceTextViewSingle=true;distanceTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP,14);
+            distanceTextView.setGravity(LocaleController.isRTL?Gravity.RIGHT:Gravity.LEFT);
+            ThemeBind.textColor(distanceTextView,Theme.key_windowBackgroundWhiteGrayText3,resourcesProvider);
+            addView(distanceTextView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT,Gravity.TOP|(LocaleController.isRTL?Gravity.RIGHT:Gravity.LEFT),LocaleController.isRTL?16:73,33,LocaleController.isRTL?73:16,0));
+            return;
+        }
 
         avatarImageView = new BackupImageView(context);
         avatarImageView.setRoundRadius(dp(21));
@@ -148,6 +176,10 @@ public class SharingLiveLocationCell extends FrameLayout implements Theme.Colora
         setWillNotDraw(false);
     }
 
+    public void setLoomPoint(String title,String detail) {
+        if(!loomLocal)throw new IllegalStateException("Local location detail required");
+        nameTextView.setText(title);distanceTextView.setText(detail);setContentDescription(title+", "+detail);
+    }
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(
@@ -165,7 +197,7 @@ public class SharingLiveLocationCell extends FrameLayout implements Theme.Colora
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        AndroidUtilities.runOnUIThread(invalidateRunnable);
+        if(!loomLocal)AndroidUtilities.runOnUIThread(invalidateRunnable);
     }
 
     public void setDialog(long dialogId, TLRPC.TL_channelLocation chatLocation) {
@@ -419,6 +451,7 @@ public class SharingLiveLocationCell extends FrameLayout implements Theme.Colora
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if(loomLocal)return;
         if (currentInfo == null && liveLocation == null) {
             return;
         }
