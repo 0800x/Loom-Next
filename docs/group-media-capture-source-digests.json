@@ -1,0 +1,40 @@
+{
+  "webrtc_source_commit": "45da21b2e48019b9b7c4ef158e73aad7cfb7793e",
+  "files": [
+    {
+      "local_evidence_name": "api_crypto_frame_crypto_transformer.cc",
+      "sha256": "9c071a88a74e3d0f6a9d672b9bce8ba75042e9058b187c3f335877176b745197",
+      "bytes": 43094
+    },
+    {
+      "local_evidence_name": "api_crypto_frame_crypto_transformer.h",
+      "sha256": "7a83b7151ef2caf7836bcb3caeb8ab6c6bd4953f9aacff84455357c902dc4a2f",
+      "bytes": 18137
+    },
+    {
+      "local_evidence_name": "audio_channel_send.cc",
+      "sha256": "17b492c5f887aa87312fceaeb812a7be1a6c845552db55c7a1cfd2a6844a01c7",
+      "bytes": 38822
+    },
+    {
+      "local_evidence_name": "modules_rtp_rtcp_source_rtp_sender_audio.cc",
+      "sha256": "38bd738b32d1c7bfb5ff2ade3ddaa6705afdf249e286ca7f073b4f3b4c5845e2",
+      "bytes": 12355
+    },
+    {
+      "local_evidence_name": "sdk_android_api_org_webrtc_FrameCryptor.java",
+      "sha256": "d1bae8ece51e6e143ebfdd41c9f72d442521aba5bbb0aeeb77cc496e15f1498c",
+      "bytes": 3418
+    },
+    {
+      "local_evidence_name": "sdk_android_src_java_org_webrtc_audio_WebRtcAudioRecord.java",
+      "sha256": "a91ced5728ffaf21b9ebe1b7b9e31e459260f7c34f57da34cd14d5323aabc98a",
+      "bytes": 49619
+    },
+    {
+      "local_evidence_name": "sdk_android_src_jni_pc_frame_cryptor.cc",
+      "sha256": "e8a1e9bfb361587be2dfaaf6ccf1496e551509e9d3cc48cf901f0cd7645250d3",
+      "bytes": 10871
+    }
+  ]
+}

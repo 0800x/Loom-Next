@@ -47,17 +47,23 @@ class RealConferenceMediaInstrumentedTest {
         override fun current()=live.get()
         override fun allowsRelay(url:String)=url==ConferenceNodeFixture.RELAY&&live.get()
     }
-    private class Tone {
+    private class Tone(private val scope:Scope) {
         val enabled=AtomicBoolean(false)
         val nativeCryptor=AtomicBoolean(false)
         val until=AtomicLong(0)
         val frames=AtomicInteger()
+        val recordlessCallbacks=AtomicInteger()
+        val unexpectedCapture=AtomicBoolean(false)
         private var position=0L
-        fun buffer()=JavaAudioDeviceModule.AudioBufferCallback{data,format,channels,rate,_,timestamp->
+        fun buffer()=JavaAudioDeviceModule.AudioBufferCallback{data,format,channels,rate,bytesRead,timestamp->
             // Always replace every byte, never forward microphone input.
             val b=data.duplicate().order(ByteOrder.LITTLE_ENDIAN);b.clear()
             while(b.hasRemaining())b.put(0)
-            if(enabled.get()&&nativeCryptor.get()&&System.nanoTime()<until.get()&&
+            // Exact pinned native recordless path reports original bytesRead=0.
+            // Positive bytes imply the capture-path assumption is false; never
+            // forward those bytes, permanently suppress synthetic publication.
+            if(bytesRead!=0)unexpectedCapture.set(true) else recordlessCallbacks.incrementAndGet()
+            if(!unexpectedCapture.get()&&scope.current()&&enabled.get()&&nativeCryptor.get()&&System.nanoTime()<until.get()&&
                 (format==AudioFormat.ENCODING_PCM_16BIT||format==AudioFormat.ENCODING_DEFAULT)&&channels in 1..2&&rate in 8000..48000){
                 b.clear()
                 while(b.remaining()>=2*channels){
@@ -92,7 +98,7 @@ class RealConferenceMediaInstrumentedTest {
 
     private class Sender(private val app:Context,private val fixture:ConferenceNodeFixture,
                          admission:NativeConferenceMedia.Admission,private val scope:Scope):AutoCloseable {
-        val tone=Tone()
+        val tone=Tone(scope)
         private val secrets=admission.consume(scope)
         private val provider=NativeConferenceMedia.rawProvider(secrets.key).also{secrets.key.fill(0)}
         private val adm=JavaAudioDeviceModule.builder(app).setAudioBufferCallback(tone.buffer()).createAudioDeviceModule().apply{
@@ -114,7 +120,10 @@ class RealConferenceMediaInstrumentedTest {
                         is RoomEvent.TrackE2EEStateEvent ->
                             if(event.track is LocalAudioTrack&&event.participant.identity?.value==room.localParticipant.identity?.value){
                                 if(event.state==E2EEState.OK)tone.nativeCryptor.set(true)
-                                else if(event.state!=E2EEState.NEW){tone.nativeCryptor.set(false);eventFailure.set(true)}
+                                else {
+                                    val hadOk=tone.nativeCryptor.getAndSet(false)
+                                    if(hadOk||event.state!=E2EEState.NEW){tone.enabled.set(false);eventFailure.set(true)}
+                                }
                             }
                         is RoomEvent.TrackSubscribed -> {event.track.enabled=false;eventFailure.set(true)}
                         is RoomEvent.Reconnecting,is RoomEvent.FailedToConnect -> eventFailure.set(true)
@@ -143,7 +152,7 @@ class RealConferenceMediaInstrumentedTest {
                 }
             }
         }
-        fun checkNoUnexpected(){assertFalse("unexpected synthetic sender media/error",eventFailure.get());assertFalse(room.localParticipant.isCameraEnabled)}
+        fun checkNoUnexpected(){assertFalse("unexpected synthetic sender media/error",eventFailure.get());assertFalse("hardware capture callback observed",tone.unexpectedCapture.get());assertFalse(room.localParticipant.isCameraEnabled)}
         fun renew(receipt:GroupConferenceApi.HeartbeatReceipt,participant:String){
             val p=receipt.call.participant(participant)
             if(p==null||p.presence!=GroupConferenceApi.Presence.CONNECTED||!p.microphone||receipt.call.phase!=GroupConferenceApi.Phase.ACTIVE){
@@ -248,7 +257,7 @@ class RealConferenceMediaInstrumentedTest {
                         delay(300)
                     }
                 }
-                assertTrue(sender.tone.frames.get()>0);assertTrue(detector.packets.get()>=3);assertTrue("Actual publisher selected TURN relay and DTLS",sender.actualRelayPair())
+                assertTrue(sender.tone.frames.get()>0);assertTrue("Actual recordless native callbacks",sender.tone.recordlessCallbacks.get()>0);assertFalse(sender.tone.unexpectedCapture.get());assertTrue(detector.packets.get()>=3);assertTrue("Actual publisher selected TURN relay and DTLS",sender.actualRelayPair())
                 assertFalse(receiver.snapshot.microphone);assertFalse(receiver.snapshot.camera);assertFalse(receiver.snapshot.audiblePlayout)
                 // No generated input after actual grant revocation. Original
                 // Node must remove member admission and reject its heartbeat.
@@ -259,7 +268,11 @@ class RealConferenceMediaInstrumentedTest {
                 assertThrows(Exception::class.java){fixture.member.heartbeatReceipt(fixture.call.id,memberId)}
                 ownerScope.live.set(false);receiver.stopAndDrain().get(25,TimeUnit.SECONDS)
                 assertTrue(receiver.snapshot.phase in setOf(NativeConferenceMedia.Phase.CLOSED,NativeConferenceMedia.Phase.FAILED))
-                sender.close();val after=detector.packets.get();delay(600);assertEquals(after,detector.packets.get())
+                sender.close();val after=detector.packets.get();val captureAfter=sender.tone.recordlessCallbacks.get();val generatedAfter=sender.tone.frames.get()
+                delay(600);assertEquals(after,detector.packets.get())
+                assertEquals("Recordless ADM callbacks after drain",captureAfter,sender.tone.recordlessCallbacks.get())
+                assertEquals("Generated PCM after drain",generatedAfter,sender.tone.frames.get())
+                assertFalse("Actual hardware capture callback observed",sender.tone.unexpectedCapture.get())
                 val marks=Bundle()
                 for(k in listOf("LoomConferenceActualSfu","LoomConferenceActualTurn","LoomConferenceMlsExporter","LoomConferenceGcmSyntheticPcm","LoomConferenceGrantRevoked","LoomConferenceDrain","LoomConferenceNoHardwareCapture"))marks.putString(k,"pass")
                 instrumentation.sendStatus(0,marks)
