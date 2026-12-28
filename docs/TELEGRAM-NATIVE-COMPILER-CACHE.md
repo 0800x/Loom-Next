@@ -1,0 +1,9 @@
+# Native compiler cache for the genuine Telegram CI
+
+The optional C/C++ `ccache` launcher is **only enabled by the actual Loom CI**. An unavailable installation falls back to the same uncached native build. No source, manifest, Java, native, DEX, signature, ARM64 payload, emulator, egress, visual or protocol acceptance gate is skipped.
+
+The exact cache identity includes the recursive pinned gitlink state, committed native source tree, build configuration, Android NDK and CMake binaries, ABI mode, runner OS/architecture and installed ccache version. Restore uses only that complete key, has no prefix fallback and verifies a dedicated exact marker before compiler use. On a miss, the owned disposable cache directory is recreated empty; on a hit with incompatible or missing marker, the build fails closed. Each invocation also uses compiler-file content hashing and preprocessor mode, with no sloppiness, hard links, cloning or remote storage. The cache's own config cannot override our runner-local exact configuration.
+
+The only persisted directory is `$RUNNER_TEMP/loom-native-compiler-cache` (2 GiB maximum). It contains compiler cache results and the exact marker, never signed APKs, keys, `.cxx`, Gradle state, source checkout or staging account data. It is saved immediately after actual source assembly/structural verification, not after a potentially unrelated emulator failure, so subsequent changes to unchanged native source may reuse compiled objects. Different ARM64/universal versus x86-only ABI configurations are separately namespaced. An ordinary build without the explicit property is unaffected.
+
+The local overlay passed shell syntax and workflow YAML parsing; actual hosted ccache availability, cache-hit rate and complete emulator acceptance require the first CI run. No speedup is claimed beforehand.

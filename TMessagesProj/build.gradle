@@ -177,6 +177,14 @@ android {
             cmake {
                 version '3.22.1'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                if (loomNative && project.findProperty('loomNativeCompilerCache') == 'true') {
+                    def cacheLauncher = new File('/usr/bin/ccache')
+                    if (!cacheLauncher.isFile() || !cacheLauncher.canExecute()) {
+                        throw new GradleException('Explicit Loom compiler cache launcher unavailable')
+                    }
+                    arguments "-DCMAKE_C_COMPILER_LAUNCHER=${cacheLauncher.absolutePath}",
+                              "-DCMAKE_CXX_COMPILER_LAUNCHER=${cacheLauncher.absolutePath}"
+                }
                 targets 'tmessages.49', 'twidget'
             }
         }

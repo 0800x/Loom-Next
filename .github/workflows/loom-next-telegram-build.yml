@@ -77,6 +77,37 @@ jobs:
         run: >-
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Prepare strict runner-local native compiler cache
+        id: native-cache
+        timeout-minutes: 5
+        shell: bash
+        run: bash scripts/prepare-telegram-compiler-cache.sh
+      - name: Restore exact native compiler object cache
+        id: restore-native-cache
+        if: steps.native-cache.outputs.enabled == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/loom-native-compiler-cache
+          key: ${{ steps.native-cache.outputs.key }}
+      - name: Validate cache identity before any compiler use
+        if: steps.native-cache.outputs.enabled == 'true'
+        shell: bash
+        env:
+          LOOM_CACHE_KEY: ${{ steps.native-cache.outputs.key }}
+          LOOM_CACHE_HIT: ${{ steps.restore-native-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          marker="$CCACHE_DIR/.loom-cache-key"
+          if [[ "$LOOM_CACHE_HIT" == true ]]; then
+            test -f "$marker" && test ! -L "$marker" && [[ "$(cat "$marker")" == "$LOOM_CACHE_KEY" && "$(wc -l < "$marker")" == 1 ]]
+          else
+            [[ ! -e "$marker" && "$CCACHE_DIR" == "$RUNNER_TEMP/loom-native-compiler-cache" && -d "$CCACHE_DIR" && ! -L "$CCACHE_DIR" ]]
+            # On an exact miss, reset only this dedicated disposable object cache.
+            # A partial restore without an exact identity can never feed the compiler.
+            rm -rf -- "$CCACHE_DIR"
+            mkdir -m 700 -- "$CCACHE_DIR"
+            printf '%s\n' "$LOOM_CACHE_KEY" > "$marker"
+          fi
       - name: Install the pinned original Loom Node
         run: npm ci --prefix .staging-upstream/services/loom_server
       - name: Test structural gate and prepare evidence
@@ -91,17 +122,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee telegram-evidence/telegram-manifest.log
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:processAfatDebugMainManifest --no-daemon --stacktrace | tee telegram-evidence/telegram-manifest.log
       - name: Compile actual upstream app, library and instrumentation Java
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee telegram-evidence/telegram-javac.log
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj:compileDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugJavaWithJavac :TMessagesProj_AppStandalone:compileAfatDebugAndroidTestJavaWithJavac --no-daemon --stacktrace | tee telegram-evidence/telegram-javac.log
       - name: Assemble actual upstream APK and verify structure
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew -PloomNative=true -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
           mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
           mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)
           [[ "${#apks[@]}" -eq 1 && "${#tests[@]}" -eq 1 ]]
@@ -122,6 +153,16 @@ jobs:
             --aapt "$tools/aapt" --baseline-buildvars "$baseline" \
             --version 0.0.1-alpha-telegram-preview --evidence telegram-evidence/structure.json
           (cd telegram-evidence && sha256sum telegram-preview.apk > SHA256SUMS && sha256sum telegram-e2e-test.apk > TEST-SHA256SUMS)
+      - name: Save exact compiler object cache after successful actual build
+        if: steps.native-cache.outputs.enabled == 'true' && steps.restore-native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/loom-native-compiler-cache
+          key: ${{ steps.native-cache.outputs.key }}
+      - name: Record actual native compiler cache statistics
+        if: steps.native-cache.outputs.enabled == 'true'
+        shell: bash
+        run: /usr/bin/ccache --show-stats > telegram-evidence/native-compiler-cache.txt
       - name: Prepare equivalent ARM64 APK with exact Gradle debug signer
         if: inputs.emulator_only == false
         shell: bash
@@ -136,7 +177,7 @@ jobs:
           "$tools/zipalign" -P 16 -f -v 4 "$temp/unaligned.apk" "$temp/aligned.apk" > telegram-evidence/arm64-zipalign.log
           # The verified app variant uses Android's *debug* signing configuration.
           # Reuse that exact runner key, never create or expose an official release key.
-          ./gradlew -PloomNative=true -PloomEmulatorOnly=false :TMessagesProj_AppStandalone:signingReport --no-daemon --console=plain > "$temp/signing-report.txt"
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly=false :TMessagesProj_AppStandalone:signingReport --no-daemon --console=plain > "$temp/signing-report.txt"
           # Resolve only the actual afatDebug signer before emulator startup
           # (which may change ANDROID_USER_HOME). Never guess/reuse a release key.
           debug_key="$(python3 scripts/resolve-debug-keystore.py "$temp/signing-report.txt" telegram-evidence/apk-signature.txt --expected-store "$LOOM_PREVIEW_DEBUG_KEYSTORE")"
