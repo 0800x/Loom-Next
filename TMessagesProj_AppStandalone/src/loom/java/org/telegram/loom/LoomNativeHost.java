@@ -1430,9 +1430,20 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                     boolean current=id.equals(audioPlayingConversation)&&m.id.equals(audioPlayingId);
                     audio=new ChatActivity.LoomAudioRow(m.attachment.durationMillis,peaks,music,playable,current?audioPlayingState:ChatActivity.LoomAudioState.STOPPED,current?audioPlayingProgress:0,music?musicPresentation(m.attachment):null);
                     attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,ChatActivity.LoomAttachmentKind.FILE,null);
-                }else attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
-                    ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,
-                    ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name()),m.attachment.preview,m.attachment.kind==LoomMessengerCoordinator.AttachmentKind.VIDEO?new ChatActivity.LoomVideoInfo(m.attachment.width,m.attachment.height,m.attachment.durationMillis,m.attachment.preview):null);
+                }else {
+                    ChatActivity.LoomAttachmentKind kind=ChatActivity.LoomAttachmentKind.valueOf(m.attachment.kind.name());
+                    // The coordinator's shared bitmap slot is media-kind specific.
+                    // Preserve strict native DTO contracts: only PHOTO may use the
+                    // generic preview; VIDEO carries an authenticated bounded cover
+                    // solely in its nested video metadata. Never pass a stale bitmap.
+                    Bitmap preview=ChatActivity.validLoomPhotoPreview(m.attachment.preview)?m.attachment.preview:null;
+                    ChatActivity.LoomVideoInfo video=kind==ChatActivity.LoomAttachmentKind.VIDEO?
+                            new ChatActivity.LoomVideoInfo(m.attachment.width,m.attachment.height,m.attachment.durationMillis,
+                                    m.attachment.width>0&&m.attachment.height>0&&m.attachment.durationMillis>0?preview:null):null;
+                    attachment=new ChatActivity.LoomAttachment(m.attachment.displayName,m.attachment.sizeBytes,
+                            ChatActivity.LoomAttachment.State.valueOf(m.attachment.state.name()),m.attachment.progressPercent,m.attachment.status,
+                            kind,kind==ChatActivity.LoomAttachmentKind.PHOTO?preview:null,video);
+                }
             }
             ChatActivity.LoomReplyRow reply=federatedTextOnly||m.reply==null?null:new ChatActivity.LoomReplyRow(m.reply.targetId,m.reply.sender,m.reply.preview);
             ChatActivity.LoomDeliveryState deliveryState=m.outgoing?ChatActivity.LoomDeliveryState.valueOf(m.status.name()):ChatActivity.LoomDeliveryState.NONE;

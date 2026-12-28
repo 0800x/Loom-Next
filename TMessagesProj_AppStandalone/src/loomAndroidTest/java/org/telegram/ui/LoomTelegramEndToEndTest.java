@@ -395,8 +395,14 @@ public class LoomTelegramEndToEndTest {
     }
     private static org.hamcrest.Matcher<View> authenticatedPhotoCell(String caption){
         return org.hamcrest.Matchers.allOf(withContentDescription(containsString(caption)),new org.hamcrest.TypeSafeMatcher<View>(){
-            @Override protected boolean matchesSafely(View view){return view instanceof ChatMessageCell&&((ChatMessageCell)view).hasLoomPhotoPreview();}
+            @Override protected boolean matchesSafely(View view){return view instanceof ChatMessageCell&&((ChatMessageCell)view).hasLoomPhotoPreview()&&!((ChatMessageCell)view).hasLoomVideoPreview();}
             @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual chat cell with bounded authenticated photo preview");}
+        });
+    }
+    private static org.hamcrest.Matcher<View> authenticatedVideoCoverCell(String caption){
+        return org.hamcrest.Matchers.allOf(withContentDescription(containsString(caption)),new org.hamcrest.TypeSafeMatcher<View>(){
+            @Override protected boolean matchesSafely(View view){return view instanceof ChatMessageCell&&((ChatMessageCell)view).hasLoomVideoPreview()&&!((ChatMessageCell)view).hasLoomPhotoPreview();}
+            @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual chat cell with video-only authenticated bounded cover after asynchronous render");}
         });
     }
     private static ChatApi.Event awaitPhoto(ChatApi api,ChatApi.Peer own,ChatApi.Peer sender,byte[] agreement,String address,String caption,DiscoveryVerifier.Verified n)throws Exception{
@@ -514,6 +520,11 @@ public class LoomTelegramEndToEndTest {
             try(MediaCipher.Sealed sealed=MediaCipher.encrypt(fixture)){byte[] ciphertext=sealed.ciphertext();try{FileAttachmentApi.Receipt receipt=media.upload(conversation,ciphertext,fixture.length);String wire=VerifiedFileAttachment.encodeVideo(incoming,"verified-video.mp4",receipt.url,n.authority,sealed,info.width,info.height,info.durationMillis);peerApi.send(peerApi.prepareText(conversation,own,nativePeer,wire,UUID.randomUUID().toString(),null));}finally{Arrays.fill(ciphertext,(byte)0);}}
             visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incoming)))).perform(click());
             actualVideoPlayAndPause(context,info.durationMillis,"incoming");
+            // Return from the real viewer to require the late authenticated cover
+            // projection in the actual native chat row (not a generic photo preview).
+            // Reopen that exact real row for explicit export; no fake cover injection.
+            visible(withContentDescription(org.telegram.messenger.R.string.AccDescrGoBack)).perform(click());
+            visible(authenticatedVideoCoverCell(incoming)).perform(click());
             exported=document(context,"loom-ci-export-video-"+UUID.randomUUID()+".mp4",new byte[0],"video/mp4");Intents.init();try{Intent result=new Intent().setData(exported).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));visible(withContentDescription(org.telegram.messenger.R.string.Save)).perform(click());awaitIntent(Intent.ACTION_CREATE_DOCUMENT);}finally{Intents.release();}
             visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incoming)),withContentDescription(containsString(context.getString(io.loom.next.session.core.R.string.loom_file_saved)))));byte[] written=readDocument(context,exported);try{assertArrayEquals(fixture,written);}finally{Arrays.fill(written,(byte)0);}
         }finally{if(selected!=null)context.getContentResolver().delete(selected,null,null);if(exported!=null)context.getContentResolver().delete(exported,null,null);Arrays.fill(fixture,(byte)0);}
