@@ -13,9 +13,13 @@ import static io.loom.next.auth.DirectWire.*;
  * exclude revoked/superseded devices. Never pass an untrusted reply's own identity as proof. */
 public final class VerifiedDevice {
     public final String identityId,deviceId,signingPublicKey,agreementPublicKey,fingerprint;
-    private VerifiedDevice(String id,String dev,String sign,String agreement,String fingerprint) {
-        identityId=id;deviceId=dev;signingPublicKey=sign;agreementPublicKey=agreement;this.fingerprint=fingerprint;
+    private final String verifiedBundleJson;
+    private VerifiedDevice(String id,String dev,String sign,String agreement,String fingerprint,String verifiedBundleJson) {
+        identityId=id;deviceId=dev;signingPublicKey=sign;agreementPublicKey=agreement;this.fingerprint=fingerprint;this.verifiedBundleJson=verifiedBundleJson;
     }
+    /** Already verified signed public fields, for encrypted recipient candidate
+     * device custody only; restore must call verify against the exact pinned root. */
+    public String signedBundleForCustody(){return verifiedBundleJson;}
     public static VerifiedDevice verify(JSONObject rawBundle,String expectedIdentityId,String identityPublicKey) {
         if(rawBundle==null || !Integer.valueOf(1).equals(rawBundle.opt("bundleVersion"))) throw fail("Unsupported device bundle");
         String identity=field(rawBundle,"identityId",512);
@@ -43,6 +47,11 @@ public final class VerifiedDevice {
         String fp=field(rawBundle,"fingerprint",128);
         if(!fp.equals(fingerprint(canonical)) || !DirectWire.verify(canonical,field(rawBundle,"deviceSignature",128),sign) ||
                 !DirectWire.verify(canonical,field(rawBundle,"identitySignature",128),identityPublicKey)) throw fail("Invalid device bundle signatures or fingerprint");
-        return new VerifiedDevice(identity,device,sign,agreement,fp);
+        // Persist only the exact dual-signed public bundle fields; never an arbitrary
+        // directory response or server metadata. Re-verify both signatures on restore.
+        String signed="{\"bundleVersion\":1,\"identityId\":"+q(identity)+",\"deviceId\":"+q(device)+",\"deviceName\":"+q(name)+
+            ",\"signingPublicKey\":"+q(sign)+",\"agreementPublicKey\":"+q(agreement)+",\"createdAt\":"+q(created)+",\"capabilities\":"+capabilities+
+            ",\"fingerprint\":"+q(fp)+",\"deviceSignature\":"+q(field(rawBundle,"deviceSignature",128))+",\"identitySignature\":"+q(field(rawBundle,"identitySignature",128))+"}";
+        return new VerifiedDevice(identity,device,sign,agreement,fp,signed);
     }
 }

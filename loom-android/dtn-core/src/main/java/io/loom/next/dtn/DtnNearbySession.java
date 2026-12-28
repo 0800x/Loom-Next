@@ -45,13 +45,19 @@ public final class DtnNearbySession implements AutoCloseable {
     private String outgoingTransmission,outgoingPacket,incomingTransmission,incomingPacket;
     private enum Duplex { FIRST_SEND, FIRST_RECEIVE, SECOND_SEND, SECOND_RECEIVE, DONE }
     private Duplex duplex;
+    private byte[] outstandingProbeNonce;
     private DtnWire.Transfer prefetched;private byte[] prefetchedWireDigest;private long prefetchedSequence;
     private static final byte[] TURN={0x43,0x4e,0x44,0x58,1},PROBE={0x43,0x4e,0x52,0x50,1},PROBE_ACK={0x43,0x4e,0x52,0x41,1};
-    public enum IncomingKind { TRANSFER, TURN, PROBE_REJECTED }
+    public enum IncomingKind { TRANSFER, TURN, PROBE_REJECTED, PROBE_CANDIDATE_ACCEPTED }
+    /** Optional application worker callback; must return true only for the exact
+     * sealed packet after verified local recipient candidate commit. This is
+     * advisory, never an authenticated delivery receipt or custody grant. */
+    public interface RecipientCandidateAcceptor { boolean accept(byte[] exactOuter)throws Exception; }
     public static final class Incoming {
         public final IncomingKind kind;public final int turnBudget;public final String packetId;private final byte[] reply;
         private Incoming(IncomingKind kind,int budget,String packet,byte[] reply){this.kind=kind;turnBudget=budget;packetId=packet;this.reply=reply;}
         public byte[] protectedProbeRejection(){if(kind!=IncomingKind.PROBE_REJECTED)throw bad("not probe rejection");return reply.clone();}
+        public byte[] protectedProbeResponse(){if(kind!=IncomingKind.PROBE_REJECTED&&kind!=IncomingKind.PROBE_CANDIDATE_ACCEPTED)throw bad("not probe response");return reply.clone();}
     }
     private DtnNearbySession(byte[] key,String sessionId,Hello remote,SecureRandom random){
         this.key=key;this.sessionId=sessionId;this.remoteCanCarry=remote.canCarry;this.random=random;
@@ -147,9 +153,10 @@ public final class DtnNearbySession implements AutoCloseable {
     }
     /** Authenticate a single received frame ONCE. A transfer is staged only
      * in this session until custody calls receiveTransfer on the exact bytes.
-     * Recipient probes get exact original negative correlation reply; their
-     * payload is NEVER parsed, returned or persisted. */
-    public synchronized Incoming receiveDuplex(byte[] sealed){
+     * Without explicit verified recipient candidate intake, probe payload is
+     * NEVER parsed, returned or persisted and the original negative reply is emitted. */
+    public synchronized Incoming receiveDuplex(byte[] sealed){return receiveDuplex(sealed,null);}
+    public synchronized Incoming receiveDuplex(byte[] sealed,RecipientCandidateAcceptor acceptor){
         idle();if(duplex==null)throw bad("duplex not enabled");receiving();DecodedClear d=openClear(sealed);
         try{
             if(prefix(d.clear,TURN)){
@@ -160,8 +167,13 @@ public final class DtnNearbySession implements AutoCloseable {
             }
             if(prefix(d.clear,PROBE)){
                 if(d.clear.length<=21)throw bad("recipient probe length");
-                byte[] negative=Arrays.copyOf(PROBE_ACK,22);System.arraycopy(d.clear,5,negative,5,16);negative[21]=0;
-                highestReceived=d.sequence;return new Incoming(IncomingKind.PROBE_REJECTED,0,null,seal(negative));
+                byte[] reply=Arrays.copyOf(PROBE_ACK,22);System.arraycopy(d.clear,5,reply,5,16);
+                // Consume sequence before invoking application code. Even an exception
+                // cannot replay this authenticated request in the same session.
+                highestReceived=d.sequence;boolean accepted=false;
+                if(acceptor!=null){byte[] outer=Arrays.copyOfRange(d.clear,21,d.clear.length);
+                    try{accepted=acceptor.accept(outer);}catch(Exception unavailable){accepted=false;}finally{Arrays.fill(outer,(byte)0);}}
+                requireOpen();reply[21]=(byte)(accepted?1:0);return new Incoming(accepted?IncomingKind.PROBE_CANDIDATE_ACCEPTED:IncomingKind.PROBE_REJECTED,0,null,seal(reply));
             }
             DtnWire.PeerFrame frame=DtnWire.decodeFrame(d.clear);if(!(frame instanceof DtnWire.Transfer))throw bad("expected opaque transfer or turn");
             prefetched=(DtnWire.Transfer)frame;prefetchedWireDigest=sha256(sealed);prefetchedSequence=d.sequence;
@@ -169,6 +181,24 @@ public final class DtnNearbySession implements AutoCloseable {
         }catch(RuntimeException failure){close();throw failure;}finally{Arrays.fill(d.clear,(byte)0);}
     }
     private static boolean prefix(byte[] value,byte[] prefix){if(value.length<prefix.length)return false;for(int i=0;i<prefix.length;i++)if(value[i]!=prefix[i])return false;return true;}
+    /** Exact original CNRP recipient-only probe. No Prepared custody reservation
+     * or copy grant; a caller must retain every copy regardless of response. */
+    public synchronized byte[] sendRecipientProbe(byte[] exactOuter){
+        idle();if(duplex==null)throw bad("duplex not enabled");sending();
+        if(exactOuter==null||exactOuter.length<1||exactOuter.length>DtnWire.MAX_LINK_CLEAR_BYTES-21)throw bad("recipient probe size");
+        DtnWire.decodeOuter(exactOuter);byte[] nonce=randomBytes(random,16),clear=join(PROBE,nonce,exactOuter);
+        try{byte[] wire=seal(clear);outstandingProbeNonce=nonce;nonce=null;return wire;}
+        finally{Arrays.fill(clear,(byte)0);if(nonce!=null)Arrays.fill(nonce,(byte)0);}
+    }
+    /** Boolean is remote advisory acceptance only. Never reduce local copies,
+     * synthesize an outgoing receipt, or promote peer authorization from it. */
+    public synchronized boolean receiveRecipientProbeReply(byte[] sealed){
+        requireOpen();sending();if(outstandingProbeNonce==null||outgoingTransmission!=null||incomingTransmission!=null)throw bad("unexpected recipient probe response");
+        DecodedClear d=null;try{
+            d=openClear(sealed);if(d.clear.length!=22||!prefix(d.clear,PROBE_ACK)||(d.clear[21]&255)>1||!MessageDigest.isEqual(outstandingProbeNonce,Arrays.copyOfRange(d.clear,5,21)))throw bad("recipient probe correlation");
+            highestReceived=d.sequence;boolean accepted=d.clear[21]==1;Arrays.fill(outstandingProbeNonce,(byte)0);outstandingProbeNonce=null;return accepted;
+        }catch(RuntimeException invalid){close();throw invalid;}finally{if(d!=null)Arrays.fill(d.clear,(byte)0);}
+    }
     /** Sender may only emit a real opaque prepared transfer. Caller custody
      * must compare exact prepared bytes before allowing this. */
     public synchronized byte[] sendTransfer(DtnWire.Transfer t){
@@ -196,7 +226,7 @@ public final class DtnNearbySession implements AutoCloseable {
         requireOpen();receiving();if(incomingTransmission==null||outgoingTransmission!=null||!incomingTransmission.equals(a.transmissionId)||!incomingPacket.equals(a.packetId))throw bad("custody ACK binding");
         byte[] result=seal(DtnWire.encodeFrame(a));incomingTransmission=null;incomingPacket=null;return result;
     }
-    private void idle(){requireOpen();if(outgoingTransmission!=null||incomingTransmission!=null||prefetched!=null)throw bad("exchange in flight");}
+    private void idle(){requireOpen();if(outgoingTransmission!=null||incomingTransmission!=null||prefetched!=null||outstandingProbeNonce!=null)throw bad("exchange in flight");}
     private void requireOpen(){if(key==null)throw bad("link closed");}
     private byte[] seal(byte[] clear){
         requireOpen();if(clear.length<1||clear.length>DtnWire.MAX_LINK_CLEAR_BYTES||((long)clear.length+30)/3*4+128>MAX_PROTECTED_BYTES||sendSequence>=MAX_EXCHANGES||sentNonces.size()>=MAX_EXCHANGES)throw bad("link send bound");
@@ -228,7 +258,7 @@ public final class DtnNearbySession implements AutoCloseable {
         finally{Arrays.fill(nonce,(byte)0);Arrays.fill(box,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);}
     }
     private byte[] aad(long seq){return utf8(LINK+"\n"+sessionId+"\n"+seq);}
-    @Override public synchronized void close(){if(key!=null){Arrays.fill(key,(byte)0);key=null;}sentNonces.clear();outgoingTransmission=null;outgoingPacket=null;incomingTransmission=null;incomingPacket=null;prefetched=null;if(prefetchedWireDigest!=null){Arrays.fill(prefetchedWireDigest,(byte)0);prefetchedWireDigest=null;}duplex=null;}
+    @Override public synchronized void close(){if(key!=null){Arrays.fill(key,(byte)0);key=null;}sentNonces.clear();if(outstandingProbeNonce!=null){Arrays.fill(outstandingProbeNonce,(byte)0);outstandingProbeNonce=null;}outgoingTransmission=null;outgoingPacket=null;incomingTransmission=null;incomingPacket=null;prefetched=null;if(prefetchedWireDigest!=null){Arrays.fill(prefetchedWireDigest,(byte)0);prefetchedWireDigest=null;}duplex=null;}
     private static byte[] utf8(String s){return s.getBytes(StandardCharsets.UTF_8);}
     private static byte[] sha256(byte[] b){try{return MessageDigest.getInstance("SHA-256").digest(b);}catch(Exception e){throw new AssertionError(e);}}
     private static byte[] randomBytes(SecureRandom r,int size){byte[] b=new byte[size];r.nextBytes(b);return b;}

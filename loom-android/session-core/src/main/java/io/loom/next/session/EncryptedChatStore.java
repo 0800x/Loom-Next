@@ -57,6 +57,10 @@ final class EncryptedChatStore {
         }
     }
     private void requireUsable(){if(poisoned)throw new IllegalStateException("Chat vault write uncertain; reopen before continuing");}
+    /** Exact worker custody scope; no additional writer or credential exposure. */
+    void requireRecipientCandidateScope(AccountApi.Session scope)throws JSONException{
+        requireUsable();if(scope==null||!scope.nodeId.equals(root.getString("node"))||!scope.accountId.equals(root.getString("account"))||!scope.identityId.equals(root.getString("identity"))||!scope.deviceId.equals(root.getString("device"))||!scope.address.equals(ownAddress))throw new SecurityException("Recipient candidate scope changed");
+    }
     private JSONObject copy()throws JSONException{requireUsable();return new JSONObject(root.toString());}
     private void commit(JSONObject next)throws IOException,GeneralSecurityException{
         byte[] bytes=next.toString().getBytes(StandardCharsets.UTF_8);

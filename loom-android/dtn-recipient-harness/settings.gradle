@@ -1,0 +1,5 @@
+pluginManagement { repositories { google(); gradlePluginPortal(); mavenCentral() }; plugins { id 'com.android.library' version '9.5.2' } }
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+rootProject.name='LoomDtnRecipientEngineering'
+include ':node-transport', ':node-identity', ':device-auth', ':session-core', ':dtn-core', ':dtn-legacy', ':dtn-recipient'
+for (String m : ['node-transport','node-identity','device-auth','session-core','dtn-core','dtn-legacy','dtn-recipient']) { project(":"+m).projectDir=file('../'+m) }
