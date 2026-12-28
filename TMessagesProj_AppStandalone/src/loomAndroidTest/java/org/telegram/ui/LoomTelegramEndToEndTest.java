@@ -546,6 +546,14 @@ public class LoomTelegramEndToEndTest {
                 visible(org.hamcrest.Matchers.allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 fragment(app,ContactsActivity.class);
                 app.onActivity(a->assertTrue(hasAdapter(a.frameLayout,org.telegram.ui.Adapters.ContactsAdapter.class)));
+                app.onActivity(a->{
+                    final android.content.Context localeContext=org.telegram.messenger.ApplicationLoader.applicationContext;
+                    assertEquals(localeContext.getString(org.telegram.messenger.R.string.LoomContactSearchHint),org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.LoomContactSearchHint));
+                    final String lookupTemplate=localeContext.getString(org.telegram.messenger.R.string.LoomContactLookupTitle);
+                    final java.util.Locale locale=org.telegram.messenger.LocaleController.getInstance().getCurrentLocale();
+                    assertNotNull(locale);
+                    assertEquals(String.format(locale,lookupTemplate,remote.address),org.telegram.messenger.LocaleController.formatString(org.telegram.messenger.R.string.LoomContactLookupTitle,remote.address));
+                });
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());
                 fill(org.telegram.messenger.R.string.LoomContactSearchHint,remote.address);
                 visible(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Cells.TextCell.class),withContentDescription(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(org.telegram.messenger.R.string.LoomContactLookupTitle,remote.address)))).perform(click());

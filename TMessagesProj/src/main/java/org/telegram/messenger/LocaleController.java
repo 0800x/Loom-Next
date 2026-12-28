@@ -4839,7 +4839,21 @@ public class LocaleController {
             return value;
         }
 
-        return localizationInternal.getByResName(fallback);
+        value = localizationInternal.getByResName(fallback);
+        if (value != null) {
+            return value;
+        }
+        // Loom adds real localized Android XML resources that are not in the
+        // upstream packed localization table. Keep existing table priority,
+        // then resolve the exact requested resource in the active app locale.
+        if (BuildConfig.LOOM_NATIVE && stringRes != 0 && context != null) {
+            try {
+                return context.getString(stringRes);
+            } catch (android.content.res.Resources.NotFoundException ignored) {
+                // Preserve upstream missing-string behavior for an invalid ID.
+            }
+        }
+        return null;
     }
 
 
