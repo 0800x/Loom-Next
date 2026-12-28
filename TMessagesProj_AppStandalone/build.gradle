@@ -121,6 +121,16 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel = 'FULL'
         }
+        release {
+            if (loomNative) {
+                debuggable false
+                jniDebuggable false
+                signingConfig = null
+                minifyEnabled false
+                shrinkResources false
+                multiDexEnabled true
+            }
+        }
         standalone {
             matchingFallbacks = ['release']
             debuggable false
@@ -196,7 +206,7 @@ android {
 }
 
 // A generic assemble/build cannot accidentally materialize a release candidate.
-if (loomCallsCandidate || loomAppLockCandidate) {
+if (loomGroupsCandidate || loomCallsCandidate || loomAppLockCandidate || loomEmulatorOnly) {
     androidComponents {
         beforeVariants(selector().all()) { variantBuilder ->
             if (variantBuilder.buildType != 'debug') variantBuilder.enable = false
@@ -273,6 +283,73 @@ if (loomNative) {
             out.parentFile.mkdirs()
             out.setText(lines.join('\n') + '\n', 'UTF-8')
             logger.lifecycle("Verified opaque GSA absent from actual genuine runtime configuration; ${rows.size()} input artifact entries")
+        }
+    }
+}
+
+// Official-release resolved input inventory. Separate from debug proof; this
+// does NOT attest distribution/license closure and is never a signing grant.
+if (loomNative && !loomGroupsCandidate && !loomCallsCandidate && !loomAppLockCandidate && !loomEmulatorOnly) {
+    tasks.register('verifyLoomOfficialReleaseRuntimeDependencies') {
+        dependsOn 'assembleAfatRelease'
+        doLast {
+            def runtime = project.configurations.getByName('afatReleaseRuntimeClasspath')
+            def artifacts = runtime.incoming.artifacts.artifacts
+            def result = runtime.incoming.resolutionResult
+            def shaFile = { File f ->
+                def hash = java.security.MessageDigest.getInstance('SHA-256')
+                f.withInputStream { input ->
+                    byte[] buffer = new byte[65536]
+                    int n
+                    while ((n = input.read(buffer)) != -1) if (n > 0) hash.update(buffer, 0, n)
+                }
+                hash.digest().encodeHex().toString()
+            }
+            def componentId = { id ->
+                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier)
+                    return "${id.group}:${id.module}:${id.version}".toString()
+                if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier)
+                    return "project:${id.projectPath}".toString()
+                return 'local-artifact'
+            }
+            def describe = { File file ->
+                if (!file.exists() || java.nio.file.Files.isSymbolicLink(file.toPath()))
+                    throw new GradleException('Missing or symlinked release runtime artifact')
+                if (file.isFile()) return [name: file.name, type: 'file', bytes: file.length(), sha256: shaFile(file)]
+                if (!file.isDirectory()) throw new GradleException('Unexpected release runtime artifact type')
+                def entries = []
+                java.nio.file.Files.walk(file.toPath()).withCloseable { paths ->
+                    paths.forEach { path ->
+                        if (java.nio.file.Files.isSymbolicLink(path)) throw new GradleException('Symlink in runtime artifact directory')
+                        if (java.nio.file.Files.isRegularFile(path)) {
+                            File child = path.toFile()
+                            entries.add([path: file.toPath().relativize(path).toString().replace('\\','/'), bytes: child.length(), sha256: shaFile(child)])
+                        }
+                    }
+                }
+                entries.sort { it.path }
+                def serialized = groovy.json.JsonOutput.toJson(entries)
+                def digest = java.security.MessageDigest.getInstance('SHA-256').digest(serialized.getBytes('UTF-8')).encodeHex().toString()
+                [name: file.name, type: 'directory-manifest', sha256: digest, entries: entries]
+            }
+            def components = result.allComponents.collect { componentId(it.id) }.unique().sort()
+            def forbidden = components.findAll { it in ['project::group-session','project::rtc-direct','project::mls-native','project::group-media'] || it.startsWith('io.github.webrtc-sdk:android-prefixed:') || it.startsWith('io.livekit:') }
+            if (!forbidden.isEmpty()) throw new GradleException('Isolated group/call media in official direct-only runtime')
+            def edges = result.allDependencies.collect { dep ->
+                if (!(dep instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult)) throw new GradleException('Unresolved release runtime dependency')
+                [from: componentId(dep.from.id), to: componentId(dep.selected.id), requested: dep.requested.displayName]
+            }.sort { groovy.json.JsonOutput.toJson(it) }
+            def rows = artifacts.collect { artifact ->
+                [component: componentId(artifact.id.componentIdentifier), artifact: describe(artifact.file)]
+            }.sort { groovy.json.JsonOutput.toJson(it) }
+            def files = runtime.files.collect { describe(it) }.sort { groovy.json.JsonOutput.toJson(it) }
+            if (rows.isEmpty() || files.isEmpty() || components.isEmpty() || files.any { it.name.toLowerCase(java.util.Locale.ROOT).contains('gsaverification') })
+                throw new GradleException('Invalid or opaque GSA release runtime dependency inventory')
+            def record = [configuration: 'afatReleaseRuntimeClasspath', components: components, edges: edges, artifacts: rows, runtimeFiles: files, attributionClosureVerified: false]
+            def out = project.layout.buildDirectory.file('reports/loom-official-release-runtime.json').get().asFile
+            out.parentFile.mkdirs()
+            out.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(record)) + '\n', 'UTF-8')
+            logger.lifecycle("Inventoried ${rows.size()} actual release runtime artifacts; no attribution closure claim")
         }
     }
 }

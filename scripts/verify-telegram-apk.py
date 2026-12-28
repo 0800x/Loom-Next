@@ -98,6 +98,7 @@ def main():
     parser.add_argument("--launcher",default="org.telegram.ui.LaunchActivity")
     parser.add_argument("--application",default="org.telegram.messenger.LoomApplicationLoader")
     parser.add_argument("--version",required=True)
+    parser.add_argument("--official-release",action="store_true",help="Only exact non-debug official alpha; preview default unchanged")
     parser.add_argument("--evidence",required=True)
     args=parser.parse_args()
     manifest=ET.fromstring(tool(args.apkanalyzer,"manifest","print",args.apk))
@@ -109,7 +110,15 @@ def main():
     require(attr(app,"allowBackup")=="false" and not attr(app,"backupAgent"),"Backup must be explicitly disabled")
     require(attr(app,"usesCleartextTraffic")=="false","Cleartext must be explicitly disabled")
     require(attr(app,"sharedUserId") is None and attr(manifest,"sharedUserId") is None,"Shared UID forbidden")
-    require(attr(app,"debuggable")=="true","Expected distinct preview debug APK")
+    if args.official_release:
+        require(args.package=="io.loom.next" and args.version=="0.0.1-alpha","Wrong official package/version")
+        require(attr(manifest,"versionCode") in ("39","0x27"),"Wrong official afat versionCode")
+        require(attr(app,"debuggable") in (None,"false"),"Official APK must not be debuggable")
+        require(attr(app,"testOnly") in (None,"false"),"Official APK must not be test-only")
+        require(not app.findall("profileable"),"Official APK must not be profileable")
+        require(attr(app,"restoreAnyVersion") in (None,"false"),"Official APK must not restore arbitrary versions")
+    else:
+        require(attr(app,"debuggable")=="true","Expected distinct preview debug APK")
     require(attr(app,"networkSecurityConfig") is None,"Preview must not override platform trust (test trust stays in instrumentation)")
     permission_names=[attr(x,"name") for x in manifest if x.tag.startswith("uses-permission")]
     require("android.permission.INTERNET" in permission_names,"Loom Node requires INTERNET")
@@ -186,7 +195,7 @@ def main():
     missing=REQUIRED_CLASSES-found_classes
     require(not missing,"Missing actual upstream classes: "+", ".join(sorted(missing)))
     evidence={"apk":os.path.basename(args.apk),"package":args.package,"launcher":args.launcher,"application":args.application,
-        "version":args.version,"classes":sorted(REQUIRED_CLASSES),"permissions":sorted(permission_names),"exported":exported,
+        "version":args.version,"officialRelease":args.official_release,"classes":sorted(REQUIRED_CLASSES),"permissions":sorted(permission_names),"exported":exported,
         "allowBackup":False,"usesCleartextTraffic":False,"knownOriginalCredentialsAbsent":True,"firebaseCredentialResourcesAbsent":True,
         "note":"Structural only. Runtime launcher, actual fragment use and egress must pass independent gates."}
     with open(args.evidence,"w",encoding="utf-8") as file:json.dump(evidence,file,indent=2)

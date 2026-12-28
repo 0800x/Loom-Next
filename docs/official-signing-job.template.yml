@@ -1,0 +1,83 @@
+# DESIGN ONLY. Not in .github/workflows. Do not copy/activate until the independent
+# actual build/runtime/closure jobs and access-restricted custody exist.
+# This intentionally has no executable workflow trigger and an unconditional false guard.
+official-sign:
+  if: ${{ false }}
+  needs: [official-build, official-runtime, official-closure, approved-private-custody]
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+  environment: loom-next-release-signing
+  permissions:
+    contents: read
+  steps:
+    # No checkout or execution of downloaded scripts. A reviewed private
+    # transfer step must provide unsigned.apk + payload manifest and verify
+    # same-run/attempt, SHA, and independently attested real runtime/closure.
+    # No public artifact download is configured or permitted now.
+    - name: Deliberately refuse until exact private custody gate is implemented
+      run: exit 1
+    - name: Example later isolated signing operation (never reached)
+      shell: bash
+      env:
+        KEYSTORE_B64: ${{ secrets.LOOM_ANDROID_KEYSTORE_B64 }}
+        KS_PASSWORD: ${{ secrets.LOOM_ANDROID_KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.LOOM_ANDROID_KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.LOOM_ANDROID_KEY_PASSWORD }}
+        EXPECTED_CERT: ${{ vars.LOOM_ANDROID_CERT_SHA256 }}
+        EXACT_SHA: ${{ needs.official-build.outputs.sha }}
+        EXPECTED_UNSIGNED_SHA256: ${{ needs.official-build.outputs.unsigned_sha256 }}
+        EXPECTED_ENTRIES_SHA256: ${{ needs.official-build.outputs.entries_sha256 }}
+        EXPECTED_RUNTIME_GRAPH_SHA256: ${{ needs.official-build.outputs.runtime_graph_sha256 }}
+        RUNTIME_ATTESTED_SHA: ${{ needs.official-runtime.outputs.sha }}
+        RUNTIME_ATTESTED_APK: ${{ needs.official-runtime.outputs.unsigned_sha256 }}
+        RUNTIME_ATTESTED_ENTRIES: ${{ needs.official-runtime.outputs.entries_sha256 }}
+        CLOSURE_ATTESTED_SHA: ${{ needs.official-closure.outputs.sha }}
+        CLOSURE_ATTESTED_APK: ${{ needs.official-closure.outputs.unsigned_sha256 }}
+        CLOSURE_ATTESTED_ENTRIES: ${{ needs.official-closure.outputs.entries_sha256 }}
+        CLOSURE_ATTESTED_GRAPH: ${{ needs.official-closure.outputs.runtime_graph_sha256 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        [[ "$EXACT_SHA" == "$GITHUB_SHA" && "$EXACT_SHA" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$EXACT_SHA" == "$RUNTIME_ATTESTED_SHA" && "$EXACT_SHA" == "$CLOSURE_ATTESTED_SHA" ]]
+        for digest in "$EXPECTED_UNSIGNED_SHA256" "$EXPECTED_ENTRIES_SHA256" "$EXPECTED_RUNTIME_GRAPH_SHA256"; do
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        done
+        [[ "$EXPECTED_UNSIGNED_SHA256" == "$RUNTIME_ATTESTED_APK" && "$EXPECTED_UNSIGNED_SHA256" == "$CLOSURE_ATTESTED_APK" ]]
+        [[ "$EXPECTED_ENTRIES_SHA256" == "$RUNTIME_ATTESTED_ENTRIES" && "$EXPECTED_ENTRIES_SHA256" == "$CLOSURE_ATTESTED_ENTRIES" ]]
+        [[ "$EXPECTED_RUNTIME_GRAPH_SHA256" == "$CLOSURE_ATTESTED_GRAPH" ]]
+        printf '%s  %s\n' "$EXPECTED_UNSIGNED_SHA256" unsigned.apk "$EXPECTED_ENTRIES_SHA256" unsigned-entries.json "$EXPECTED_RUNTIME_GRAPH_SHA256" runtime-graph.json | sha256sum --strict -c -
+        : "${KEYSTORE_B64:?Missing dedicated key}"
+        : "${KS_PASSWORD:?Missing password}"
+        : "${KEY_ALIAS:?Missing alias}"
+        : "${KEY_PASSWORD:?Missing key password}"
+        expected="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+        [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+        temp="$(mktemp -d "$RUNNER_TEMP/loom-sign.XXXXXXXX")"
+        trap 'rm -rf -- "$temp"; unset KEYSTORE_B64 KS_PASSWORD KEY_PASSWORD KEY_ALIAS' EXIT
+        printf '%s' "$KEYSTORE_B64" | base64 --decode > "$temp/key"
+        unset KEYSTORE_B64
+        tools="$ANDROID_HOME/build-tools/36.0.0"
+        "$tools/zipalign" -P 16 -f 4 unsigned.apk "$temp/aligned.apk"
+        "$tools/apksigner" sign --ks "$temp/key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASSWORD --key-pass env:KEY_PASSWORD --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out "$temp/signed.apk" "$temp/aligned.apk"
+        "$tools/apksigner" verify --verbose --print-certs "$temp/signed.apk" > "$temp/signature.txt"
+        grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$temp/signature.txt"
+        grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$temp/signature.txt"
+        grep -Fx "Signer #1 certificate SHA-256 digest: $expected" "$temp/signature.txt"
+        [[ "$(grep -c 'certificate SHA-256 digest:' "$temp/signature.txt")" == 1 ]]
+        "$tools/zipalign" -c -P 16 4 "$temp/signed.apk"
+        "$tools/aapt" dump badging "$temp/signed.apk" | grep -F "package: name='io.loom.next' versionCode='39' versionName='0.0.1-alpha'"
+        python3 - "$temp/signed.apk" <<'PY'
+        import hashlib,json,sys,zipfile
+        evidence=json.load(open("unsigned-entries.json"))
+        expected=evidence["entrySha256"]
+        with zipfile.ZipFile(sys.argv[1]) as z:
+            names=z.namelist()
+            assert len(names)==len(set(names))
+            # v1 signing disabled: no payload entry additions/removals allowed.
+            actual={n:hashlib.sha256(z.read(n)).hexdigest() for n in names if not n.endswith("/")}
+            assert actual==expected
+            assert {n.split("/")[1] for n in actual if n.startswith("lib/") and n.endswith(".so")}=={"arm64-v8a","x86_64"}
+        PY
+        sha256sum "$temp/signed.apk"
+        # Deliberately no artifact, publication, key upload or release output.
