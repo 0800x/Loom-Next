@@ -6312,7 +6312,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (BuildConfig.LOOM_NATIVE) return;
+        if (BuildConfig.LOOM_NATIVE) {if (loomHost != null) loomHost.inboxIntent(intent);return;}
         // a fold / unfold in the background may already have switched isTablet() (the application gets the new
         // configuration first) while this activity's layouts are still the old ones: switch them before opening anything
         invalidateTabletMode();
@@ -6322,7 +6322,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     public void onNewIntent(Intent intent, Browser.Progress progress) {
         super.onNewIntent(intent);
-        if (BuildConfig.LOOM_NATIVE) return;
+        if (BuildConfig.LOOM_NATIVE) {if (loomHost != null) loomHost.inboxIntent(intent);return;}
         invalidateTabletMode();
         checkLayout();
         handleIntent(intent, true, false, false, progress, true, false);

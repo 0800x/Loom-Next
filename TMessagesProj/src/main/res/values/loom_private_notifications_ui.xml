@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomPrivateNotifications">Private notifications</string>
+    <string name="LoomPrivateNotificationsExplanation">Only new direct messages received while Loom is open can create a generic notification. Sender names and message contents are never included. No push or background delivery is enabled. Device lock can suspend notifications.</string>
+    <string name="LoomNotificationPending">Updating…</string>
+    <string name="LoomNotificationEffective">Enabled while Loom is open</string>
+    <string name="LoomNotificationSuspended">Opted in, currently unavailable</string>
+    <string name="LoomNotificationDisabled">Off</string>
+    <string name="LoomNotificationOpenSystemSettings">Android notification settings</string>
+</resources>

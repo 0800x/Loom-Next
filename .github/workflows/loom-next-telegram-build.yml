@@ -32,7 +32,8 @@ jobs:
       LOOM_CONTROLS_GATE: ${{ inputs.controls_only }}
       LOOM_LOCATION_GATE: ${{ inputs.location_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Separate bounded fresh-emulator gate can follow the main rapid acceptance.
+    timeout-minutes: 150
     steps:
       - name: Require independent internal feature gate mode
         run: |
@@ -207,6 +208,39 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
+      - name: Separate genuine foreground private notification permission and inbox gate
+        if: success() && inputs.emulator_only && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
+        timeout-minutes: 25
+        env:
+          LOOM_NOTIFICATION_GATE: 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: loom-notification-fresh
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data -no-snapshot
+          script: >-
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS) &&
+            mkdir -p telegram-evidence/notifications &&
+            cp telegram-evidence/SHA256SUMS telegram-evidence/TEST-SHA256SUMS telegram-evidence/notifications/ &&
+            timeout --kill-after=25s 1000s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence/notifications &&
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
+      - name: Save separate private notification gate evidence (no APK or screen capture)
+        if: always() && inputs.emulator_only && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-private-notification-acceptance-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            telegram-evidence/notifications/*.json
+            telegram-evidence/notifications/*.txt
+            telegram-evidence/notifications/*.log
+            telegram-evidence/notifications/SHA256SUMS
+            telegram-evidence/notifications/TEST-SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify unchanged tested universal and ARM64 payloads
         if: inputs.emulator_only == false
         shell: bash

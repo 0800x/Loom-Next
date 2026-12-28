@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomPrivateNotifications">اعلان‌های خصوصی</string>
+    <string name="LoomPrivateNotificationsExplanation">فقط پیام‌های مستقیم جدیدی که هنگام باز بودن لوم دریافت می‌شوند می‌توانند اعلان عمومی ایجاد کنند. نام فرستنده و محتوای پیام هرگز نمایش داده نمی‌شود. اعلان پوش و دریافت در پس‌زمینه فعال نیست. قفل دستگاه می‌تواند اعلان‌ها را متوقف کند.</string>
+    <string name="LoomNotificationPending">در حال به‌روزرسانی…</string>
+    <string name="LoomNotificationEffective">هنگام باز بودن لوم فعال است</string>
+    <string name="LoomNotificationSuspended">مجاز شده، فعلاً در دسترس نیست</string>
+    <string name="LoomNotificationDisabled">خاموش</string>
+    <string name="LoomNotificationOpenSystemSettings">تنظیمات اعلان اندروید</string>
+</resources>

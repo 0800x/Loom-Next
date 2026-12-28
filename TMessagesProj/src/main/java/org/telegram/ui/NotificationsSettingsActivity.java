@@ -78,6 +78,77 @@ import java.util.Map;
 
 public class NotificationsSettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
+    /** Local, user-approved private notification mode, with no Telegram account/push state. */
+    public static final class LoomNotificationState {
+        public final boolean optedIn, effective, pending, canEnable, canOpenSystemSettings;
+        public final String status;
+        public LoomNotificationState(boolean optedIn, boolean effective, boolean pending,
+                boolean canEnable, boolean canOpenSystemSettings, CharSequence status) {
+            if (effective && !optedIn || status == null || status.length() > 512)
+                throw new IllegalArgumentException("Invalid private notification state");
+            this.optedIn=optedIn; this.effective=effective; this.pending=pending;
+            this.canEnable=canEnable; this.canOpenSystemSettings=canOpenSystemSettings;
+            this.status=status.toString();
+        }
+    }
+    public interface LoomNotificationsSource {
+        LoomNotificationState snapshot();
+        void refresh(NotificationsSettingsActivity screen);
+        void setEnabled(NotificationsSettingsActivity screen, boolean enabled);
+        void openSystemSettings(NotificationsSettingsActivity screen);
+        default void closed(NotificationsSettingsActivity screen) {}
+    }
+    private LoomNotificationsSource loomSource;
+    private LoomNotificationState loomState;
+    public NotificationsSettingsActivity() { super(); }
+    private NotificationsSettingsActivity(android.os.Bundle args) { super(args); }
+    public static NotificationsSettingsActivity forLoom(LoomNotificationsSource source) {
+        if (source==null) throw new IllegalArgumentException("Verified local notification source required");
+        android.os.Bundle args=new android.os.Bundle(); args.putBoolean("loom_transport",true);
+        NotificationsSettingsActivity screen=new NotificationsSettingsActivity(args);
+        screen.loomSource=source; screen.loomState=java.util.Objects.requireNonNull(source.snapshot());
+        return screen;
+    }
+    public boolean isLoomTransport() { return arguments!=null && arguments.getBoolean("loom_transport",false); }
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+    public LoomNotificationState getLoomNotificationState() { return isLoomTransport()?loomState:null; }
+    public RecyclerListView getLoomNotificationList() { return isLoomTransport()?listView:null; }
+    public void showLoomNotificationState(LoomNotificationState state) {
+        if (android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())
+            throw new IllegalStateException("Notification settings snapshot requires main thread");
+        if (!isLoomTransport() || loomSource==null || state==null) return;
+        loomState=state;
+        if (adapter!=null) adapter.notifyDataSetChanged();
+    }
+    private boolean loomToggleEnabled() { return loomState!=null && !loomState.pending && (loomState.optedIn || loomState.canEnable); }
+    private boolean loomSystemSettingsEnabled() { return loomState!=null && !loomState.pending && loomState.canOpenSystemSettings; }
+    private View createLoomNotificationsView(Context context) {
+        setHasOwnBackground(true);
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setBackButtonContentDescription(getString(R.string.AccDescrGoBack));
+        actionBar.setTitle(getString(R.string.NotificationsAndSounds));
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override public void onItemClick(int id) { if(id==-1) finishFragment(); }
+        });
+        FrameLayout root=new FrameLayout(context);
+        root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        listView=new RecyclerListView(context,getResourceProvider());
+        listView.setItemAnimator(null); listView.setVerticalScrollBarEnabled(false);
+        listView.setLayoutManager(new LinearLayoutManager(context));
+        root.addView(listView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT));
+        // Same original ListAdapter and settings cells, but the only selectable
+        // operations are supplied by the actual private notification source.
+        listView.setAdapter(adapter=new ListAdapter(context));
+        listView.setOnItemClickListener((view,position)->{
+            int bound=listView.getChildAdapterPosition(view);
+            LoomNotificationState state=loomState;
+            if(loomSource==null||state==null||view.getTag()!=state) return;
+            if(bound==1&&loomToggleEnabled()) loomSource.setEnabled(this,!state.optedIn);
+            else if(bound==4&&loomSystemSettingsEnabled()) loomSource.openSystemSettings(this);
+        });
+        return fragmentView=root;
+    }
+
     public static class NotificationException {
         public int muteUntil;
         public boolean hasCustom;
@@ -165,6 +236,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public boolean onFragmentCreate() {
+        if (isLoomTransport()) return loomSource!=null && loomState!=null && super.onFragmentCreate();
         MessagesController.getInstance(currentAccount).loadSignUpNotificationsSettings();
         loadExceptions(null);
 
@@ -232,6 +304,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     }
 
     public void loadExceptions(Runnable onDone) {
+        if (isLoomTransport()) throw new IllegalStateException("Telegram exceptions unavailable in Loom");
         MediaDataController.getInstance(currentAccount).loadHints(true);
         final ArrayList<TLRPC.TL_topPeer> topPeers = new ArrayList<>(MediaDataController.getInstance(currentAccount).hints);
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
@@ -467,17 +540,22 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public void onFragmentDestroy() {
+        if (isLoomTransport()) {
+            LoomNotificationsSource source=loomSource; loomSource=null; loomState=null;
+            super.onFragmentDestroy(); if(source!=null) source.closed(this); return;
+        }
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.notificationsSettingsUpdated);
     }
 
     @Override
     protected boolean useSimpleActionBar() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public View createView(Context context) {
+        if (isLoomTransport()) return createLoomNotificationsView(context);
         setHasOwnBackground(true);
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         simpleActionBar.setTitle(getString(R.string.NotificationsAndSounds));
@@ -823,11 +901,12 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
+        return isLoomTransport()?null:listView;
     }
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (isLoomTransport()) return;
         if (resultCode == Activity.RESULT_OK) {
             Uri ringtone = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
             String name = null;
@@ -921,6 +1000,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     @Override
     public void onResume() {
         super.onResume();
+        if (isLoomTransport()) {if (loomSource!=null) loomSource.refresh(this); return;}
         if (adapter != null) {
             adapter.notifyDataSetChanged();
         }
@@ -928,6 +1008,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (isLoomTransport()) return;
         if (id == NotificationCenter.notificationsSettingsUpdated) {
             adapter.notifyDataSetChanged();
         }
@@ -944,6 +1025,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
+            if (isLoomTransport()) return position==1?loomToggleEnabled():position==4&&loomSystemSettingsEnabled();
             return !(position == notificationsSectionRow || position == notificationsSection2Row || position == inappSectionRow ||
                     position == eventsSectionRow || position == otherSectionRow || position == resetSectionRow ||
                     position == badgeNumberSection || position == otherSection2Row || position == resetSection2Row ||
@@ -954,6 +1036,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
         @Override
         public int getItemCount() {
+            if (isLoomTransport()) return loomState==null?0:loomState.canOpenSystemSettings?5:4;
             return rowCount;
         }
 
@@ -989,6 +1072,25 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (isLoomTransport()) {
+                LoomNotificationState state=loomState;
+                if (state==null) return;
+                View row=holder.itemView; row.setTag(state);
+                if(position==0) ((HeaderCell)row).setText(getString(R.string.NotificationsForChats));
+                else if(position==1) {
+                    TextCheckCell cell=(TextCheckCell)row;
+                    String general=getString(state.pending?R.string.LoomNotificationPending:state.effective?R.string.LoomNotificationEffective:state.optedIn?R.string.LoomNotificationSuspended:R.string.LoomNotificationDisabled);
+                    cell.setTextAndValueAndCheck(getString(R.string.LoomPrivateNotifications),general,state.optedIn,true,false);
+                    cell.setEnabled(loomToggleEnabled());
+                } else if(position==2) ((TextInfoPrivacyCell)row).setText(getString(R.string.LoomPrivateNotificationsExplanation));
+                else if(position==3) ((TextInfoPrivacyCell)row).setText(state.status);
+                else if(position==4) {
+                    ((TextSettingsCell)row).setText(getString(R.string.LoomNotificationOpenSystemSettings),false);
+                    row.setEnabled(loomSystemSettingsEnabled());
+                }
+                row.setBackgroundColor(getThemedColor(position==2||position==3?Theme.key_windowBackgroundGray:Theme.key_windowBackgroundWhite));
+                return;
+            }
             switch (holder.getItemViewType()) {
                 case 0: {
                     HeaderCell headerCell = (HeaderCell) holder.itemView;
@@ -1206,6 +1308,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
         @Override
         public int getItemViewType(int position) {
+            if (isLoomTransport()) return position==0?0:position==1?1:position==4?5:6;
             if (position == eventsSectionRow || position == otherSectionRow || position == resetSectionRow ||
                     position == callsSectionRow || position == badgeNumberSection || position == inappSectionRow ||
                     position == notificationsSectionRow || position == accountsSectionRow) {
@@ -1234,6 +1337,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if (isLoomTransport()) return super.getThemeDescriptions();
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{HeaderCell.class, TextCheckCell.class, TextDetailSettingsCell.class, TextSettingsCell.class, NotificationsCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
@@ -1257,7 +1361,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
 
 

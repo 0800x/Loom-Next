@@ -47,6 +47,8 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LocationActivity;
 import org.telegram.ui.LoginActivity;
 import org.telegram.ui.SettingsActivity;
+import org.telegram.ui.NotificationsSettingsActivity;
+import org.telegram.ui.WallpapersListActivity;
 import org.telegram.ui.ChangeNameActivity;
 import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.ProfileActivity;
@@ -68,7 +70,7 @@ import java.util.concurrent.Executors;
 /** Loom transport attached to the real upstream Launcher / ActionBarLayout.
  * Only real enrolled accounts can enter the actual DialogsActivity and ChatActivity.
  * There is never a fallback to the historical preview UI. */
-public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, ProfileActivity.LoomGroupSource, LoomGroupFacade.Port, LoomCallFacade.Port, VoIPFragment.LoomCallSource, LocationActivity.LoomLocationSource, LoomAppLockFacade.Port {
+public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActivity.LoomDialogsSource, ChatActivity.LoomChatSource, SettingsActivity.LoomSettingsSource, ChangeNameActivity.LoomNameSource, ContactsActivity.LoomContactsSource, LoginActivity.LoomLoginSource, ProfileActivity.LoomPeerSource, LoomMessengerCoordinator.Port, GroupCreateActivity.LoomGroupSource, GroupCreateFinalActivity.LoomGroupFinalSource, ProfileActivity.LoomGroupSource, LoomGroupFacade.Port, LoomCallFacade.Port, VoIPFragment.LoomCallSource, LocationActivity.LoomLocationSource, LoomAppLockFacade.Port, NotificationsSettingsActivity.LoomNotificationsSource, WallpapersListActivity.LoomWallpaperSource {
     private static final String DEVICE_NAME="Loom Android";
     private final LaunchActivity activity;
     private final LoomAppLockFacade appLock;
@@ -89,6 +91,11 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private final ActionBarLayout layout;
     private final DrawerLayoutContainer root;
     private final SharedPreferences pins;
+    private final LoomPrivateNotificationHost privateNotices;
+    private NotificationsSettingsActivity noticeScreen;
+    private final LoomWallpaperPreference wallpaperPreference;
+    private WallpapersListActivity wallpaperScreen;
+    private boolean pendingInbox;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     // Password arrays may be awaiting a worker or a user backup choice. The
     // host owns them until every completion or Activity destruction.
@@ -174,6 +181,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             }
         });
         pins=activity.getSharedPreferences("loom_public_node_pins",Context.MODE_PRIVATE);
+        privateNotices=new LoomPrivateNotificationHost(activity,R.drawable.loom_private_notice);
+        wallpaperPreference=new LoomWallpaperPreference(activity);
         AndroidUtilities.checkDisplaySize(activity,activity.getResources().getConfiguration());
         AndroidUtilities.fillStatusBarHeight(activity,false);
         // Actual upstream navigation and theme resources, no Telegram account initialization.
@@ -209,6 +218,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     private void showLogin(){
         if(appLocked()||destroyed)return;
+        clearPrivateNotices(false);noticeScreen=null;wallpaperScreen=null;
         closeCallCapability();directCallAllowed=false;
         voiceDraft.cancelCurrent();awaitingVoicePermission=null;
         if(groups!=null){groups.close();groups=null;}groupRows.clear();groupReadSequence.clear();confirmedCreatedTitles.clear();groupSelector=null;groupFinal=null;groupProfile=null;groupProfileId=null;addingMemberGroup=null;groupProfileNeedsReopen=false;pendingGroupMemberAdd=false;if(groupAddConfirmation!=null){groupAddConfirmation.dismiss();groupAddConfirmation=null;}pendingGroupDeviceToken=null;pendingGroupTitle=null;pendingGroupId=null;
@@ -416,6 +426,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         if(coordinator!=null)return;
         dialogs=DialogsActivity.forLoom(this);
         coordinator=new LoomMessengerCoordinator(activity,node,pins.getString(node.authority,null),enrollment,this::showLogin,this);
+        refreshPrivateNoticePolicy();
         try{groups=LoomGroupFacade.openIfPackaged(activity,node,pins.getString(node.authority,null),enrollment,this);}catch(IllegalStateException unavailable){groups=null;}
         try{calls=LoomCallFacade.openIfPackaged(activity,node,pins.getString(node.authority,null),enrollment,this);}catch(IllegalStateException unavailable){calls=null;}
         replace(dialogs);login=null;buildDrawer();if(foreground){coordinator.start();if(groups!=null)groups.start();if(calls!=null)calls.foreground();}
@@ -478,13 +489,14 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void secureLockWindow(boolean secure){if(secure){if((activity.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)==0){activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);lockAddedSecure=true;}}else if(lockAddedSecure){activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);lockAddedSecure=false;}}
     @Override public void appLockState(LoomAppLockFacade.Snapshot snapshot){
         if(destroyed)return;LoomAppLockFacade.Snapshot previous=appLockSnapshot;appLockSnapshot=snapshot;secureLockWindow(snapshot.enabled||snapshot.locked);
-        if(!snapshot.locked){if(settings!=null)settings.refreshLoomSettings();if(snapshot.failure==LoomAppLockFacade.Failure.STORAGE&&(previous==null||previous.failure!=snapshot.failure))fileMessage(io.loom.next.session.core.R.string.loom_app_lock_storage_failed);return;}
+        if(!snapshot.locked){refreshPrivateNoticePolicy();if(settings!=null)settings.refreshLoomSettings();if(snapshot.failure==LoomAppLockFacade.Failure.STORAGE&&(previous==null||previous.failure!=snapshot.failure))fileMessage(io.loom.next.session.core.R.string.loom_app_lock_storage_failed);return;}
         if(lockView==null){lockPreviousAccessibility=root.getImportantForAccessibility();lockPreviousDescendantFocus=root.getDescendantFocusability();}root.closeLoomDrawerImmediately();root.setVisibility(View.INVISIBLE);root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);root.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if(lockView==null){lockView=org.telegram.ui.Components.PasscodeView.forLoom(activity,null,view->{if(view==lockView&&appLock!=null&&appLock.locked())appLock.request(LoomAppLockFacade.Mode.UNLOCK);});lockShell.addView(lockView,new FrameLayout.LayoutParams(-1,-1));lockView.bringToFront();lockView.requestFocus();}
         int message=0;if(snapshot.failure==LoomAppLockFacade.Failure.CLEANUP)message=io.loom.next.session.core.R.string.loom_app_lock_cleanup_failed;else if(snapshot.cleanupPending)message=io.loom.next.session.core.R.string.loom_app_lock_cleaning;else if(snapshot.failure==LoomAppLockFacade.Failure.STORAGE)message=io.loom.next.session.core.R.string.loom_app_lock_storage_failed;else if(!snapshot.deviceSecure)message=org.telegram.messenger.R.string.LoomDeviceAuthenticationUnavailable;else if(snapshot.failure==LoomAppLockFacade.Failure.CANCELLED||snapshot.failure==LoomAppLockFacade.Failure.EXPIRED)message=io.loom.next.session.core.R.string.loom_app_lock_retry;
         lockView.showLoomLocked(message==0?"":activity.getString(message),snapshot.authenticating,snapshot.canAuthenticate);
     }
     @Override public java.util.concurrent.CompletableFuture<Void> lockAndDrain(){
+        clearPrivateNotices(false);noticeScreen=null;wallpaperScreen=null;
         // Gate is already LOCKED and opaque. No prior sensitive frame can be navigated or announced.
         try{android.view.View focus=activity.getCurrentFocus();if(focus!=null)AndroidUtilities.hideKeyboard(focus);}catch(RuntimeException ignored){}
         if(appLockConfirmation!=null){appLockConfirmation.dismiss();appLockConfirmation=null;}
@@ -504,7 +516,46 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     private void confirmAppLock(){if(appLock==null||appLocked()||!foreground||appLockSnapshot==null)return;if(!appLockSnapshot.deviceSecure){fileMessage(org.telegram.messenger.R.string.LoomDeviceAppLockNeedsSecureDevice);return;}
         if(appLockConfirmation!=null)appLockConfirmation.dismiss();boolean enabling=!appLock.enabled();AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(org.telegram.messenger.R.string.LoomDeviceAppLockSetting).setMessage(enabling?io.loom.next.session.core.R.string.loom_app_lock_enable_warning:io.loom.next.session.core.R.string.loom_app_lock_disable_warning).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,w)->{if(appLock!=null&&!appLocked()&&foreground)appLock.request(enabling?LoomAppLockFacade.Mode.ENABLE:LoomAppLockFacade.Mode.DISABLE);}).create();appLockConfirmation=dialog;dialog.setOnDismissListener(d->{if(appLockConfirmation==dialog)appLockConfirmation=null;});dialog.show();
     }
-    @Override public CharSequence actionSubtitle(SettingsActivity.LoomSettingsAction action){if(action==SettingsActivity.LoomSettingsAction.CALL_NETWORK&&calls!=null)return activity.getString(calls.approved()&&!callNeedsReview?io.loom.next.session.core.R.string.loom_call_network_enabled:io.loom.next.session.core.R.string.loom_call_network_disabled);if(action==SettingsActivity.LoomSettingsAction.APP_LOCK&&appLock!=null)return activity.getString(appLock.enabled()?org.telegram.messenger.R.string.LoomDeviceAppLockEnabled:org.telegram.messenger.R.string.LoomDeviceAppLockDisabled);return null;}
+    @Override public boolean supportsPrivateNotifications(){return privateNotices.supported();}
+    private boolean noticeUnlocked(){return !appLocked()&&(appLock==null||!appLock.enabled());}
+    private boolean privateNoticeAllowed(){return privateNotices.supported()&&foreground&&!destroyed&&noticeUnlocked()&&privateNotices.optedIn()&&privateNotices.ready()&&coordinator!=null;}
+    private void refreshPrivateNoticePolicy(){if(coordinator!=null)coordinator.setForegroundNotifications(privateNoticeAllowed());if(!noticeUnlocked())privateNotices.clear(false);if(noticeScreen!=null)noticeScreen.showLoomNotificationState(snapshot());if(settings!=null)settings.refreshLoomSettings();}
+    private void clearPrivateNotices(boolean forgetOptIn){pendingInbox=false;privateNotices.clear(forgetOptIn);if(coordinator!=null)coordinator.setForegroundNotifications(false);}
+    private String notificationStatus(){return activity.getString(!noticeUnlocked()?io.loom.next.session.core.R.string.loom_notice_lock_disabled:!privateNotices.optedIn()?io.loom.next.session.core.R.string.loom_notice_off:privateNotices.ready()?io.loom.next.session.core.R.string.loom_notice_on:io.loom.next.session.core.R.string.loom_notice_system_blocked);}
+    @Override public NotificationsSettingsActivity.LoomNotificationState snapshot(){return new NotificationsSettingsActivity.LoomNotificationState(privateNotices.optedIn(),privateNoticeAllowed(),privateNotices.pending(),noticeUnlocked()&&privateNotices.supported()&&foreground&&coordinator!=null,privateNotices.supported()&&!privateNotices.ready(),notificationStatus());}
+    @Override public void refresh(NotificationsSettingsActivity screen){if(screen==noticeScreen)refreshPrivateNoticePolicy();}
+    @Override public void setEnabled(NotificationsSettingsActivity screen,boolean enabled){if(screen!=noticeScreen||!alive()||!foreground||coordinator==null||enabled&&!noticeUnlocked())return;if(!privateNotices.setEnabled(enabled,coordinator))fileMessage(io.loom.next.session.core.R.string.loom_notice_system_blocked);refreshPrivateNoticePolicy();}
+    @Override public void openSystemSettings(NotificationsSettingsActivity screen){if(screen==noticeScreen&&alive()&&foreground&&!privateNotices.ready())privateNotices.systemSettings();}
+    @Override public void closed(NotificationsSettingsActivity screen){if(screen==noticeScreen){noticeScreen=null;privateNotices.cancelPending();}}
+    private void openPrivateNotificationSettings(){if(settings==null||noticeScreen!=null||!supportsPrivateNotifications())return;NotificationsSettingsActivity next=NotificationsSettingsActivity.forLoom(this);noticeScreen=next;if(!layout.presentFragment(next,false,true,false,false)){noticeScreen=null;throw new IllegalStateException("Upstream notification settings rejected");}}
+    @Override public void privateMessageAvailable(){if(privateNoticeAllowed())privateNotices.post();}
+    @Override public void inboxIntent(Intent intent){if(!privateNotices.inbox(intent)||appLocked()||destroyed)return;pendingInbox=true;if(foreground)openNoticeInbox();}
+    private void openNoticeInbox(){if(!pendingInbox||!foreground||appLocked()||destroyed)return;pendingInbox=false;if(coordinator==null||dialogs==null)return;root.closeLoomDrawerImmediately();if(chat!=null&&layout.getFragmentStack().size()==2&&layout.getFragmentStack().get(1)==chat&&!fileBusy&&sensitiveDialog==null&&VoIPFragment.getLoomInstance()==null)layout.onBackPressed();else if(layout.getFragmentStack().size()==1)coordinator.refreshChats();}
+    @Override public boolean supportsChatWallpaper(){return true;}
+    @Override public int selectedWallpaper(){return wallpaperPreference.read();}
+    @Override public int localWallpaper(ChatActivity screen,String conversationId){
+        return alive()&&coordinator!=null&&screen==chat&&conversationId!=null&&conversationId.equals(screen.loomConversationId())?wallpaperPreference.read():WallpapersListActivity.LOOM_WALLPAPER_DEFAULT;
+    }
+    private boolean currentWallpaperScreen(WallpapersListActivity screen){
+        List<BaseFragment> stack=layout.getFragmentStack();
+        return screen!=null&&screen==wallpaperScreen&&settings!=null&&coordinator!=null&&alive()&&foreground&&stack!=null&&!stack.isEmpty()&&stack.get(stack.size()-1)==screen;
+    }
+    private void openWallpaperSettings(){
+        List<BaseFragment> stack=layout.getFragmentStack();
+        if(!alive()||!foreground||coordinator==null||settings==null||wallpaperScreen!=null||stack==null||stack.isEmpty()||stack.get(stack.size()-1)!=settings)return;
+        WallpapersListActivity next=WallpapersListActivity.forLoom(this);wallpaperScreen=next;
+        if(!layout.presentFragment(next,false,true,false,false)){wallpaperScreen=null;throw new IllegalStateException("Upstream wallpaper settings rejected");}
+    }
+    @Override public void selectWallpaper(WallpapersListActivity screen,int choice){
+        if(!currentWallpaperScreen(screen)||!WallpapersListActivity.isLoomWallpaperChoice(choice))return;
+        if(!wallpaperPreference.write(choice)){fileMessage(org.telegram.messenger.R.string.LoomWallpaperSaveFailed);return;}
+        if(!currentWallpaperScreen(screen))return;
+        screen.showLoomWallpaper(choice);if(settings!=null)settings.refreshLoomSettings();
+        ChatActivity active=chat;
+        if(active!=null&&active==chat&&active.loomConversationId()!=null)active.showLoomWallpaper(choice);
+    }
+    @Override public void closed(WallpapersListActivity screen){if(screen==wallpaperScreen)wallpaperScreen=null;}
+    @Override public CharSequence actionSubtitle(SettingsActivity.LoomSettingsAction action){if(action==SettingsActivity.LoomSettingsAction.CHAT_WALLPAPER)return WallpapersListActivity.loomWallpaperLabel(activity,wallpaperPreference.read());if(action==SettingsActivity.LoomSettingsAction.PRIVATE_NOTIFICATIONS)return notificationStatus();if(action==SettingsActivity.LoomSettingsAction.CALL_NETWORK&&calls!=null)return activity.getString(calls.approved()&&!callNeedsReview?io.loom.next.session.core.R.string.loom_call_network_enabled:io.loom.next.session.core.R.string.loom_call_network_disabled);if(action==SettingsActivity.LoomSettingsAction.APP_LOCK&&appLock!=null)return activity.getString(appLock.enabled()?org.telegram.messenger.R.string.LoomDeviceAppLockEnabled:org.telegram.messenger.R.string.LoomDeviceAppLockDisabled);return null;}
     @Override public CharSequence actionTitle(SettingsActivity.LoomSettingsAction action){
         switch(action){
             case EDIT_DISPLAY_NAME:return activity.getString(io.loom.next.session.core.R.string.loom_profile_edit_name);
@@ -513,6 +564,8 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             case RECOVER_SESSION:return text(R.string.loom_chat_recover_session);
             case CALL_NETWORK:return activity.getString(io.loom.next.session.core.R.string.loom_call_network_setting);
             case APP_LOCK:return activity.getString(org.telegram.messenger.R.string.LoomDeviceAppLockSetting);
+            case PRIVATE_NOTIFICATIONS:return activity.getString(org.telegram.messenger.R.string.NotificationsAndSounds);
+            case CHAT_WALLPAPER:return activity.getString(org.telegram.messenger.R.string.ChatBackground);
             case SIGN_OUT:return text(R.string.loom_msg_sign_out);
             default:throw new IllegalArgumentException("Unsupported Loom setting");
         }
@@ -526,10 +579,12 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
             case RECOVER_SESSION:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.recoverSession();});break;
             case CALL_NETWORK:if(calls!=null&&foreground&&pendingIceToken==0){calls.foreground();pendingCallConversation=null;pendingIceToken=calls.inspectIce();}break;
             case APP_LOCK:confirmAppLock();break;
+            case PRIVATE_NOTIFICATIONS:openPrivateNotificationSettings();break;
+            case CHAT_WALLPAPER:openWallpaperSettings();break;
             case SIGN_OUT:voiceDraft.cancelAndThen(()->{if(coordinator!=null)coordinator.signOut();});break;
         }
     }
-    @Override public void closed(SettingsActivity screen){if(settings==screen)settings=null;}
+    @Override public void closed(SettingsActivity screen){if(settings==screen){settings=null;wallpaperScreen=null;}}
     @Override public void accountPresentationChanged(String displayName,String address){
         accountDisplayName=displayName;accountAddress=address;
         if(drawerAdapter!=null)drawerAdapter.setProfile(displayName,address);
@@ -848,6 +903,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         voiceDraft.start(conversation,locked);
     }
     @Override public void permissionResult(int requestCode,String[] permissions,int[] grantResults){
+        if(privateNotices.permissionResult(requestCode,permissions,grantResults,alive()&&noticeUnlocked()&&noticeScreen!=null?coordinator:null)){refreshPrivateNoticePolicy();return;}
         if(appLocked())return;
         if(requestCode==LOCATION_PERMISSION_REQUEST){if(locationScreen!=null&&locationRowId==null)locationScreen.showLoomFix(null,false,false,activity.getString(io.loom.next.session.core.R.string.loom_location_permission));return;}
         if(requestCode==CALL_MICROPHONE_PERMISSION_REQUEST){long generation=awaitingCallMicGeneration;awaitingCallMicGeneration=0;if(generation>0){finishCallAction(generation);android.widget.Toast.makeText(activity,voiceLabel(activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED?io.loom.next.session.core.R.string.loom_call_mic_ready:io.loom.next.session.core.R.string.loom_voice_permission_denied),android.widget.Toast.LENGTH_SHORT).show();}return;}
@@ -1380,6 +1436,7 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     }
     @Override public void sendFinished(String id,boolean ok,CharSequence error){if(chat!=null&&id.equals(chat.loomConversationId()))chat.finishLoomSend(id,ok,error);}
     @Override public void clearSensitiveState(){
+        clearPrivateNotices(true);noticeScreen=null;wallpaperScreen=null;
         clearLocation(true);
         if(forwardSelector!=null)forwardSelector.showLoomForwardTargets(Collections.emptyList(),"");
         closeVideoViewer();
@@ -1390,9 +1447,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
         latestChats=Collections.emptyList();if(dialogs!=null)dialogs.showLoomDialogs(Collections.emptyList(),"");
         if(chat!=null)chat.showLoomMessages(chat.loomConversationId(),null,Collections.emptyList(),"",false);
     }
-    @Override public void resume(){foreground=true;if(appLock!=null){appLock.foreground();if(appLocked())return;}if(calls!=null)calls.foreground();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();if(coordinator!=null){coordinator.start();if(forwardSelector!=null)coordinator.forwardTargets(forwardSourceConversation,forwardSourceRow);}if(deferredVideoConversation!=null){String conversation=deferredVideoConversation;Uri uri=deferredVideoUri;deferredVideoConversation=null;deferredVideoUri=null;selectedVideoDocument(conversation,uri);}if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
-    @Override public void pause(){foreground=false;if(appLock!=null){appLock.background();if(appLocked())return;}locationGeneration++;locationSource.cancel();currentFix=null;approvedMapPoint=null;if(locationScreen!=null&&locationRowId==null){if(locationSending)locationScreen.finishLoomLocationSend(false,activity.getString(io.loom.next.session.core.R.string.loom_location_stale));locationScreen.showLoomFix(null,false,false,activity.getString(io.loom.next.session.core.R.string.loom_location_stale));}locationSending=false;if(forwardSelector!=null)forwardSelector.showLoomForwardTargets(Collections.emptyList(),"");closeVideoViewer();if(selectedVideoRequest!=null&&(!fileBusy||videoPreparing)){String conversation=selectedFileConversation;clearFileSelection();if(chat!=null&&conversation!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);}closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;pauseCallCapability();voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
-    @Override public void destroy(){if(appLock!=null){appLock.background();appLock.close();}destroyed=true;foreground=false;clearLocation(false);locationSource.close();locationMain.removeCallbacksAndMessages(null);closeVideoViewer();closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;closeCallCapability();if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();if(appLock==null)worker.shutdownNow();else worker.shutdown();wipeAllPasswords();layout.removeAllFragments();}
+    @Override public void resume(){foreground=true;if(appLock!=null){appLock.foreground();if(appLocked())return;}if(calls!=null)calls.foreground();if(groups!=null){groupNeedsReopen=chat!=null&&isGroup(chat.loomConversationId());groupProfileNeedsReopen=groupProfile!=null;}layout.onResume();refreshPrivateNoticePolicy();openNoticeInbox();if(coordinator!=null){coordinator.start();if(forwardSelector!=null)coordinator.forwardTargets(forwardSourceConversation,forwardSourceRow);}if(deferredVideoConversation!=null){String conversation=deferredVideoConversation;Uri uri=deferredVideoUri;deferredVideoConversation=null;deferredVideoUri=null;selectedVideoDocument(conversation,uri);}if(groups!=null)groups.start();if(revealWhenResumed){revealWhenResumed=false;showRecoveryWords();}}
+    @Override public void pause(){foreground=false;if(coordinator!=null)coordinator.setForegroundNotifications(false);if(appLock!=null){appLock.background();if(appLocked())return;}locationGeneration++;locationSource.cancel();currentFix=null;approvedMapPoint=null;if(locationScreen!=null&&locationRowId==null){if(locationSending)locationScreen.finishLoomLocationSend(false,activity.getString(io.loom.next.session.core.R.string.loom_location_stale));locationScreen.showLoomFix(null,false,false,activity.getString(io.loom.next.session.core.R.string.loom_location_stale));}locationSending=false;if(forwardSelector!=null)forwardSelector.showLoomForwardTargets(Collections.emptyList(),"");closeVideoViewer();if(selectedVideoRequest!=null&&(!fileBusy||videoPreparing)){String conversation=selectedFileConversation;clearFileSelection();if(chat!=null&&conversation!=null&&conversation.equals(chat.loomConversationId()))chat.setLoomAttachmentDraft(conversation,null);}closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;pauseCallCapability();voiceDraft.cancelCurrent();if(groups!=null)groups.pause();if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.pause();layout.onPause();}
+    @Override public void destroy(){clearPrivateNotices(false);noticeScreen=null;wallpaperScreen=null;if(appLock!=null){appLock.background();appLock.close();}destroyed=true;foreground=false;clearLocation(false);locationSource.close();locationMain.removeCallbacksAndMessages(null);closeVideoViewer();closeMusicPicker();musicArtwork.clear();audioPlayingId=null;audioPlayingConversation=null;awaitingMusicPermission=null;closeCallCapability();if(groups!=null){groups.close();groups=null;}voiceDraft.close();awaitingVoicePermission=null;clearFileSelection();pendingPickConversation=null;pendingExportConversation=null;pendingExportMessage=null;latestAttachments.clear();awaitingRecoveryAuthentication=false;revealWhenResumed=false;if(sensitiveDialog!=null)sensitiveDialog.dismiss();if(coordinator!=null)coordinator.close();if(appLock==null)worker.shutdownNow();else worker.shutdown();wipeAllPasswords();layout.removeAllFragments();}
     @Override public boolean back(){if(appLocked())return true;VoIPFragment active=calls==null?null:VoIPFragment.getLoomInstance();if(active!=null&&calls!=null){VoIPFragment.LoomCallSnapshot snap=active.getLoomCallSnapshot();if(snap!=null){if(snap.phase==VoIPFragment.LoomCallPhase.INCOMING)calls.reject(snap.generation);else calls.end(snap.generation);return true;}}if(login!=null)return !login.onBackPressed(true);if(root.isLoomDrawerOpen()){root.closeLoomDrawer();return true;}if(layout.getFragmentStack().size()>1){layout.onBackPressed();return true;}return false;}
     @Override public void configurationChanged(Configuration c){AndroidUtilities.checkDisplaySize(activity,c);layout.requestLayout();}
 

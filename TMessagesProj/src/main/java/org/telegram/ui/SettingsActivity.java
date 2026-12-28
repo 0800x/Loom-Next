@@ -191,7 +191,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private int versionViewPressCount = 0;
 
     /** Verified Loom account presentation; the host retains credentials and executes account operations. */
-    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, CALL_NETWORK, APP_LOCK, SIGN_OUT }
+    public enum LoomSettingsAction { EDIT_DISPLAY_NAME, BACKUP_RECOVERY, IDENTITY_FINGERPRINT, RECOVER_SESSION, CALL_NETWORK, APP_LOCK, PRIVATE_NOTIFICATIONS, CHAT_WALLPAPER, SIGN_OUT }
 
     public interface LoomSettingsSource {
         CharSequence displayName();
@@ -200,6 +200,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         default CharSequence actionSubtitle(LoomSettingsAction action) { return null; }
         default boolean supportsCallNetwork(){return false;}
         default boolean supportsAppLock(){return false;}
+        default boolean supportsPrivateNotifications(){return false;}
+        default boolean supportsChatWallpaper(){return false;}
         void onAction(SettingsActivity screen, LoomSettingsAction action);
         default void closed(SettingsActivity screen) {}
     }
@@ -218,6 +220,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         for (LoomSettingsAction action : LoomSettingsAction.values()) {
             if (action==LoomSettingsAction.CALL_NETWORK&&!source.supportsCallNetwork())continue;
             if (action==LoomSettingsAction.APP_LOCK&&!source.supportsAppLock())continue;
+            if (action==LoomSettingsAction.PRIVATE_NOTIFICATIONS&&!source.supportsPrivateNotifications())continue;
+            if (action==LoomSettingsAction.CHAT_WALLPAPER&&!source.supportsChatWallpaper())continue;
             if (TextUtils.isEmpty(source.actionTitle(action))) throw new IllegalArgumentException("Missing localized action title");
         }
         Bundle args = new Bundle();
@@ -238,7 +242,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     public void refreshLoomSettings(){if(isLoomTransport()&&loomSettingsList!=null&&loomSettingsList.getAdapter()!=null)loomSettingsList.getAdapter().notifyDataSetChanged();}
     private boolean loomHasCallNetwork(){return loomSettingsSource!=null&&loomSettingsSource.supportsCallNetwork();}
     private boolean loomHasAppLock(){return loomSettingsSource!=null&&loomSettingsSource.supportsAppLock();}
-    private int loomSettingsCount(){return loomSettingsSource==null?0:8+(loomHasCallNetwork()?1:0)+(loomHasAppLock()?1:0);}
+    private boolean loomHasPrivateNotifications(){return loomSettingsSource!=null&&loomSettingsSource.supportsPrivateNotifications();}
+    private boolean loomHasChatWallpaper(){return loomSettingsSource!=null&&loomSettingsSource.supportsChatWallpaper();}
+    private int loomSettingsCount(){return loomSettingsSource==null?0:8+(loomHasCallNetwork()?1:0)+(loomHasAppLock()?1:0)+(loomHasPrivateNotifications()?1:0)+(loomHasChatWallpaper()?1:0);}
     private LoomSettingsAction loomActionAt(int position) {
         switch(position){
             case 2:return LoomSettingsAction.EDIT_DISPLAY_NAME;
@@ -250,6 +256,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         int next=6;
         if(loomHasCallNetwork()){if(position==next)return LoomSettingsAction.CALL_NETWORK;next++;}
         if(loomHasAppLock()){if(position==next)return LoomSettingsAction.APP_LOCK;next++;}
+        if(loomHasPrivateNotifications()){if(position==next)return LoomSettingsAction.PRIVATE_NOTIFICATIONS;next++;}
+        if(loomHasChatWallpaper()){if(position==next)return LoomSettingsAction.CHAT_WALLPAPER;next++;}
         return position==next+1?LoomSettingsAction.SIGN_OUT:null;
     }
 
@@ -324,6 +332,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 top = IconBackgroundColors.CYAN.top; bottom = IconBackgroundColors.CYAN.bottom; icon = R.drawable.msg_calls; break;
             case APP_LOCK:
                 top = IconBackgroundColors.GREEN.top; bottom = IconBackgroundColors.GREEN.bottom; icon = R.drawable.settings_privacy; break;
+            case PRIVATE_NOTIFICATIONS:
+                top = IconBackgroundColors.RED.top; bottom = IconBackgroundColors.RED.bottom; icon = R.drawable.settings_sounds; break;
+            case CHAT_WALLPAPER:
+                top = IconBackgroundColors.ORANGE.top; bottom = IconBackgroundColors.ORANGE.bottom; icon = R.drawable.settings_chat; break;
             case SIGN_OUT:
                 top = IconBackgroundColors.RED.top; bottom = IconBackgroundColors.RED.bottom; icon = R.drawable.msg_leave; break;
             default: throw new IllegalArgumentException("Unsupported Loom setting");

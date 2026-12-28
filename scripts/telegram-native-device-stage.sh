@@ -13,12 +13,18 @@ group_gate="${LOOM_GROUP_GATE:-false}"
 forward_gate="${LOOM_FORWARD_GATE:-false}"
 controls_gate="${LOOM_CONTROLS_GATE:-false}"
 location_gate="${LOOM_LOCATION_GATE:-false}"
-case "$group_gate:$forward_gate:$controls_gate:$location_gate" in
-  true:false:false:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
-  false:true:false:false) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
-  false:false:true:false) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
-  false:false:false:true) TEST=org.telegram.ui.LoomTelegramLocationEndToEndTest#genuineStaticLocationPermissionAndPrivateViewer ;;
-  false:false:false:false) ;;
+notification_gate="${LOOM_NOTIFICATION_GATE:-false}"
+instrument_timeout=900s
+case "$group_gate:$forward_gate:$controls_gate:$location_gate:$notification_gate" in
+  true:false:false:false:false) TEST=org.telegram.ui.LoomTelegramGroupEndToEndTest#genuineGroupCreateAndBidirectionalMlsText ;;
+  false:true:false:false:false) TEST=org.telegram.ui.LoomTelegramForwardEndToEndTest#genuineForwardToPinnedDirectTarget ;;
+  false:false:true:false:false) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
+  false:false:false:true:false) TEST=org.telegram.ui.LoomTelegramLocationEndToEndTest#genuineStaticLocationPermissionAndPrivateViewer ;;
+  false:false:false:false:true)
+    [[ "${LOOM_EMULATOR_ONLY:-false}" == true ]] || { echo 'Notification gate requires isolated rapid emulator-only mode' >&2; exit 2; }
+    TEST=org.telegram.ui.LoomTelegramNotificationEndToEndTest#genuineForegroundPrivateNotification
+    instrument_timeout=600s ;;
+  false:false:false:false:false) ;;
   *) echo 'Unknown or conflicting gate' >&2; exit 2 ;;
 esac
 [[ "${LOOM_TEST_NODE_URL:-}" == https://127.0.0.1:17483 ]] || { echo 'Refuse non-loopback staging URL' >&2; exit 1; }
@@ -27,6 +33,20 @@ apk="$1"; tests="$2"; evidence="$3"
 mkdir -p "$evidence"
 [[ -s "$apk" && -s "$tests" ]]
 apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+if [[ "$notification_gate" == true ]]; then
+  # Reconfirm exact application and requested permission on the unchanged APK.
+  # The upstream structural gate and the same-SHA checks are also mandatory.
+  "$apkanalyzer" manifest print "$apk" | python3 -c '
+import sys,xml.etree.ElementTree as ET
+m=ET.fromstring(sys.stdin.read());a="{http://schemas.android.com/apk/res/android}"
+assert m.get("package")=="io.loom.next.telegrampreview", "Wrong preview application"
+assert m.get(a+"versionName")=="0.0.1-alpha-telegram-preview", "Wrong preview version"
+app=m.find("application");assert app is not None and app.get(a+"allowBackup")=="false" and app.get(a+"usesCleartextTraffic")=="false"
+permissions=[n.get(a+"name") for n in m if n.tag.startswith("uses-permission")]
+assert permissions.count("android.permission.POST_NOTIFICATIONS")==1, "Missing/duplicate notification runtime permission"
+assert not any(p and (p.startswith("android.permission.FOREGROUND_SERVICE") or p in {"android.permission.WAKE_LOCK","android.permission.RECEIVE_BOOT_COMPLETED","android.permission.ACCESS_BACKGROUND_LOCATION"}) for p in permissions), "Unexpected background service or location permission"
+print("Exact genuine preview foreground-only notification manifest verified")' | tee "$evidence/notification-manifest.txt"
+fi
 # Validate the actual instrumentation targets the exact APK, not the rejected standalone app.
 runner="$("$apkanalyzer" manifest print "$tests" | python3 -c '
 import sys,xml.etree.ElementTree as ET
@@ -54,6 +74,14 @@ if [[ "$rooted" != true ]]; then
   adb devices -l > "$evidence/adb-provisioning.txt" 2>&1 || true
   echo 'Rooted disposable emulator required for network isolation' >&2
   exit 1
+fi
+if [[ "$notification_gate" == true ]]; then
+  phase exact-disposable-notification-emulator
+  serial="$(adb get-serialno | tr -d '\r')"
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]]
+  [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
+  [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 35 ]]
+  [[ "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" == x86_64 ]]
 fi
 adb shell am force-stop "$PACKAGE" || true
 phase install-application; LOOM_ADB_TIMEOUT=240 adb install -r -t "$apk"
@@ -156,6 +184,12 @@ adb shell pidof "$PACKAGE" | grep -E '[0-9]+'
 adb shell am force-stop "$PACKAGE"
 counters coldstart
 adb shell pm clear "$PACKAGE" | grep -Fx 'Success'
+if [[ "$notification_gate" == true ]]; then
+  phase notification-permission-preflight
+  # Fresh disposable emulator, never grant permission from shell; the genuine
+  # Settings gesture and actual Android permission dialog must do that.
+  adb shell dumpsys package "$PACKAGE" | tr -d '\r' | grep -E '^[[:space:]]*android\.permission\.POST_NOTIFICATIONS: granted=false(,|$)' | tee "$evidence/permission-before.txt"
+fi
 # Real emulator GPS HAL only: no app mock provider, testing API, shell permission grant,
 # user device or guessed location. Repeated synthetic updates ensure a fresh fix AFTER
 # explicit foreground user consent and each one-shot request. Never print coordinates.
@@ -174,7 +208,7 @@ fi
 phase exact-instrumentation-start
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
-timeout --kill-after=20s 900s "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
+timeout --kill-after=20s "$instrument_timeout" "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.
@@ -188,6 +222,11 @@ elif [[ "$controls_gate" == true ]]; then
 elif [[ "$location_gate" == true ]]; then
   [[ -n "$gps_pid" ]] && jobs -pr | grep -Fxq "$gps_pid"
   python3 scripts/verify-location-ui-instrumentation.py "$evidence/instrumentation.txt"
+elif [[ "$notification_gate" == true ]]; then
+  python3 scripts/verify-notification-ui-instrumentation.py "$evidence/instrumentation.txt"
+  # The user-flow fixture toggles the app preference off at the end; the OS
+  # grant itself must remain proved, never fabricated by the stage script.
+  adb shell dumpsys package "$PACKAGE" | tr -d '\r' | grep -E '^[[:space:]]*android\.permission\.POST_NOTIFICATIONS: granted=true(,|$)' | tee "$evidence/permission-after.txt"
 else
   python3 scripts/verify-telegram-instrumentation.py "$evidence/instrumentation.txt"
   # Only successful synthetic disposable test screens. The instrumented view

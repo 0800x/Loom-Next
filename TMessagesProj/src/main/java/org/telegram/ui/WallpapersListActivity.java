@@ -22,6 +22,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -419,6 +420,105 @@ public class WallpapersListActivity extends BaseFragment implements Notification
         }
     }
 
+    /** Loom local-only backgrounds: actual upstream palette and bundled doodle artwork. */
+    public static final int LOOM_WALLPAPER_DEFAULT=0, LOOM_WALLPAPER_PATTERN=1;
+    public interface LoomWallpaperSource {
+        int selectedWallpaper();
+        void selectWallpaper(WallpapersListActivity screen,int choice);
+        default void closed(WallpapersListActivity screen) {}
+    }
+    private LoomWallpaperSource loomWallpaperSource;
+    private boolean loomWallpaperMode;
+    private int loomWallpaperChoice;
+    private final ArrayList<Integer> loomWallpaperRows=new ArrayList<>();
+    private static Bitmap loomLightPattern, loomDarkPattern;
+    public static boolean isLoomWallpaperChoice(int choice) {
+        if(choice==LOOM_WALLPAPER_DEFAULT || choice==LOOM_WALLPAPER_PATTERN) return true;
+        for(int[][] palette:new int[][][]{defaultColorsLight,defaultColorsDark})
+            for(int[] color:palette) if(color.length==1 && color[0]==choice) return true;
+        return false;
+    }
+    /** Pure Android static rendering of the ORIGINAL bundled artwork and colors.
+     * This is not the native animated four-point mesh (which requires JNI). */
+    private static Bitmap loomPattern(boolean dark) {
+        Bitmap existing=dark?loomDarkPattern:loomLightPattern;
+        if(existing!=null && !existing.isRecycled())return existing;
+        final int width=540,height=1110;
+        Bitmap mask=org.telegram.messenger.SvgHelper.getBitmap(R.raw.default_pattern,width,height,
+                dark?android.graphics.Color.WHITE:android.graphics.Color.BLACK,1f,org.telegram.messenger.SvgHelper.ScaleMode.ByWidth);
+        if(mask==null)return null;
+        try {
+            if(mask.getWidth()<1||mask.getHeight()<1||((long)mask.getWidth())*mask.getHeight()>1_000_000L)return null;
+            Bitmap image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas=new android.graphics.Canvas(image);
+            Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+            int[] colors=(dark?defaultColorsDark:defaultColorsLight)[0];
+            fill.setShader(new android.graphics.LinearGradient(0,0,width,height,colors,null,android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawRect(0,0,width,height,fill);
+            Paint pattern=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+            pattern.setAlpha(Math.round(255*0.34f));
+            if(android.os.Build.VERSION.SDK_INT>=29)pattern.setBlendMode(android.graphics.BlendMode.SOFT_LIGHT);
+            canvas.drawBitmap(mask,null,new android.graphics.Rect(0,0,width,height),pattern);
+            Bitmap immutable=image.copy(Bitmap.Config.ARGB_8888,false);image.recycle();
+            if(dark)loomDarkPattern=immutable;else loomLightPattern=immutable;
+            return immutable;
+        } finally {mask.recycle();}
+    }
+    public static Drawable createLoomWallpaper(Context context,int choice) {
+        if(!isLoomWallpaperChoice(choice))throw new IllegalArgumentException("Unknown local wallpaper");
+        if(choice==LOOM_WALLPAPER_PATTERN) {
+            Bitmap bitmap=loomPattern(Theme.isCurrentThemeDark());
+            if(bitmap!=null){android.graphics.drawable.BitmapDrawable d=new android.graphics.drawable.BitmapDrawable(context.getResources(),bitmap);d.setFilterBitmap(true);return d;}
+        }
+        return new android.graphics.drawable.ColorDrawable(loomWallpaperColor(choice));
+    }
+    public static int loomWallpaperColor(int choice) {
+        if(!isLoomWallpaperChoice(choice))throw new IllegalArgumentException("Unknown local wallpaper");
+        return choice==LOOM_WALLPAPER_DEFAULT?Theme.getColor(Theme.key_chat_wallpaper):choice==LOOM_WALLPAPER_PATTERN?
+                (Theme.isCurrentThemeDark()?defaultColorsDark:defaultColorsLight)[0][0]:choice;
+    }
+    public static CharSequence loomWallpaperLabel(Context context,int choice) {
+        if(choice==LOOM_WALLPAPER_DEFAULT)return context.getString(R.string.LoomWallpaperDefault);
+        if(choice==LOOM_WALLPAPER_PATTERN)return context.getString(R.string.LoomWallpaperBundledPattern);
+        return context.getString(R.string.LoomWallpaperColor,String.format(java.util.Locale.ROOT,"#%06X",choice&0xffffff));
+    }
+    public static WallpapersListActivity forLoom(LoomWallpaperSource source) {
+        if(source==null)throw new IllegalArgumentException("Verified local wallpaper source required");
+        int choice=source.selectedWallpaper();if(!isLoomWallpaperChoice(choice))throw new IllegalArgumentException("Invalid local wallpaper");
+        WallpapersListActivity screen=new WallpapersListActivity(TYPE_COLOR);
+        screen.loomWallpaperMode=true;screen.loomWallpaperSource=source;screen.loomWallpaperChoice=choice;
+        return screen;
+    }
+    public boolean isLoomTransport() { return loomWallpaperMode; }
+    @Override protected boolean usesTelegramAccountRequests() { return !isLoomTransport(); }
+    public int getLoomWallpaperChoice() { return loomWallpaperChoice; }
+    public RecyclerListView getLoomWallpaperList() { return isLoomTransport()?listView:null; }
+    public void showLoomWallpaper(int choice) {
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Wallpaper snapshot requires main thread");
+        if(!isLoomTransport()||loomWallpaperSource==null||!isLoomWallpaperChoice(choice))return;
+        loomWallpaperChoice=choice;
+        if(listAdapter!=null){updateLoomWallpaperRows();listAdapter.notifyDataSetChanged();}
+    }
+    private void updateLoomWallpaperRows() {
+        loomWallpaperRows.clear();loomWallpaperRows.add(LOOM_WALLPAPER_DEFAULT);
+        if(loomPattern(Theme.isCurrentThemeDark())!=null)loomWallpaperRows.add(LOOM_WALLPAPER_PATTERN);
+        for(int[] color:(Theme.isCurrentThemeDark()?defaultColorsDark:defaultColorsLight))
+            if(color.length==1)loomWallpaperRows.add(color[0]);
+        if(loomWallpaperChoice!=LOOM_WALLPAPER_PATTERN&&!loomWallpaperRows.contains(loomWallpaperChoice))loomWallpaperRows.add(loomWallpaperChoice);
+    }
+    private View createLoomWallpaperView(Context context) {
+        hasOwnBackground=true;
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);actionBar.setBackButtonContentDescription(LocaleController.getString(R.string.AccDescrGoBack));
+        actionBar.setTitle(LocaleController.getString(R.string.ChatBackground));
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick(){@Override public void onItemClick(int id){if(id==-1)finishFragment();}});
+        FrameLayout root=new FrameLayout(context);root.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        listView=new RecyclerListView(context,getResourceProvider());listView.setVerticalScrollBarEnabled(false);listView.setItemAnimator(null);
+        listView.setLayoutManager(layoutManager=new LinearLayoutManager(context));
+        updateLoomWallpaperRows();listView.setAdapter(listAdapter=new ListAdapter(context));
+        root.addView(listView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT));
+        return fragmentView=root;
+    }
+
     public WallpapersListActivity(int type) {
         this(type, 0);
     }
@@ -429,6 +529,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     }
     @Override
     public boolean onFragmentCreate() {
+        if(isLoomTransport())return loomWallpaperSource!=null&&super.onFragmentCreate();
         if (currentType == TYPE_ALL || currentType == TYPE_CHANNEL_PATTERNS) {
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wallpapersDidLoad);
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewWallpapper);
@@ -458,6 +559,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     public void onFragmentDestroy() {
+        if(isLoomTransport()){LoomWallpaperSource source=loomWallpaperSource;loomWallpaperSource=null;loomWallpaperRows.clear();super.onFragmentDestroy();if(source!=null)source.closed(this);return;}
         if (currentType == TYPE_ALL || currentType == TYPE_CHANNEL_PATTERNS) {
             searchAdapter.onDestroy();
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.wallpapersDidLoad);
@@ -472,11 +574,12 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     protected boolean useSimpleActionBar() {
-        return true;
+        return !isLoomTransport();
     }
 
     @Override
     public View createView(Context context) {
+        if(isLoomTransport())return createLoomWallpaperView(context);
         colorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         colorFramePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         colorFramePaint.setStrokeWidth(dp(1));
@@ -798,12 +901,13 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
+        return isLoomTransport()?null:listView;
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        if(isLoomTransport()){if(loomWallpaperSource!=null)showLoomWallpaper(loomWallpaperSource.selectedWallpaper());return;}
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
         if (dialogId != 0) {
@@ -858,16 +962,19 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if(isLoomTransport()){if(listAdapter!=null){updateLoomWallpaperRows();listAdapter.notifyDataSetChanged();}return;}
         fixLayout();
     }
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if(isLoomTransport())return;
         updater.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
     public void saveSelfArgs(Bundle args) {
+        if(isLoomTransport())return;
         String currentPicturePath = updater.getCurrentPicturePath();
         if (currentPicturePath != null) {
             args.putString("path", currentPicturePath);
@@ -876,6 +983,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     public void restoreSelfArgs(Bundle args) {
+        if(isLoomTransport())return;
         updater.setCurrentPicturePath(args.getString("path"));
     }
 
@@ -993,6 +1101,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if(isLoomTransport())return;
         if (id == NotificationCenter.wallpapersDidLoad) {
             ArrayList<TLRPC.WallPaper> arrayList = (ArrayList<TLRPC.WallPaper>) args[0];
             patterns.clear();
@@ -1791,16 +1900,25 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            if(isLoomTransport())return false;
             return holder.getItemViewType() == 0;
         }
 
         @Override
         public int getItemCount() {
+            if(isLoomTransport())return (loomWallpaperRows.size()+2)/3;
             return rowCount;
         }
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if(isLoomTransport()) {
+                WallpaperCell cell=WallpaperCell.forLoom(mContext,choice->{
+                    if(loomWallpaperSource!=null&&loomWallpaperRows.contains(choice)&&isLoomWallpaperChoice(choice))loomWallpaperSource.selectWallpaper(WallpapersListActivity.this,choice);
+                });
+                cell.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));
+                return new RecyclerListView.Holder(cell);
+            }
             View view;
             switch (viewType) {
                 case 0: {
@@ -1833,6 +1951,12 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if(isLoomTransport()){
+                WallpaperCell cell=(WallpaperCell)holder.itemView;int start=position*3;
+                cell.setParams(3,position==0,position==(loomWallpaperRows.size()+2)/3-1);
+                for(int i=0;i<3;i++){Integer choice=start+i<loomWallpaperRows.size()?loomWallpaperRows.get(start+i):null;cell.setLoomWallpaper(i,choice,choice!=null&&choice==loomWallpaperChoice);}
+                return;
+            }
             switch (holder.getItemViewType()) {
                 case 0: {
                     TextCell textCell = (TextCell) holder.itemView;
@@ -1928,6 +2052,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         public int getItemViewType(int position) {
+            if(isLoomTransport())return 2;
             if (position == uploadImageRow || position == galleryRow || position == setColorRow || position == resetRow) {
                 return 0;
             } else if (position == resetInfoRow || position == galleryHintRow) {
@@ -1940,6 +2065,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
+        if(isLoomTransport())return super.getThemeDescriptions();
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(fragmentView, 0, null, null, null, null, Theme.key_windowBackgroundGray));
@@ -1960,7 +2086,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     @Override
     public boolean isSupportEdgeToEdge() {
-        return true;
+        return !isLoomTransport();
     }
 
     /** theme editor: colors this page shows (former ThemeDescription keys) */

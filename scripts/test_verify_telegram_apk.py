@@ -28,6 +28,7 @@ def fake_dex(names,tail=b""):
 MANIFEST='''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
  package="io.loom.next.telegrampreview" android:versionName="0.0.1-alpha-telegram-preview">
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -88,6 +89,11 @@ class GateTests(unittest.TestCase):
     def test_only_legacy_bounded_audio_permissions(self):
         for manifest in (MANIFEST.replace(' android:maxSdkVersion="32"',''),MANIFEST.replace('android:maxSdkVersion="32"','android:maxSdkVersion="33"'),MANIFEST.replace('android.permission.READ_MEDIA_AUDIO','android.permission.READ_MEDIA_IMAGES'),MANIFEST.replace('<application','<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/><application')):
             with self.assertRaises(ValueError):self.run_fixture(manifest)
+    def test_private_notification_permission_without_background_service(self):
+        self.assertIn("android.permission.POST_NOTIFICATIONS",self.run_fixture(MANIFEST)["permissions"])
+        for p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.WAKE_LOCK", "android.permission.RECEIVE_BOOT_COMPLETED"):
+            with self.assertRaisesRegex(ValueError,"Unexpected Android permission"):self.run_fixture(MANIFEST.replace("<application",f'<uses-permission android:name="{p}"/><application'))
+        with self.assertRaises(ValueError):self.run_fixture(MANIFEST.replace('<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',''))
     def test_foreground_location_only(self):
         with self.assertRaises(ValueError):self.run_fixture(MANIFEST.replace("<application",'<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/><application'))
         with self.assertRaises(ValueError):self.run_fixture(MANIFEST.replace('<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>', ""))

@@ -8,6 +8,9 @@ REQUIRED_CLASSES = {
     "Lorg/telegram/ui/DialogsActivity;",
     "Lorg/telegram/ui/ChatActivity;",
     "Lorg/telegram/ui/SettingsActivity;",
+    "Lorg/telegram/ui/NotificationsSettingsActivity;",
+    "Lorg/telegram/loom/LoomPrivateNotificationHost;",
+    "Lio/loom/next/session/PrivateMessageNotifications;",
     "Lorg/telegram/ui/ProfileActivity;",
     "Lorg/telegram/ui/PhotoViewer;",
     "Lorg/telegram/ui/Components/ChatAttachAlert;",
@@ -119,6 +122,8 @@ def main():
     if args.package == "io.loom.next.lockcandidate" and args.version == "0.0.1-alpha-telegram-lock-candidate":
         require(permission_names.count("android.permission.USE_BIOMETRIC")==1,"Internal app-lock requires system biometric permission")
         allowed_permissions.add("android.permission.USE_BIOMETRIC")
+    require(permission_names.count("android.permission.POST_NOTIFICATIONS")==1,"Private foreground notifications require explicit system permission")
+    allowed_permissions.add("android.permission.POST_NOTIFICATIONS")
     # AndroidX may generate a package-local dynamic receiver guard. It is safe
     # only if the same manifest declares it as signature-protected.
     self_permission=args.package+".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"

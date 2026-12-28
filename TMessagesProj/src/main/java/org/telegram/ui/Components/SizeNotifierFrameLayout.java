@@ -39,6 +39,7 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
 
     private Rect rect = new Rect();
     private Drawable backgroundDrawable;
+    private boolean loomStaticWallpaper;
     private boolean backgroundMotion;
     private Drawable oldBackgroundDrawable;
     private boolean oldBackgroundMotion;
@@ -443,14 +444,21 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
 
+    /** Uses the original static BackgroundView pipeline, without gifts,
+     * seasonal animations, native gradients, global remote wallpaper or parallax. */
+    public void setLoomStaticWallpaper(Drawable drawable){
+        if(!(drawable instanceof ColorDrawable)&&!(drawable instanceof BitmapDrawable))throw new IllegalArgumentException("Only static local wallpaper");
+        loomStaticWallpaper=true;setBackgroundImage(drawable,false);
+    }
     public void setBackgroundImage(Drawable bitmap, boolean motion) {
+        if(loomStaticWallpaper&&(!(bitmap instanceof ColorDrawable)&&!(bitmap instanceof BitmapDrawable)||motion))throw new IllegalArgumentException("Static Loom wallpaper only");
         if (backgroundDrawable == bitmap) {
             return;
         }
         if (backgroundView == null) {
             addView(backgroundView = new BackgroundView(getContext()), 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-            addView(giftContainer = new GiftContainer(getContext()), 1, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
-            giftView = giftContainer.gift;
+            if(!loomStaticWallpaper){addView(giftContainer = new GiftContainer(getContext()), 1, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
+            giftView = giftContainer.gift;}
             checkLayerType();
         }
         if (backgroundDrawable instanceof MotionBackgroundDrawable) {
@@ -664,6 +672,7 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
     private void checkSnowflake(Canvas canvas) {
+        if(loomStaticWallpaper)return;
         if (backgroundView != null && Theme.canStartHolidayAnimation() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND)) {
             if (snowflakesEffect == null) {
                 snowflakesEffect = new SnowflakesEffect(1);
@@ -699,10 +708,12 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
     protected Drawable getNewDrawable() {
+        if(loomStaticWallpaper)return backgroundDrawable;
         return Theme.getCachedWallpaperNonBlocking();
     }
 
     protected boolean getNewDrawableMotion() {
+        if(loomStaticWallpaper)return false;
         return Theme.isWallpaperMotion();
     }
 

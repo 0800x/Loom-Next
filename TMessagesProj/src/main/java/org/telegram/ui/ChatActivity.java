@@ -2604,6 +2604,7 @@ public class ChatActivity extends BaseFragment implements
         void refresh(ChatActivity screen, String loomConversationId);
         void sendText(ChatActivity screen, String loomConversationId, String text);
         void closed(ChatActivity screen, String loomConversationId);
+        default int localWallpaper(ChatActivity screen,String conversationId){return WallpapersListActivity.LOOM_WALLPAPER_DEFAULT;}
         default boolean supportsAttachments(ChatActivity screen, String conversationId) { return false; }
         default void requestAttachment(ChatActivity screen, String conversationId) {}
         default boolean supportsPhotos(ChatActivity screen, String conversationId) { return false; }
@@ -3090,6 +3091,7 @@ public class ChatActivity extends BaseFragment implements
     private LoomReplyRow loomReplyDraft;
     private String loomPendingReplyTarget;
     private SizeNotifierFrameLayout loomChatRoot;
+    private int loomWallpaperChoice=WallpapersListActivity.LOOM_WALLPAPER_DEFAULT;
     private RecyclerListView loomChatList;
     private LinearLayoutManager loomChatManager;
     private ChatActivityAdapter loomChatAdapter;
@@ -3705,11 +3707,30 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    public void showLoomWallpaper(int choice){
+        if(android.os.Looper.myLooper()!=android.os.Looper.getMainLooper())throw new IllegalStateException("Wallpaper requires main thread");
+        if(!isLoomTransport()||loomChatSource==null||!WallpapersListActivity.isLoomWallpaperChoice(choice))return;
+        loomWallpaperChoice=choice;
+        if(loomChatRoot!=null){
+            // Preserve the existing default solid-root path until a wallpaper is chosen.
+            if(choice==WallpapersListActivity.LOOM_WALLPAPER_DEFAULT&&loomChatRoot.getBackgroundImage()==null)
+                loomChatRoot.setBackgroundColor(getThemedColor(Theme.key_chat_wallpaper));
+            else loomChatRoot.setLoomStaticWallpaper(WallpapersListActivity.createLoomWallpaper(loomChatRoot.getContext(),choice));
+        }
+        if(loomSideControlsColor!=null)loomSideControlsColor.setColor(WallpapersListActivity.loomWallpaperColor(choice));
+    }
     private View createLoomChatView(Context context) {
         // Original upstream wallpaper container, list, bubble cell and composer.
         Theme.createChatResources(context, false);
-        loomChatRoot = new SizeNotifierFrameLayout(context);
+        loomChatRoot = new SizeNotifierFrameLayout(context){
+            @Override protected boolean isActionBarVisible(){return false;}
+            @Override protected boolean isStatusBarVisible(){return false;}
+            @Override protected boolean useRootView(){return false;}
+        };
+        int requested=loomChatSource==null?WallpapersListActivity.LOOM_WALLPAPER_DEFAULT:loomChatSource.localWallpaper(this,loomConversationId());
+        loomWallpaperChoice=WallpapersListActivity.isLoomWallpaperChoice(requested)?requested:WallpapersListActivity.LOOM_WALLPAPER_DEFAULT;
         loomChatRoot.setBackgroundColor(getThemedColor(Theme.key_chat_wallpaper));
+        if(loomWallpaperChoice!=WallpapersListActivity.LOOM_WALLPAPER_DEFAULT)loomChatRoot.setLoomStaticWallpaper(WallpapersListActivity.createLoomWallpaper(context,loomWallpaperChoice));
         fragmentView = loomChatRoot;
         if (actionBar != null) {
             // Genuine original chat header and avatar geometry, not a second title over the toolbar.
@@ -3759,7 +3780,7 @@ public class ChatActivity extends BaseFragment implements
         // Original page-down side-control widget with local solid GlassSourceColor only.
         // No real wallpaper capture/JNI or unsupported mentions/reactions/search controls.
         loomSideControlsColor = new org.telegram.utils.glass.source.GlassSourceColor();
-        loomSideControlsColor.setColor(getThemedColor(Theme.key_chat_wallpaper));
+        loomSideControlsColor.setColor(WallpapersListActivity.loomWallpaperColor(loomWallpaperChoice));
         BlurredBackgroundDrawableViewFactory localFactory = new BlurredBackgroundDrawableViewFactory(loomSideControlsColor);
         BlurredBackgroundColorProviderThemed localColors = new BlurredBackgroundColorProviderThemed(getResourceProvider(), Theme.key_chat_messagePanelBackground, 1f);
         loomSideControls = new ChatActivitySideControlsButtonsLayout(context, getResourceProvider(), localColors, localFactory);
@@ -50234,9 +50255,9 @@ public class ChatActivity extends BaseFragment implements
     public void onThemeColorsChanged() {
         if (isLoomTransport()) {
             super.onThemeColorsChanged();
-            if (loomChatRoot != null) loomChatRoot.setBackgroundColor(getThemedColor(Theme.key_chat_wallpaper));
+            if (loomChatRoot != null) showLoomWallpaper(loomWallpaperChoice);
             if (avatarContainer != null) avatarContainer.updateColors();
-            if (loomSideControlsColor != null) loomSideControlsColor.setColor(getThemedColor(Theme.key_chat_wallpaper));
+            if (loomSideControlsColor != null) loomSideControlsColor.setColor(WallpapersListActivity.loomWallpaperColor(loomWallpaperChoice));
             if (loomSideControls != null) loomSideControls.updateColors();
             if (chatActivityEnterView != null) chatActivityEnterView.updateColors();
             if (loomChatAdapter != null) loomChatAdapter.notifyDataSetChanged();

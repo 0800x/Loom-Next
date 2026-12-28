@@ -105,6 +105,8 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
         void navigateToConversation(String id,CharSequence title);
         void sendFinished(String id,boolean ok,CharSequence error);
         void clearSensitiveState();
+        /** Foreground generic notification signal only; no sender, routing, plaintext or row data. */
+        default void privateMessageAvailable() {}
         default void showForwardTargets(String sourceConversation,String sourceRow,List<ForwardTarget> targets,CharSequence error) {}
         default void forwardFinished(String sourceConversation,String sourceRow,String targetConversation,boolean queued,CharSequence error) {}
         default void controlFinished(String conversation,String rowId,ControlAction action,boolean accepted,CharSequence error) {}
@@ -156,6 +158,11 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     private final java.util.HashSet<String> blockedPeers=new java.util.HashSet<>();
     private final AtomicBoolean syncRunning=new AtomicBoolean(),promptOpen=new AtomicBoolean();
     private volatile boolean active=true,closed;
+    private static final class NoticeEpoch {final ForegroundNotificationPolicy policy=new ForegroundNotificationPolicy();boolean caughtUp;}
+    private volatile boolean noticesOptedIn;
+    private volatile NoticeEpoch noticeEpoch;
+    public void setForegroundNotifications(boolean enabled){noticesOptedIn=enabled;if(!enabled||closed||!active)noticeEpoch=null;else if(noticeEpoch==null)noticeEpoch=new NoticeEpoch();}
+
     private java.util.concurrent.CompletableFuture<Void> closing;
     private static final java.util.concurrent.ScheduledExecutorService LOCK_DEADLINES=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"Loom lock cleanup deadline");t.setDaemon(true);return t;});
     private volatile String selected;
@@ -202,10 +209,10 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             });}
         });
     }
-    public void start(){active=true;main.removeCallbacks(tick);main.post(tick);submit(()->{
+    public void start(){active=true;if(noticesOptedIn&&noticeEpoch==null&&!closed)noticeEpoch=new NoticeEpoch();main.removeCallbacks(tick);main.post(tick);submit(()->{
         try{store(enrollment.localSessionForCustody());files.resume(binding);}catch(Exception ignored){}
     });}
-    public void pause(){cancelVideoLoad();active=false;main.removeCallbacks(tick);stopVoicePlayback();}
+    public void pause(){cancelVideoLoad();active=false;noticeEpoch=null;main.removeCallbacks(tick);stopVoicePlayback();}
     private void ui(Runnable r){main.post(()->{if(!closed&&!activity.isFinishing()&&!activity.isDestroyed())r.run();});}
     private String label(int res){return activity.getString(res);}
     private void submit(Runnable r){if(!closed)WORKER.submit(()->{if(!closed)r.run();});}
@@ -251,7 +258,9 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     public void refreshMessages(String conversationId){if(!java.util.Objects.equals(selected,conversationId)){cancelVideoLoad();stopVoicePlayback();submit(()->{musicInfo.clear();videoCovers.clear();});}selected=conversationId;synchronize();}
     private void synchronize(){
         if(closed||!active||!syncRunning.compareAndSet(false,true))return;
+        final NoticeEpoch notices=noticeEpoch;
         submit(()->{
+            final java.util.LinkedHashSet<String> freshRows=new java.util.LinkedHashSet<>();
             try(AccountEnrollment.DeviceContext context=enrollment.openDeviceContext();ChatApi api=api(context)){
                 store(context.session);
                 ChatApi.Peer own=own(api,context);
@@ -263,15 +272,20 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     }
                 }
                 // Small pages and bounded iterations; persist event+cursor before processing.
-                processEvents(api,own,context);
+                processEvents(api,own,context,java.util.Collections.emptySet(),freshRows);
                 int pageSize=3;boolean caughtUp=false;
                 for(int pageNumber=0;pageNumber<4;pageNumber++){
                     ChatApi.SyncPage page=api.sync(store.cursor(),pageSize);
                     ArrayList<JSONObject> rows=new ArrayList<>();
+                    java.util.HashSet<String> freshEvents=new java.util.HashSet<>();
+                    if(notices!=null&&notices.caughtUp&&notices==noticeEpoch){
+                        java.util.HashSet<String> staged=new java.util.HashSet<>();for(JSONObject old:store.events())staged.add(old.getString("eventId"));
+                        for(ChatApi.Event e:page.events)if("message.created".equals(e.kind)&&!staged.contains(e.eventId))freshEvents.add(e.eventId);
+                    }
                     for(ChatApi.Event e:page.events)rows.add(new JSONObject().put("eventId",e.eventId).put("kind",e.kind).put("order",e.order).put("payload",e.payload));
                     try{if(!rows.isEmpty()||!page.nextCursor.equals(store.cursor()))store.stage(page.nextCursor,rows);}
                     catch(EncryptedChatStore.StorageFull full){if(pageSize>1){pageSize=1;pageNumber--;continue;}throw full;}
-                    processEvents(api,own,context);
+                    processEvents(api,own,context,freshEvents,freshRows);
                     if(!page.hasMore){caughtUp=true;break;}
                 }
                 flush(api,own,context);
@@ -282,6 +296,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                     List<String> acks=store.pendingAcks();if(!acks.isEmpty()){api.ackReceived(acks);store.acknowledge(acks);}
                     String id=selected;
                     if(active&&id!=null)markRead(api,id);
+                    finishNoticeBatch(notices,freshRows,context.session);
                 }
                 render(null);files.resume(binding);
             }catch(EncryptedChatStore.StorageFull e){safeRender(label(R.string.loom_chat_storage_full));}
@@ -290,7 +305,29 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
             finally{syncRunning.set(false);}
         });
     }
-    private void processEvents(ChatApi api,ChatApi.Peer own,AccountEnrollment.DeviceContext context)throws Exception{
+    /** Worker only; no new alert on incomplete sync, old pinned/staged events, or historical catchup.
+     * Delay decision until all current controls are folded; a tombstone never alerts. */
+    private void finishNoticeBatch(NoticeEpoch epoch,java.util.Set<String> freshRows,AccountApi.Session scope){
+        if(epoch==null||epoch!=noticeEpoch||!active||closed||!noticesOptedIn)return;
+        try{
+            if(!epoch.caughtUp){for(JSONObject old:store.messages())epoch.policy.shouldNotify(old,false,false,true,false,false);epoch.policy.caughtUp();epoch.caughtUp=true;return;}
+            java.util.HashSet<String> candidateConversations=new java.util.HashSet<>();
+            for(String rowId:freshRows){JSONObject m=store.message(rowId);if(m==null)continue;String conversation=m.getString("conversation");if(m.getLong("order")<=store.readOrder(conversation)||store.isDeleted(conversation,rowId))continue;
+                JSONObject c=store.conversation(conversation);if(c==null||blockedPeers.contains(c.getString("peer")))continue;
+                // No notification for a live update, invalid location or previous session anchor.
+                String wire=m.getString("text");if(wire.startsWith(LoomContentProjection.PREFIX)){
+                    io.loom.next.auth.LocationContentCodec.Point point=io.loom.next.auth.LocationContentCodec.decode(wire);
+                    if(point==null&&LoomContentProjection.forwardableText(wire)==null){try(VerifiedFileAttachment ignored=VerifiedFileAttachment.parseMedia(wire,node.authority)){}catch(RuntimeException malformed){continue;}}
+                    if(point!=null&&point.kind==io.loom.next.auth.LocationContentCodec.Kind.LIVE){boolean anchor=false;for(LocationFold.Anchor a:LocationFold.fromStore(store,scope,conversation,0).anchors)if(a.rowId.equals(rowId)&&a.status!=LocationFold.Status.STOPPED&&a.status!=LocationFold.Status.EXPIRED)anchor=true;if(!anchor)continue;}
+                }
+                boolean muted=c.optBoolean("muted",false)||c.optBoolean("isMuted",false);
+                if(epoch.policy.shouldNotify(m,true,true,conversation.equals(selected),muted,false))candidateConversations.add(conversation);
+            }
+            // No raw sender or even conversation identifier crosses the host notification boundary.
+            if(!candidateConversations.isEmpty()){final java.util.Set<String> internal=java.util.Collections.unmodifiableSet(candidateConversations);ui(()->{if(epoch==noticeEpoch&&active&&noticesOptedIn&&internal.stream().anyMatch(c->!c.equals(selected)))view.privateMessageAvailable();});}
+        }catch(Exception invalidOrUnavailable){/* Notification is optional; never break delivery/custody. */}
+    }
+    private void processEvents(ChatApi api,ChatApi.Peer own,AccountEnrollment.DeviceContext context,java.util.Set<String> freshEvents,java.util.Set<String> freshRows)throws Exception{
         HashMap<String,ChatApi.Peer> peers=new HashMap<>();
         List<JSONObject> events=store.events();
         Collections.sort(events,(a,b)->Long.compare(a.optLong("order"),b.optLong("order")));
@@ -321,8 +358,11 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
                 long order=p.getLong("serverOrder");if(order<1)throw new SecurityException("Invalid message order");
                 String clientId=p.getString("clientId"),messageId=p.getString("id");
                 if(clientId.isEmpty()||clientId.length()>256||messageId.isEmpty()||messageId.length()>256)throw new SecurityException("Invalid message identifier");
-                store.receiveTyped(eventId,conversation,header.senderIdentityId,clientId,messageId,ciphertext,header.signature,
+                String rowKey=header.senderIdentityId+"|"+clientId;
+                boolean newIncoming=false;if(freshEvents.contains(eventId)&&"TEXT".equals(type)&&!sender.equals(context.session.address))try{newIncoming=store.message(rowKey)==null;}catch(Exception ignored){/* optional alert cannot affect message custody */}
+                boolean committed=store.receiveTyped(eventId,conversation,header.senderIdentityId,clientId,messageId,ciphertext,header.signature,
                      text,sender.equals(context.session.address),order,timestamp(p.getString("createdAt")),header.replyToMessageId,type);
+                if(committed&&newIncoming)freshRows.add(rowKey);
             }catch(SecurityException|IllegalArgumentException|org.json.JSONException invalid){
                 // Cryptographic failures are never rendered or acknowledged. Keep the
                 // original staged encrypted event for audit, don't spin on it forever.
@@ -896,7 +936,7 @@ public final class LoomMessengerCoordinator implements AutoCloseable {
     /** UI and authorization are revoked synchronously; queued prior worker tasks
      * cannot open a new controller until old network/media/native cleanup completes. */
     public synchronized java.util.concurrent.CompletableFuture<Void> closeAndDrain(){
-        if(closing!=null)return closing;closing=new java.util.concurrent.CompletableFuture<>();closed=true;active=false;main.removeCallbacks(tick);cancelVideoLoad();stopVoicePlayback();voicePlayer.close();files.close();
+        if(closing!=null)return closing;closing=new java.util.concurrent.CompletableFuture<>();closed=true;active=false;noticeEpoch=null;noticesOptedIn=false;main.removeCallbacks(tick);cancelVideoLoad();stopVoicePlayback();voicePlayer.close();files.close();
         java.util.concurrent.CompletableFuture<Void> workerDone=new java.util.concurrent.CompletableFuture<>();WORKER.execute(()->{try{musicInfo.clear();videoCovers.clear();photoPreviews.clear();photoLoading.clear();photoFailed.clear();exportStates.clear();deletionNotified.clear();profileSnapshot=null;store=null;mediaStore=null;binding=null;ownAddress=null;ownDisplayName=null;workerDone.complete(null);}catch(RuntimeException failure){workerDone.completeExceptionally(new IllegalStateException("Direct worker cleanup incomplete"));}});
         workerDone.thenCompose(unused->files.closeAndDrain()).thenCompose(unused->voicePlayer.closeAndDrain()).whenComplete((unused,error)->{if(error==null)closing.complete(null);else closing.completeExceptionally(new IllegalStateException("Direct cleanup incomplete"));});
         java.util.concurrent.ScheduledFuture<?> limit=LOCK_DEADLINES.schedule(()->closing.completeExceptionally(new IllegalStateException("Direct cleanup deadline")),45,java.util.concurrent.TimeUnit.SECONDS);closing.whenComplete((unused,error)->limit.cancel(false));return closing;

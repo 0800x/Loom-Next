@@ -58,6 +58,7 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         private CheckBox checkBox;
         private View selector;
         private boolean isSelected;
+        private Drawable loomDrawable;
 
         private AnimatorSet animator;
         private AnimatorSet animatorSet;
@@ -67,6 +68,11 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         public WallpaperView(Context context) {
             super(context);
             setWillNotDraw(false);
+            if(loomPresentation){
+                selector=new View(context);selector.setBackgroundDrawable(Theme.getSelectorDrawable(false));selector.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                addView(selector,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT));
+                setFocusable(true);return;
+            }
 
             imageView = new BackupImageView(context) {
                 @Override
@@ -113,7 +119,18 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
             return super.onTouchEvent(event);
         }
 
+        private void setLoomWallpaper(Integer choice,boolean selected) {
+            currentWallpaper=choice;isSelected=selected;
+            loomDrawable=choice==null?null:WallpapersListActivity.createLoomWallpaper(getContext(),choice);
+            setVisibility(choice==null?GONE:VISIBLE);setClickable(choice!=null);setSelected(selected);
+            setContentDescription(choice==null?null:WallpapersListActivity.loomWallpaperLabel(getContext(),choice));
+            invalidate();
+        }
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info){
+            super.onInitializeAccessibilityNodeInfo(info);if(loomPresentation){info.setClassName(android.widget.Button.class.getName());info.setSelected(isSelected);}
+        }
         public void setWallpaper(Object object, Object selectedWallpaper, Drawable themedWallpaper, boolean themed) {
+            if(loomPresentation)throw new IllegalStateException("Only built-in local wallpapers allowed");
             currentWallpaper = object;
             imageView.setVisibility(VISIBLE);
             imageView2.setVisibility(INVISIBLE);
@@ -300,6 +317,19 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            if(loomPresentation){
+                if(loomDrawable!=null){
+                    int width=getMeasuredWidth(),height=getMeasuredHeight();
+                    if(loomDrawable instanceof android.graphics.drawable.BitmapDrawable&&loomDrawable.getIntrinsicWidth()>0&&loomDrawable.getIntrinsicHeight()>0){
+                        float scale=Math.max(width/(float)loomDrawable.getIntrinsicWidth(),height/(float)loomDrawable.getIntrinsicHeight());
+                        int w=(int)Math.ceil(loomDrawable.getIntrinsicWidth()*scale),h=(int)Math.ceil(loomDrawable.getIntrinsicHeight()*scale);
+                        loomDrawable.setBounds((width-w)/2,(height-h)/2,(width+w)/2,(height+h)/2);
+                    }else loomDrawable.setBounds(0,0,width,height);
+                    canvas.save();canvas.clipRect(0,0,width,height);loomDrawable.draw(canvas);canvas.restore();
+                }
+                if(isSelected){circlePaint.setColor(Theme.serviceMessageColorBackup);int cx=getMeasuredWidth()/2,cy=getMeasuredHeight()/2;canvas.drawCircle(cx,cy,dp(20),circlePaint);checkDrawable.setBounds(cx-checkDrawable.getIntrinsicWidth()/2,cy-checkDrawable.getIntrinsicHeight()/2,cx+checkDrawable.getIntrinsicWidth()/2,cy+checkDrawable.getIntrinsicHeight()/2);checkDrawable.draw(canvas);}
+                return;
+            }
             if (drawStubBackground && checkBox.isChecked() || !imageView.getImageReceiver().hasBitmapImage() || imageView.getImageReceiver().getCurrentAlpha() != 1.0f) {
                 canvas.drawRect(0, 0, getMeasuredWidth(), getMeasuredHeight(), backgroundPaint);
             }
@@ -324,6 +354,8 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
 }
 
     private WallpaperView[] wallpaperViews;
+    private final boolean loomPresentation;
+    private java.util.function.IntConsumer loomSelection;
     private int spanCount = 3;
     private boolean isTop;
     private boolean isBottom;
@@ -337,8 +369,13 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         this(context, 5);
     }
 
-    public WallpaperCell(Context context, int size) {
-        super(context);
+    public WallpaperCell(Context context, int size) { this(context,size,false); }
+    public static WallpaperCell forLoom(Context context,java.util.function.IntConsumer selection){
+        if(selection==null)throw new IllegalArgumentException("Wallpaper selection callback required");
+        WallpaperCell cell=new WallpaperCell(context,3,true);cell.loomSelection=selection;return cell;
+    }
+    private WallpaperCell(Context context,int size,boolean loomPresentation){
+        super(context);this.loomPresentation=loomPresentation;
 
         wallpaperViews = new WallpaperView[size];
         for (int a = 0; a < wallpaperViews.length; a++) {
@@ -346,8 +383,9 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
             wallpaperView.setClipToOutline(true);
             int num = a;
             addView(wallpaperView);
-            wallpaperView.setOnClickListener(v -> onWallpaperClick(wallpaperView.currentWallpaper, num));
-            wallpaperView.setOnLongClickListener(v -> onWallpaperLongClick(wallpaperView.currentWallpaper, num));
+            if(loomPresentation){wallpaperView.setOnClickListener(v->{if(loomSelection!=null&&wallpaperView.currentWallpaper instanceof Integer&&wallpaperView.getVisibility()==VISIBLE)loomSelection.accept((Integer)wallpaperView.currentWallpaper);});}
+            else {wallpaperView.setOnClickListener(v -> onWallpaperClick(wallpaperView.currentWallpaper, num));
+            wallpaperView.setOnLongClickListener(v -> onWallpaperLongClick(wallpaperView.currentWallpaper, num));}
         }
 
         framePaint = new Paint();
@@ -361,6 +399,10 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         backgroundPaint.setColor(Theme.getColor(Theme.key_sharedMedia_photoPlaceholder));
     }
 
+    public void setLoomWallpaper(int index,Integer choice,boolean selected){
+        if(!loomPresentation||index<0||index>=wallpaperViews.length||choice!=null&&!WallpapersListActivity.isLoomWallpaperChoice(choice))throw new IllegalArgumentException("Local wallpaper cell only");
+        currentType=WallpapersListActivity.TYPE_ALL;wallpaperViews[index].setLoomWallpaper(choice,selected);
+    }
     protected void onWallpaperClick(Object wallPaper, int index) {
 
     }
@@ -398,7 +440,8 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         int t = isTop ? AndroidUtilities.dp(12) : 0;
         for (int a = 0; a < spanCount; a++) {
             int w = wallpaperViews[a].getMeasuredWidth();
-            wallpaperViews[a].layout(l, t, l + w, t + wallpaperViews[a].getMeasuredHeight());
+            int x=loomPresentation&&org.telegram.messenger.LocaleController.isRTL?getMeasuredWidth()-l-w:l;
+            wallpaperViews[a].layout(x, t, x + w, t + wallpaperViews[a].getMeasuredHeight());
             l += w + AndroidUtilities.dp(3);
         }
     }
@@ -409,8 +452,9 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
         isBottom = bottom;
         for (int a = 0; a < wallpaperViews.length; a++) {
             if ((top || bottom) && (a == 0 || (a == columns - 1))) {
+                boolean rtl=loomPresentation&&org.telegram.messenger.LocaleController.isRTL;
                 wallpaperViews[a].setOutlineProvider(ViewOutlineProviderImpl.boundsWithRound(dp(16),
-                    a == 0, top, (a == columns - 1), bottom));
+                    rtl?a==columns-1:a==0, top, rtl?a==0:a==columns-1, bottom));
             } else {
                 wallpaperViews[a].setOutlineProvider(null);
             }
@@ -438,6 +482,7 @@ public class WallpaperCell extends FrameLayout implements Theme.Colorable {
     @Override
     public void invalidate() {
         super.invalidate();
+        if(wallpaperViews==null)return;
         for (int a = 0; a < spanCount; a++) {
             wallpaperViews[a].invalidate();
         }

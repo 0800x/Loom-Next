@@ -15,6 +15,7 @@ public final class LoomNativeBridge {
         void pause();
         void destroy();
         boolean back();
+        default void inboxIntent(Intent intent) {}
         default void configurationChanged(Configuration c) {}
         default void activityResult(int requestCode,int resultCode,Intent data) {}
         default void permissionResult(int requestCode,String[] permissions,int[] grantResults) {}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomWallpaperDefault">پس‌زمینه پیش‌فرض</string>
+    <string name="LoomWallpaperBundledPattern">طرح داخلی (ثابت)</string>
+    <string name="LoomWallpaperColor">رنگ %1$s</string>
+</resources>

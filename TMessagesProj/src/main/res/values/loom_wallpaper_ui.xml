@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="LoomWallpaperDefault">Default background</string>
+    <string name="LoomWallpaperBundledPattern">Built-in pattern (static)</string>
+    <string name="LoomWallpaperColor">Color %1$s</string>
+</resources>
