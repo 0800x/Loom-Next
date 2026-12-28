@@ -238,7 +238,13 @@ public final class LoomGroupWorker implements AutoCloseable {
     public String sendText(String group,String message)throws Exception{String op=queueText(group,message);drainInternal();return op;}
     /** Queued only, not delivered. The explicit drain handles exact immutable retries. */
     public String queueText(String group,String message)throws Exception{
-        if(message==null||message.trim().isEmpty()||utf8(message).length>MAX_TEXT_BYTES)throw new IllegalArgumentException("Invalid MLS text");initialize();drainInternal();if(!syncSliceInternal(group,8))throw new CatchUpRequired();GroupApi.State current=catalogue(group);if(current==null||!current.hasDevice(session.deviceId))throw new SecurityException("Group cryptographic membership unavailable");
+        if(message==null||message.trim().isEmpty()||utf8(message).length>MAX_TEXT_BYTES)throw new IllegalArgumentException("Invalid MLS text");
+        guard();GroupApi.State accepted=catalogue(group);
+        // A durably authenticated removal is already authoritative for denial.
+        // Do not republish a credential, touch the outbox or query the network
+        // before rejecting it. Only a later authenticated sync can change this.
+        if(accepted!=null&&!accepted.hasDevice(session.deviceId))throw new SecurityException("Group cryptographic membership unavailable");
+        initialize();drainInternal();if(!syncSliceInternal(group,8))throw new CatchUpRequired();GroupApi.State current=catalogue(group);if(current==null||!current.hasDevice(session.deviceId))throw new SecurityException("Group cryptographic membership unavailable");
         guard();GroupApi.State latest=api.state(group);guard();rosterUnchanged(current,latest);verifyRoster(current);byte[] clear=utf8(new JSONObject().put("text",message).toString());
         try{MlsCustody.Snapshot base=store.snapshot();MlsCustody.Candidate encrypted=store.nativeCall(base,fields("encrypt",group).put("bytes",arr(clear)));JSONObject r=encrypted.result();if(r.getLong("epoch")!=current.epoch)throw new SecurityException("Native send epoch mismatch");String opId=GroupApi.newOperationId();GroupApi.PreparedOperation op=api.prepareApplication(group,opId,current.epoch,bytes(r.getJSONArray("bytes"),MlsCustody.MAX_RECORD));byte[] payload=historyPayload(opId,session.deviceId,message,true,false);try{stage(base,encrypted,op,MlsCustody.Kind.MESSAGE,payload);}finally{Arrays.fill(payload,(byte)0);}return opId;}finally{Arrays.fill(clear,(byte)0);}
     }

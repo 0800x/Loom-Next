@@ -75,7 +75,9 @@ public final class LoomTelegramAppLockEndToEndTest {
         await("Actual authenticated disable did not reveal an unlocked route",()->ui(()->(settingsShown(a)||dialogs(a))&&lock(a.getWindow().getDecorView())==null&&a.hasWindowFocus()));
         if(ui(()->dialogs(a)))settings();
         revealLockSetting(a);
-        LoomTelegramEndToEndTest.visible(withText(org.telegram.messenger.R.string.LoomDeviceAppLockDisabled));
+        LoomTelegramEndToEndTest.visible(allOf(withText(org.telegram.messenger.R.string.LoomDeviceAppLockDisabled),
+                isDescendantOfA(allOf(isAssignableFrom(SettingsActivity.SettingCell.class),
+                        withTagValue(org.hamcrest.Matchers.is((Object)SettingsActivity.LoomSettingsAction.APP_LOCK))))));
         androidx.test.espresso.Espresso.pressBack();awaitDialogs(a);
     }
     private void reopen()throws Exception{shell("input keyevent 3");Thread.sleep(500);shell("am start -n "+PKG+"/org.telegram.ui.LaunchActivity");}

@@ -18,6 +18,9 @@ permissions:
   contents: read
 jobs:
   location:
+    # Explicit reviewed develop push is covered by the same immutable all-UI trial.
+    # Preserve ordinary push and manual independent diagnostics.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[consolidated-ui] ')
     name: Independent genuine static location UI / fresh disposable Node and AVD GPS
     uses: ./.github/workflows/loom-next-telegram-build.yml
     with:

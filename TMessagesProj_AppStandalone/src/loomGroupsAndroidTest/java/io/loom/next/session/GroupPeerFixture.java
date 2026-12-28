@@ -101,9 +101,27 @@ public final class GroupPeerFixture implements AutoCloseable, LoomGroupCoordinat
         assertEquals(LoomGroupCoordinator.Role.NONE,after.selfRole);assertFalse(after.canAdd);
         assertEquals(1,after.members.size());assertEquals(expectedOwner,after.members.get(0).address);assertEquals(LoomGroupCoordinator.Role.OWNER,after.members.get(0).role);assertTrue(after.members.stream().noneMatch(m->m.currentDevice||m.canRemove));
         // Real worker must reject staging/sending after applied authenticated removal.
-        actions.clear();coordinator.send(group,"synthetic removed-device rejection probe");
-        LoomGroupCoordinator.ActionResult denied=await(actions,r->r.action==LoomGroupCoordinator.Action.SEND);
-        assertEquals(LoomGroupCoordinator.Status.VERIFY_DEVICE,denied.status);assertNull(denied.operationId);
+        // A bounded queue or server challenge-quota backoff can first return BUSY.
+        // This is not sufficient proof: retry only that explicit, unstaged refusal
+        // until the actual worker supplies the definitive membership denial.
+        coordinator.closeRoster();coordinator.closeConversation();
+        actions.clear();long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
+        while(System.nanoTime()<deadline){
+            coordinator.send(group,"synthetic removed-device rejection probe");
+            LoomGroupCoordinator.ActionResult denied=null;
+            while(System.nanoTime()<deadline){
+                LoomGroupCoordinator.ActionResult response=actions.poll(250,TimeUnit.MILLISECONDS);
+                if(response!=null&&response.action==LoomGroupCoordinator.Action.SEND&&group.equals(response.group)){denied=response;break;}
+            }
+            assertNotNull("Actual removed-device send refusal missing",denied);
+            assertNull("Removed device must never stage a send operation",denied.operationId);
+            if(denied.status==LoomGroupCoordinator.Status.VERIFY_DEVICE)return;
+            assertEquals("Only an explicit unstaged BUSY may be retried",LoomGroupCoordinator.Status.BUSY,denied.status);
+            long remaining=deadline-System.nanoTime();
+            if(remaining<=0)break;
+            TimeUnit.NANOSECONDS.sleep(Math.min(remaining,TimeUnit.SECONDS.toNanos(16)));
+        }
+        fail("Removed device never reached an authenticated membership denial");
     }
     @Override public void roster(LoomGroupCoordinator.Roster r){rosters.add(r);}
     private void action(LoomGroupCoordinator.Action a,LoomGroupCoordinator.Status s)throws Exception{await(actions,x->x.action==a&&x.status==s);}

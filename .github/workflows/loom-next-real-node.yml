@@ -2,9 +2,11 @@ name: Loom Next real Node integration
 on:
   push:
     branches: [develop]
+    paths-ignore: [README.md, PROGRESS.md, ROADMAP.md]
     tags: ['v*']
   pull_request:
     branches: [develop]
+    paths-ignore: [README.md, PROGRESS.md, ROADMAP.md]
   workflow_dispatch:
 permissions:
   contents: read

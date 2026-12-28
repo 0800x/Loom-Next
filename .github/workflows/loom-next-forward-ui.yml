@@ -19,6 +19,9 @@ permissions:
   contents: read
 jobs:
   forward:
+    # Explicit reviewed develop push is covered by the same immutable all-UI trial.
+    # Preserve ordinary push and manual independent diagnostics.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[consolidated-ui] ')
     name: Independent genuine forward UI / fresh disposable Node
     uses: ./.github/workflows/loom-next-telegram-build.yml
     with:

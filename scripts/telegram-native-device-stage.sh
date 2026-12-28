@@ -31,7 +31,12 @@ case "$group_gate:$forward_gate:$controls_gate:$location_gate:$notification_gate
   false:false:true:false:false) TEST=org.telegram.ui.LoomTelegramDirectControlsEndToEndTest#genuineEncryptedDirectReactionEditDelete ;;
   false:false:false:true:false) TEST=org.telegram.ui.LoomTelegramLocationEndToEndTest#genuineStaticLocationPermissionAndPrivateViewer ;;
   false:false:false:false:true)
-    [[ "${LOOM_EMULATOR_ONLY:-false}" == true ]] || { echo 'Notification gate requires isolated rapid emulator-only mode' >&2; exit 2; }
+    # The consolidated universal APK is also tested only in a rooted disposable
+    # API35 x86_64 emulator (verified below), with the same package and permissions.
+    case "${LOOM_EMULATOR_ONLY:-false}:${LOOM_FULL_UI_SUITE:-false}" in
+      true:false|false:true) ;;
+      *) echo 'Notification gate requires rapid x86_64 or consolidated universal acceptance' >&2; exit 2 ;;
+    esac
     TEST=org.telegram.ui.LoomTelegramNotificationEndToEndTest#genuineForegroundPrivateNotification
     instrument_timeout=600s ;;
   false:false:false:false:false) ;;

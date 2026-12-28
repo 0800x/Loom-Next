@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      all_ui_stages:
+        description: Test one unchanged universal preview APK/test pair in five isolated genuine UI stages
+        required: false
+        default: false
+        type: boolean
       native_compiler_cache:
         description: Optional isolated compiler-cache trial only; never default or acceptance bypass
         required: false
@@ -37,9 +42,10 @@ jobs:
       LOOM_CONTROLS_GATE: ${{ inputs.controls_only }}
       LOOM_LOCATION_GATE: ${{ inputs.location_only }}
       LOOM_NATIVE_CCACHE: 'false'
+      LOOM_FULL_UI_SUITE: ${{ inputs.all_ui_stages }}
     runs-on: ubuntu-latest
     # Separate bounded fresh-emulator gate can follow the main rapid acceptance.
-    timeout-minutes: 150
+    timeout-minutes: 270
     steps:
       - name: Require independent internal feature gate mode
         run: |
@@ -49,6 +55,10 @@ jobs:
           done
           if (( count>1 )) || [[ "$count" != 0 && "$LOOM_EMULATOR_ONLY" != true ]]; then
             echo 'Feature-only gate must be distinct and internal x86_64; never distributable' >&2
+            exit 1
+          fi
+          if [[ "$LOOM_FULL_UI_SUITE" == true ]] && { [[ "$LOOM_EMULATOR_ONLY" != false ]] || (( count!=0 )); }; then
+            echo 'Consolidated acceptance requires universal genuine preview, not any feature-only mode' >&2
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -218,11 +228,16 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
+          avd-name: loom-primary-genuine-fresh
+          force-avd-creation: true
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data -no-snapshot
+          script: >-
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS) &&
+            timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence &&
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
       - name: Separate genuine foreground private notification permission and inbox gate
-        if: success() && inputs.emulator_only && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
+        if: success() && (inputs.emulator_only || inputs.all_ui_stages) && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
         timeout-minutes: 25
         env:
           LOOM_NOTIFICATION_GATE: 'true'
@@ -242,7 +257,7 @@ jobs:
             timeout --kill-after=25s 1000s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence/notifications &&
             (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
       - name: Save separate private notification gate evidence (no APK or screen capture)
-        if: always() && inputs.emulator_only && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
+        if: always() && (inputs.emulator_only || inputs.all_ui_stages) && !inputs.forward_only && !inputs.controls_only && !inputs.location_only
         uses: actions/upload-artifact@v4
         with:
           name: telegram-private-notification-acceptance-${{ github.sha }}-attempt-${{ github.run_attempt }}
@@ -254,6 +269,89 @@ jobs:
             telegram-evidence/notifications/TEST-SHA256SUMS
           if-no-files-found: warn
           retention-days: 7
+      - name: Consolidated genuine Forward to pinned direct target
+        if: success() && inputs.all_ui_stages
+        timeout-minutes: 30
+        env:
+          LOOM_FORWARD_GATE: 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: loom-consolidated-forward-fresh
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data -no-snapshot
+          script: >-
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS) &&
+            mkdir -p telegram-evidence/forward &&
+            cp telegram-evidence/SHA256SUMS telegram-evidence/TEST-SHA256SUMS telegram-evidence/forward/ &&
+            timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence/forward &&
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
+      - name: Consolidated genuine Authenticated direct reaction, edit and delete
+        if: success() && inputs.all_ui_stages
+        timeout-minutes: 30
+        env:
+          LOOM_CONTROLS_GATE: 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: loom-consolidated-controls-fresh
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data -no-snapshot
+          script: >-
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS) &&
+            mkdir -p telegram-evidence/controls &&
+            cp telegram-evidence/SHA256SUMS telegram-evidence/TEST-SHA256SUMS telegram-evidence/controls/ &&
+            timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence/controls &&
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
+      - name: Consolidated genuine Static location permission and private viewer
+        if: success() && inputs.all_ui_stages
+        timeout-minutes: 30
+        env:
+          LOOM_LOCATION_GATE: 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: loom-consolidated-location-fresh
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data -no-snapshot
+          script: >-
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS) &&
+            mkdir -p telegram-evidence/location &&
+            cp telegram-evidence/SHA256SUMS telegram-evidence/TEST-SHA256SUMS telegram-evidence/location/ &&
+            timeout --kill-after=25s 1500s bash scripts/with-staging-node.sh .staging-upstream bash scripts/telegram-native-device-stage.sh telegram-evidence/telegram-preview.apk telegram-evidence/telegram-e2e-test.apk telegram-evidence/location &&
+            (cd telegram-evidence && sha256sum -c SHA256SUMS && sha256sum -c TEST-SHA256SUMS)
+      - name: Save independent consolidated direct UI gate evidence (no APK or screen capture)
+        if: always() && inputs.all_ui_stages
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-consolidated-direct-ui-acceptance-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            telegram-evidence/forward/*.json
+            telegram-evidence/forward/*.txt
+            telegram-evidence/forward/*.log
+            telegram-evidence/forward/SHA256SUMS
+            telegram-evidence/forward/TEST-SHA256SUMS
+            telegram-evidence/controls/*.json
+            telegram-evidence/controls/*.txt
+            telegram-evidence/controls/*.log
+            telegram-evidence/controls/SHA256SUMS
+            telegram-evidence/controls/TEST-SHA256SUMS
+            telegram-evidence/location/*.json
+            telegram-evidence/location/*.txt
+            telegram-evidence/location/*.log
+            telegram-evidence/location/SHA256SUMS
+            telegram-evidence/location/TEST-SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify unchanged tested universal and ARM64 payloads
         if: inputs.emulator_only == false
         shell: bash
@@ -261,6 +359,7 @@ jobs:
           set -euo pipefail
           cd telegram-evidence
           sha256sum -c SHA256SUMS
+          sha256sum -c TEST-SHA256SUMS
           sha256sum -c ARM64-SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()

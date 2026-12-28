@@ -2,10 +2,18 @@ name: Loom Next genuine Telegram port acceptance
 on:
   push:
     branches: [develop]
+    paths-ignore: [README.md, PROGRESS.md, ROADMAP.md]
     tags: ['v0.0.1-alpha']
   pull_request:
     branches: [develop]
+    paths-ignore: [README.md, PROGRESS.md, ROADMAP.md]
   workflow_dispatch:
+    inputs:
+      consolidation_trial:
+        description: Test one immutable universal APK across all genuine direct UI gates
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 # Preserve an active diagnostic run, but replace obsolete queued revisions.
@@ -14,6 +22,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rapid-smoke:
+    # The reviewed opt-in push title is needed when default branch does not yet
+    # contain these workflows. Never infer trial mode from tags or pull requests.
+    if: >-
+      !(github.event_name == 'workflow_dispatch' && inputs.consolidation_trial) &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/develop' && startsWith(github.event.head_commit.message, '[consolidated-ui] '))
     name: Internal x86_64 genuine launcher and Node E2E
     uses: ./.github/workflows/loom-next-telegram-build.yml
     with:
@@ -24,3 +37,6 @@ jobs:
     uses: ./.github/workflows/loom-next-telegram-build.yml
     with:
       emulator_only: false
+      all_ui_stages: >-
+        ${{ (github.event_name == 'workflow_dispatch' && inputs.consolidation_trial) ||
+              (github.event_name == 'push' && github.ref == 'refs/heads/develop' && startsWith(github.event.head_commit.message, '[consolidated-ui] ')) }}
