@@ -1592,6 +1592,9 @@ public class EmojiView extends FrameLayout implements
         setBackgroundColor(getThemedColor(Theme.key_chat_emojiPanelBackground));
         setLayoutDirection(LocaleController.isRTL?LAYOUT_DIRECTION_RTL:LAYOUT_DIRECTION_LTR);
         emojiGridView=new EmojiGridView(context);
+        // Keep the original emoji grid's instant selection semantics. The delayed
+        // pressed-state animation must not defer insertion into the real draft.
+        emojiGridView.setInstantClick(true);
         emojiGridView.setItemAnimator(null);emojiGridView.setVerticalScrollBarEnabled(false);
         emojiGridView.setPadding(dp(5),dp(4),dp(5),dp(4));emojiGridView.setClipToPadding(false);
         emojiLayoutManager=new GridLayoutManager(context,8);emojiGridView.setLayoutManager(emojiLayoutManager);

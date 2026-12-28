@@ -602,8 +602,23 @@ public class LoomTelegramEndToEndTest {
                     @Override protected boolean matchesSafely(View view){if(!(view instanceof org.telegram.ui.Components.EmojiView.ImageViewEmoji))return false;android.graphics.drawable.Drawable drawable=((org.telegram.ui.Components.EmojiView.ImageViewEmoji)view).getDrawable();return drawable instanceof org.telegram.messenger.Emoji.EmojiDrawable&&((org.telegram.messenger.Emoji.EmojiDrawable)drawable).isLoaded();}
                     @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual original bundled Unicode emoji artwork loaded");}
                 });
-                waitFor(originalEmoji,true).perform(click());
-                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivityEnterView composer=current.getLoomComposer();assertEquals(paddedAfter,composer.getLoomDraft());assertEquals(insertionIndex+PICKED_EMOJI.length(),composer.getEditField().getSelectionStart());assertTrue(composer.hasLoomEmojiPicker());});
+                waitFor(org.hamcrest.Matchers.allOf(originalEmoji,isDisplayed()),true).perform(click());
+                // Only the genuine loaded cell tap may insert. Allow a bounded UI
+                // dispatch interval; still require the exact untrimmed draft and cursor.
+                final long emojiSelectionDeadline=android.os.SystemClock.elapsedRealtime()+5000L;
+                final java.util.concurrent.atomic.AtomicBoolean observedEmojiSelection=new java.util.concurrent.atomic.AtomicBoolean(false);
+                do {
+                    app.onActivity(a->{
+                        ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
+                        ChatActivityEnterView composer=current.getLoomComposer();
+                        observedEmojiSelection.set(paddedAfter.equals(composer.getLoomDraft())
+                                && composer.getEditField().getSelectionStart()==insertionIndex+PICKED_EMOJI.length()
+                                && composer.getEditField().getSelectionEnd()==insertionIndex+PICKED_EMOJI.length()
+                                && composer.hasLoomEmojiPicker());
+                    });
+                    if(!observedEmojiSelection.get())Thread.sleep(100);
+                }while(!observedEmojiSelection.get()&&android.os.SystemClock.elapsedRealtime()<emojiSelectionDeadline);
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivityEnterView composer=current.getLoomComposer();assertEquals(paddedAfter,composer.getLoomDraft());assertEquals(insertionIndex+PICKED_EMOJI.length(),composer.getEditField().getSelectionStart());assertEquals(insertionIndex+PICKED_EMOJI.length(),composer.getEditField().getSelectionEnd());assertTrue(composer.hasLoomEmojiPicker());});
                 // System Back consumes the picker before the chat route, without losing the draft.
                 androidx.test.espresso.Espresso.pressBack();fragment(app,ChatActivity.class);
                 app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);assertFalse(current.getLoomComposer().hasLoomEmojiPicker());assertEquals(paddedAfter,current.getLoomComposer().getLoomDraft());});
