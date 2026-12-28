@@ -29,6 +29,7 @@
         <receiver tools:node="removeAll"/>
         <provider tools:node="removeAll"/>
         <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true"
+            android:theme="@style/Theme.LoomNativeLaunch"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize" android:launchMode="singleTask">
             <intent-filter>

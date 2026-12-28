@@ -111,7 +111,7 @@ public final class LoomTelegramLocationEndToEndTest {
     }
     private static void openPicker(ActivityScenario<LaunchActivity> app)throws Exception{
         visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());
-        visible(withContentDescription(org.telegram.messenger.R.string.LoomLocationTitle)).perform(click());fragment(app,LocationActivity.class);
+        LoomTelegramEndToEndTest.revealAttachmentTab(org.telegram.messenger.R.string.LoomLocationTitle).perform(click());fragment(app,LocationActivity.class);
         app.onActivity(a->{LocationActivity location=(LocationActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);
             assertNotNull(location.getLoomLocationList());assertTrue(location.getLoomLocationList().getAdapter() instanceof org.telegram.ui.Adapters.LocationActivityAdapter);
             assertFalse(location.hasLoomFix());});

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LoomNativeLaunch" parent="Theme.TMessages">
+        <!-- The static approved mark is available on Android 12+ cold start;
+             Android owns splash lifetime. The actual node page owns motion. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/loom_next_splash</item>
+        <item name="android:windowSplashScreenBackground">#2493DD</item>
+    </style>
+</resources>

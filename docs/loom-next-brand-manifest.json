@@ -1,0 +1,181 @@
+{
+  "base": "aa1e15353dd8a6f9c6893c45f46e07202ddaa2c6",
+  "scope": "static Loom-owned brand only; manifest excludes itself",
+  "files": [
+    {
+      "path": "assets/brand/loom-next-brand-tile.svg",
+      "bytes": 9922,
+      "sha256": "b48462be50537a4d999629b9e59ba159d6aebaf914c033e734fb027a2e9c41dd",
+      "git_blob_sha1": "40e532810307b38ce60cfc457f5e50b65de6dbf3",
+      "previous_git_blob_sha1": "a01c5b92a52447fd0a51bc33bbacd25e82a69923"
+    },
+    {
+      "path": "assets/brand/loom-next-launcher.svg",
+      "bytes": 9931,
+      "sha256": "e1888552ff9a59ad8460cba668ce26fa5d6e0acedb40e38b8398d9b392564c8d",
+      "git_blob_sha1": "021b05189b42686a446650838f5d52ba6154d84b",
+      "previous_git_blob_sha1": "2d83dec7c574e5ddbf93cfbeb4f600f96065a7f9"
+    },
+    {
+      "path": "assets/brand/loom-next-master.svg",
+      "bytes": 9872,
+      "sha256": "9dc7d9f30d227ed789cdf24445f2f6e10f3cb89dc44032d32dafd9c525bf0b0f",
+      "git_blob_sha1": "bc3f6afecb627aa4144e7a4feb4552801113b099",
+      "previous_git_blob_sha1": "0a5339592ced2a614e874619d5aba8d76c851a41"
+    },
+    {
+      "path": "assets/brand/loom-next-motion-concept.gif",
+      "bytes": 309442,
+      "sha256": "1005a9f354dc412477bfae9b820db503578d39e8b222ec9cf4c5f990cfcd7d2e",
+      "git_blob_sha1": "40717bf89a222a6571c1f814e7d7f25171d784fc",
+      "previous_git_blob_sha1": null
+    },
+    {
+      "path": "assets/brand/loom-next-readme-512.png",
+      "bytes": 28396,
+      "sha256": "950f311eb22988ed92e4831703e8196f38fe54656edc2656963100f7cf817ef0",
+      "git_blob_sha1": "f7b985b2b8243946c4c00b07fb92ada456c0e888",
+      "previous_git_blob_sha1": "14aaf23949dfd1e8c1b6866b9753d0f1c96a75bb"
+    },
+    {
+      "path": "assets/brand/loom-next-round.svg",
+      "bytes": 9925,
+      "sha256": "08263e2e4d225c8c9cffa99e2b0cb5118d6c9327c0485444513b6fdc1602421c",
+      "git_blob_sha1": "794f46dcc4dd7e616d1c320f5d3382ab6b0e2ab2",
+      "previous_git_blob_sha1": "f3377b4fc55b6dd3cd47cb5fdf157bde87ade66a"
+    },
+    {
+      "path": "assets/brand/loom-next-white.svg",
+      "bytes": 9872,
+      "sha256": "268bbc669adaab1e3a2ee6a482252cb5fa4eb88ee015e0d68e49a2fcac6b24ec",
+      "git_blob_sha1": "bcd019c78003816e28741dfe187c2bec646eebb9",
+      "previous_git_blob_sha1": "e4e4cecbd8e686e3b28de2dda78482c1e75eab3e"
+    },
+    {
+      "path": "docs/LOOM-NEXT-BRAND-ASSETS.md",
+      "bytes": 4710,
+      "sha256": "64079f4cdf745b42ffc83d19a4a9d9dd1b312f7a5df479ef7b1d4b16a9148fee",
+      "git_blob_sha1": "a76d6115c04ea6c326259da9b97b6e2cfce13db8",
+      "previous_git_blob_sha1": null
+    },
+    {
+      "path": "loom-android/app/src/main/res/drawable/loom_next_foreground.xml",
+      "bytes": 10021,
+      "sha256": "a0fb1ffd79f2923c353b68364a0a72bd47915b116651abd173bafe2e99f2f6d1",
+      "git_blob_sha1": "fbe9a1a1180c454dbf4496d10d146099a022312b",
+      "previous_git_blob_sha1": "90bf54447fb9cb4acec87c2b1b3984c5ca30b15b"
+    },
+    {
+      "path": "loom-android/app/src/main/res/drawable/loom_next_monochrome.xml",
+      "bytes": 10021,
+      "sha256": "2679c648d41e197efead6116b6f84b173c94646db458fbce5e529805941ed7fa",
+      "git_blob_sha1": "dd1592b71d1c4e74f4a7fa6b8da113b264a17328",
+      "previous_git_blob_sha1": "3cfde260ae4f9c8c46a0e2effe9d0b01f812037c"
+    },
+    {
+      "path": "loom-android/app/src/main/res/drawable/loom_next_notification.xml",
+      "bytes": 10019,
+      "sha256": "7e463781653ed62da409b482965dd5af596e858cf50bf114ff06337791f71f13",
+      "git_blob_sha1": "338f2cc688814ff5d7c534c10c146a8651ec1505",
+      "previous_git_blob_sha1": "a8fb676a32b1201122ecba710a36e370a45e7426"
+    },
+    {
+      "path": "loom-android/app/src/main/res/drawable/loom_next_splash.xml",
+      "bytes": 9942,
+      "sha256": "8f4e5369ae297e14d46afdf761eb27b435a2dee5995a6accb674de5f8f26439d",
+      "git_blob_sha1": "e8acb50d048371ddc223f25933b422d2de9132e7",
+      "previous_git_blob_sha1": "c355d63b25f275c36e37b6ce80277f2982aceaef"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-hdpi/loom_next_launcher.png",
+      "bytes": 3130,
+      "sha256": "1ac97308c6a65038de93fd1f997a0b3e33727d62aa75f3e7bb58b46ef166fc1c",
+      "git_blob_sha1": "54c537622617f6034a54061ce898f47df58dc198",
+      "previous_git_blob_sha1": "8b202c84b418d08116d7eabf7cad890c1cde49bb"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-hdpi/loom_next_launcher_round.png",
+      "bytes": 4384,
+      "sha256": "eca56544d43ed698368519c05bb6854d2aaa576fcc50ab3cf27a8b388f603658",
+      "git_blob_sha1": "c020bba7f1075c6ebf991978cdda9439f5d64ccb",
+      "previous_git_blob_sha1": "036011a85cf1f7e9002d2752e898df7afb8ebff5"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-mdpi/loom_next_launcher.png",
+      "bytes": 1917,
+      "sha256": "b116769766fb693921285e2cfc2249e8ff600d79d59f4694f2bf6739d0c4dd8e",
+      "git_blob_sha1": "5af7a85b73e397edaf0f2b6735f7c85c001572e4",
+      "previous_git_blob_sha1": "7934374332e3c7c203f8563afed4b41c4c20d3bf"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-mdpi/loom_next_launcher_round.png",
+      "bytes": 2714,
+      "sha256": "883d7c316aa897691adae37ae2c2136068a50ec3715dee18063e45c38c1fed5b",
+      "git_blob_sha1": "3c0157e91c8ab7e746b773fee6edcd3375661dc5",
+      "previous_git_blob_sha1": "a1a90821000a178660071eeadc7d0df9cfc57e57"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xhdpi/loom_next_launcher.png",
+      "bytes": 4685,
+      "sha256": "7270341bab04ab1f1b967d11c0c2b3472ef366bbe5aa259d5228a8f563da7e06",
+      "git_blob_sha1": "1ad569616859ccecded0fa20d2142cc12879272c",
+      "previous_git_blob_sha1": "e80a4a107e8129e91ce315153f996cff70a1acc4"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xhdpi/loom_next_launcher_round.png",
+      "bytes": 6607,
+      "sha256": "f07367037cce91c3725711765ea4874666700f0d63cd155ed8634ef1756b68a6",
+      "git_blob_sha1": "84f4bb82dd9e84b79c8fe3d8ab0e88bf7a33b481",
+      "previous_git_blob_sha1": "d73fd54c4b9da2dfeaf351ffe3aaf5f30013592e"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xxhdpi/loom_next_launcher.png",
+      "bytes": 7609,
+      "sha256": "51c4a00a19d8780b6dc404f8c113c6da48af96e11c172a37f3d2a5930891d013",
+      "git_blob_sha1": "85d0ac8e68551bfcb67c6e9962d2064326e7ffa7",
+      "previous_git_blob_sha1": "77517672d10b5acdcb34d99899d7ace31a130296"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xxhdpi/loom_next_launcher_round.png",
+      "bytes": 10734,
+      "sha256": "38fba605c970ae52d75fa2ff164b09a7a1d9a3fb6844b125f2f5cd5c40d575cd",
+      "git_blob_sha1": "66ddcbfcaf5b7e91b5fbe561f9d8220c43628f10",
+      "previous_git_blob_sha1": "577538d482bfc4632802622010c3b4813f53a660"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xxxhdpi/loom_next_launcher.png",
+      "bytes": 10283,
+      "sha256": "360112dcaa97f41fa36e42ee7dbf9eff2f8ab135a4cdef72751afc0870592ff6",
+      "git_blob_sha1": "3d4374db3b99d08764ef69fc79ad12d7db513612",
+      "previous_git_blob_sha1": "e5054e66be4b6aee10790b94716d9d0af1e3b99b"
+    },
+    {
+      "path": "loom-android/app/src/main/res/mipmap-xxxhdpi/loom_next_launcher_round.png",
+      "bytes": 14533,
+      "sha256": "83b08c7d6c3ab40721bcd1727e5c36545c6a2136255f08593aa272ebdb0bdd9e",
+      "git_blob_sha1": "e29c14712bf624486693472a833f643c0b21ac0e",
+      "previous_git_blob_sha1": "0ac9a0c5359e8d1ed4c590801b529c1cd5903140"
+    },
+    {
+      "path": "loom-android/app/src/main/res/values/loom_next_brand_colors.xml",
+      "bytes": 190,
+      "sha256": "9aaf735c9326073514b16df560e4828b013211edc932cd2d557c2ab59c14538b",
+      "git_blob_sha1": "484465510d65169a0cdd2fdbeda5195381d4950d",
+      "previous_git_blob_sha1": "bff4ee861c92791187b515596a4b7d8713a8ee67"
+    },
+    {
+      "path": "scripts/generate-loom-next-brand.py",
+      "bytes": 8526,
+      "sha256": "41811940507f43bde5e2815921fade2df2d9e31b9234a465200cede595986cb7",
+      "git_blob_sha1": "835fdca66af16c2831761bca5dcd93a56b7ded2a",
+      "previous_git_blob_sha1": null
+    },
+    {
+      "path": "scripts/verify-loom-next-brand.py",
+      "bytes": 4877,
+      "sha256": "e2b40814c03b56672deef523071f5c2a2aee84f60aaba27c726792149e1c56c1",
+      "git_blob_sha1": "3d7065c461847ce608cd4917713a89066e753528",
+      "previous_git_blob_sha1": null
+    }
+  ]
+}

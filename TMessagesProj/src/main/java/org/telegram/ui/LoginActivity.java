@@ -518,6 +518,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private TransformableLoginButtonView loomLoginArrow;
     private ScrollView loomLoginScroll;
     private AnimatorSet loomLoginPageAnimation;
+    private org.telegram.ui.Components.LoomBrandMarkView loomBrandMark;
 
     public static LoginActivity forLoom(LoomLoginSource source) {
         if (source == null) throw new IllegalArgumentException("Loom login source required");
@@ -563,6 +564,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             setOrientation(VERTICAL);
             setGravity(Gravity.CENTER_HORIZONTAL);
             setSaveEnabled(false);
+            if (page == LOOM_NODE_PAGE && BuildConfig.LOOM_NATIVE) {
+                // Actual approved local Loom mark, not the original Telegram plane.
+                loomBrandMark = new org.telegram.ui.Components.LoomBrandMarkView(context);
+                addView(loomBrandMark, LayoutHelper.createLinear(96, 96, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 18));
+            }
             title = new TextView(context);
             title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
             title.setTypeface(AndroidUtilities.bold());
@@ -638,8 +644,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         @Override public String getHeaderName() { return title.getText().toString(); }
         @Override public boolean needBackButton() { return loomCanGoBack(); }
         @Override public void onNextPressed(String unused) { if (page == loomLoginPage) loomSubmitLoginPage(); }
-        @Override public void onHide() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); }
-        @Override public void onDestroyActivity() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); }
+        @Override public void onHide() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); if (page == LOOM_NODE_PAGE && loomBrandMark != null) loomBrandMark.settle(); }
+        @Override public void onDestroyActivity() { if (page == LOOM_ACCOUNT_PAGE) loomClearPassword(); if (page == LOOM_NODE_PAGE && loomBrandMark != null) loomBrandMark.settle(); }
 
         @Override public void updateColors() {
             title.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -964,6 +970,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         if (animation != null) animation.cancel();
         if (loomLoginSlides != null) for (LoomLoginSlide slide : loomLoginSlides) slide.onDestroyActivity();
         loomLoginSlides = null;
+        loomBrandMark = null;
         loomNodeField = loomUserField = loomDisplayField = loomPasswordField = null;
         loomDisplayOutline = null;
         loomLoginRoot = null;
@@ -1439,7 +1446,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onPause() {
         super.onPause();
-        if (isLoomTransport()) { loomClearPassword(); return; }
+        if (isLoomTransport()) { loomClearPassword(); if (loomBrandMark != null) loomBrandMark.settle(); return; }
         if (newAccount) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         }

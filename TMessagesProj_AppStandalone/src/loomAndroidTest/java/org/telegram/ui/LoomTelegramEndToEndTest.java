@@ -279,14 +279,37 @@ public class LoomTelegramEndToEndTest {
             return out.toByteArray();
         }
     }
+    /** Reveal the exact actual attach tab in its real horizontal viewport before
+     * the unchanged genuine user click. No picker/host operation is invoked here. */
+    static ViewInteraction revealAttachmentTab(int label)throws Exception{
+        org.hamcrest.Matcher<View> match=org.hamcrest.Matchers.allOf(withContentDescription(label),isClickable());
+        // Find the actual attached control even when completely outside the
+        // scroll viewport; shared waitFor() intentionally demands isDisplayed().
+        ViewInteraction tab=onView(match);
+        long deadline=System.currentTimeMillis()+90000;Throwable last=null;boolean found=false;
+        do{try{tab.check(matches(isEnabled()));found=true;break;}
+        catch(AssertionError|RuntimeException missing){last=missing;Thread.sleep(300);}}
+        while(System.currentTimeMillis()<deadline);
+        if(!found)throw new AssertionError("Expected actual attachment tab was not attached and enabled",last);
+        try{
+            tab.check(matches(isDisplayingAtLeast(90)));
+        }catch(AssertionError|RuntimeException clipped){
+            // Original fixed-width Telegram attach tabs may extend offscreen.
+            // Espresso ScrollToAction requests the actual child rectangle on
+            // its genuine HorizontalScrollView (RTL-aware platform scrolling).
+            tab.check(matches(isDescendantOfA(isAssignableFrom(android.widget.HorizontalScrollView.class))));
+            tab.perform(scrollTo());
+        }
+        return waitFor(org.hamcrest.Matchers.allOf(match,isDisplayingAtLeast(90)),true);
+    }
     private static void chooseFile(int resultCode,Uri uri)throws Exception{chooseAttachment(resultCode,uri,false);}
     private static void chooseAttachment(int resultCode,Uri uri,boolean photo)throws Exception{
         Intents.init();
         try{
             Intent result=uri==null?null:new Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(resultCode,result));
-            visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());
-            visible(withContentDescription(photo?org.telegram.messenger.R.string.ChatGallery:org.telegram.messenger.R.string.ChatDocument)).perform(click());
+            waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton),true).perform(click());
+            revealAttachmentTab(photo?org.telegram.messenger.R.string.ChatGallery:org.telegram.messenger.R.string.ChatDocument).perform(click());
             awaitIntent(Intent.ACTION_OPEN_DOCUMENT);
         }finally{Intents.release();}
     }
@@ -399,7 +422,7 @@ public class LoomTelegramEndToEndTest {
         io.loom.next.session.VideoPreparation.Info info=io.loom.next.session.VideoPreparation.validate(fixture,128,96,5500);String caption="CI authenticated video",incoming="CI incoming authentic video";Uri selected=null,exported=null;
         try(FileAttachmentApi media=new FileAttachmentApi(n,n.nodeId,remote,remoteSign)){
             selected=document(context,"loom-ci-video-"+UUID.randomUUID()+".mp4",fixture,"video/mp4");
-            Intents.init();try{Intent result=new Intent().setData(selected).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());visible(withContentDescription(org.telegram.messenger.R.string.AttachVideo)).perform(click());awaitIntent(Intent.ACTION_OPEN_DOCUMENT);}finally{Intents.release();}
+            Intents.init();try{Intent result=new Intent().setData(selected).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton),true).perform(click());revealAttachmentTab(org.telegram.messenger.R.string.AttachVideo).perform(click());awaitIntent(Intent.ACTION_OPEN_DOCUMENT);}finally{Intents.release();}
             // Actual original full-screen local viewer, no autoplay; explicitly play then pause and caption/send.
             visible(withContentDescription(org.telegram.messenger.R.string.AccActionPlay)).perform(click());visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause));visible(withText(containsString("0:01 /")));visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause)).perform(click());
             fill(org.telegram.messenger.R.string.AddCaption,caption);visible(withContentDescription(org.telegram.messenger.R.string.Send)).perform(click());
@@ -479,6 +502,23 @@ public class LoomTelegramEndToEndTest {
         }while(System.currentTimeMillis()<deadline);
         throw new AssertionError("Actual upstream fragment not reached: "+expected.getSimpleName());
     }
+    /** Actual same native renderer; exact approved background, four nodes,
+     * alternating crossing gaps and start/settled frames, no image fixture bypass. */
+    private static void assertApprovedLoomBrandGeometry(){
+        android.graphics.Bitmap first=android.graphics.Bitmap.createBitmap(512,512,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Bitmap settled=android.graphics.Bitmap.createBitmap(512,512,android.graphics.Bitmap.Config.ARGB_8888);
+        try{
+            org.telegram.ui.Components.LoomBrandMarkView.renderNormalized(new android.graphics.Canvas(first),0f);
+            org.telegram.ui.Components.LoomBrandMarkView.renderNormalized(new android.graphics.Canvas(settled),2.4f);
+            assertEquals(0,android.graphics.Color.alpha(settled.getPixel(0,0)));
+            assertEquals(0xff2493dd,settled.getPixel(256,30));
+            int[][] nodes={{168,356},{124,273},{388,239},{344,156}};
+            for(int[] node:nodes){assertEquals(0xff2493dd,first.getPixel(node[0],node[1]));assertEquals(0xffffffff,settled.getPixel(node[0],node[1]));}
+            assertEquals(0xffffffff,settled.getPixel(201,285));assertEquals(0xffffffff,settled.getPixel(311,227));
+            int[][] gaps={{215,291},{326,232}};
+            for(int[] gap:gaps){int pixel=settled.getPixel(gap[0],gap[1]);assertEquals(255,android.graphics.Color.alpha(pixel));assertTrue(android.graphics.Color.red(pixel)<80&&android.graphics.Color.green(pixel)<180&&android.graphics.Color.blue(pixel)>190);}
+        }finally{first.recycle();settled.recycle();}
+    }
     private static void stageEvidence(String stage){Bundle b=new Bundle();b.putString("LoomStage",stage);InstrumentationRegistry.getInstrumentation().sendStatus(1,b);}
     @Test public void genuineTelegramLauncherAndBidirectionalDirectText()throws Exception{
         Bundle args=InstrumentationRegistry.getArguments();String endpoint=args.getString("loomTestNode"),certificate=args.getString("loomTestCa");
@@ -514,6 +554,11 @@ public class LoomTelegramEndToEndTest {
                     assertFalse(org.telegram.messenger.LocaleController.getSystemLocaleStringIso639().isEmpty());
                 });
                 fragment(app,LoginActivity.class);stageEvidence("real-launcher-ready");
+                visible(new org.hamcrest.TypeSafeMatcher<View>() {
+                    @Override protected boolean matchesSafely(View view){return view instanceof org.telegram.ui.Components.LoomBrandMarkView && ((org.telegram.ui.Components.LoomBrandMarkView)view).isMotionSettled();}
+                    @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual visible approved Loom brand after natural motion or reduced-motion settle");}
+                });
+                assertApprovedLoomBrandGeometry();
                 captureScreen(app,"setup",LoginActivity.class,"setup-node-field",null,org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.OutlineTextContainerView.class),hasDescendant(withHint(R.string.loom_node_address))));stageEvidence("visual-setup");
                 LoomLoginUiHarness admission=new LoomLoginUiHarness(app);
                 admission.node(ORIGIN);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();

@@ -24,7 +24,7 @@ final class LoomMusicEndToEnd {
       try(OutputStream out=context.getContentResolver().openOutputStream(local,"wt")){assertNotNull(out);out.write(fixture);}ContentValues ready=new ContentValues();ready.put(MediaStore.Audio.Media.IS_PENDING,0);assertEquals(1,context.getContentResolver().update(local,ready,null,null));
       // A real MediaStore scan must populate title and duration. No injected UI model.
       long end=System.currentTimeMillis()+15000;boolean indexed=false;do{try(android.database.Cursor c=context.getContentResolver().query(local,new String[]{MediaStore.Audio.Media.TITLE,MediaStore.Audio.Media.DURATION,MediaStore.Audio.Media.IS_MUSIC},null,null,null)){indexed=c!=null&&c.moveToFirst()&&TITLE.equals(c.getString(0))&&c.getLong(1)>0&&c.getInt(2)!=0;}if(!indexed)Thread.sleep(200);}while(!indexed&&System.currentTimeMillis()<end);assertTrue("MediaStore did not index fixture",indexed);
-      visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());visible(withContentDescription(org.telegram.messenger.R.string.AttachMusic)).perform(click());
+      visible(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton)).perform(click());LoomTelegramEndToEndTest.revealAttachmentTab(org.telegram.messenger.R.string.AttachMusic).perform(click());
       visible(allOf(isAssignableFrom(SharedAudioCell.class),withContentDescription(containsString(TITLE)))).perform(click());
       assertNull("Picker must not send without explicit action",find(peerApi,own,nativePeer,remoteAgree,nativeAddress,n,name));
       visible(allOf(withContentDescription(org.telegram.messenger.R.string.Send),isDescendantOfA(isAssignableFrom(ChatActivityEnterView.class)))).perform(click());
