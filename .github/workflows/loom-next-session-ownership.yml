@@ -1,0 +1,45 @@
+name: Loom Next session ownership admission and drain invariant
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/session-ownership/**'
+      - 'loom-android/session-ownership-harness/**'
+      - '.github/workflows/loom-next-session-ownership.yml'
+permissions:
+  contents: read
+jobs:
+  neutral-ownership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact neutral owner/observer/operation/resource-drain tests (not app linked)
+        run: ./gradlew -p loom-android/session-ownership-harness :session-ownership:test --no-daemon --stacktrace
+      - name: Assert all five adversarial tests actually ran
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          root=pathlib.Path("loom-android/session-ownership/build/test-results/test")
+          files=list(root.glob("TEST-*.xml"))
+          assert len(files)==1
+          suite=ET.parse(files[0]).getroot()
+          assert suite.get("tests")=="5"
+          assert suite.get("failures")=="0" and suite.get("errors")=="0" and suite.get("skipped")=="0"
+          print("SESSION_EXECUTION_OWNER_NEUTRAL_5_TESTS_PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session-ownership-${{ github.sha }}
+          path: loom-android/session-ownership/build/test-results/test/*.xml
+          if-no-files-found: warn
