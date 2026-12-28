@@ -1,0 +1,104 @@
+name: Loom Next foreground live location durable journal candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'loom-android/session-core/**'
+      - 'loom-android/dtn-legacy-harness/**'
+      - 'loom-android/dtn-recipient/host-test-shims/**'
+      - 'native/loom_mls_jni/test/host-shims/**'
+      - 'scripts/verify-live-location-journal*'
+      - 'scripts/test_verify_live_location_journal_device.py'
+      - 'scripts/with-staging-node.sh'
+      - '.github/workflows/loom-next-live-location-journal.yml'
+permissions:
+  contents: read
+jobs:
+  original-live-journal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: ['0cc390fb33183b5c303e112efc2277dc07cd3a54','f8e6fe326bc33d8ec6da04e8b7a6225cd6849825']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-loom
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Official Android API source compilation dependency
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"'
+      - name: Pinned original Node dependencies
+        working-directory: original-loom/services/loom_server
+        run: npm ci
+      - name: Actual encrypted direct START, uncertain STOP replay and restart liability on original Node
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/test_verify_live_location_journal_device.py
+          bash scripts/verify-live-location-journal.sh original-loom | tee live-journal-host.log
+          grep -Fx 'OK (1 test)' live-journal-host.log
+          grep -Fx 'ACTUAL_LIVE_LOCATION_JOURNAL_DURABLE_STOP_PASS' live-journal-host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-location-journal-${{ matrix.pin }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: live-journal-host.log
+          if-no-files-found: warn
+          retention-days: 14
+  android-journal-custody:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android compile SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual AndroidKeyStore/AtomicFile restart liability (isolated library, no GPS)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            ./gradlew -p loom-android/dtn-legacy-harness :session-core:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.loom.next.session.ForegroundLiveLocationCustodyTest#actualAndroidKeystoreRestoresStopLiabilityWithoutReplayingPoint --no-daemon --stacktrace
+      - name: Verify only exact passing Android custody method
+        run: python3 scripts/verify-live-location-journal-device.py loom-android/session-core/build/outputs/androidTest-results/connected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-location-journal-android-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: loom-android/session-core/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: warn
+          retention-days: 14

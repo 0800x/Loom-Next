@@ -119,7 +119,7 @@ final class EncryptedChatStore {
     List<JSONObject> messages()throws JSONException{requireUsable();return values(root.getJSONObject("messages"));}
     List<JSONObject> events()throws JSONException{requireUsable();return values(root.getJSONObject("events"));}
     List<JSONObject> queued()throws JSONException{
-        ArrayList<JSONObject> list=new ArrayList<>();for(JSONObject m:messages())if(m.getBoolean("outgoing")&&"QUEUED".equals(m.getString("status")))list.add(m);return list;
+        ArrayList<JSONObject> list=new ArrayList<>();for(JSONObject m:messages())if(m.getBoolean("outgoing")&&"QUEUED".equals(m.getString("status"))&&!m.optBoolean("liveJournal",false))list.add(m);return list;
     }
     /** Stage all relevant events and move the cursor atomically. No plaintext or
       * server data is trusted merely because it was in a TLS response. */
@@ -328,7 +328,17 @@ final class EncryptedChatStore {
     boolean canControl(String conversation,String rowId,io.loom.next.auth.DirectControl.Op op){try{requireControlTarget(conversation,rowId,op);return true;}catch(Exception invalid){return false;}}
     void queueControl(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,long time)throws Exception{io.loom.next.auth.DirectControl control=io.loom.next.auth.DirectControl.parse(plaintext);JSONObject target=null;for(JSONObject row:messages())if(conversation.equals(row.getString("conversation"))&&control.target.equals(row.getString("clientId"))){if(target!=null)throw new SecurityException("Ambiguous control target");target=row;}if(target==null)throw new SecurityException("Unknown control target");for(JSONObject pending:queued())if(conversation.equals(pending.getString("conversation"))&&DirectControlFold.system(pending)){try{if(control.target.equals(io.loom.next.auth.DirectControl.parse(pending.getString("text")).target))throw new IllegalStateException("Another control for this target is still queued");}catch(SecurityException malformed){throw new SecurityException("Invalid pending control record");}}requireControlTarget(conversation,target.getString("id"),control.op);queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,null,time,"SYSTEM");}
     void queue(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time)throws Exception{queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,replyId,time,"TEXT");}
-    private void queueTyped(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time,String type)throws Exception{
+    /** Live sender only. The durable journal is the sole authority that may
+     * offer these rows for transmission; ordinary outbox flush NEVER does. */
+    void queueLiveLocation(ChatApi.PendingMessage pending,String plaintext,String role,long time)throws Exception{
+        io.loom.next.auth.LocationContentCodec.Point point=io.loom.next.auth.LocationContentCodec.decode(plaintext);
+        if(pending==null||point==null||point.kind!=io.loom.next.auth.LocationContentCodec.Kind.LIVE||!"TEXT".equals(pending.type)||pending.replyToMessageId!=null||pending.deviceSet==null||ChatApi.isFederatedSnapshot(pending.deviceSet)||(!"START".equals(role)&&!"UPDATE".equals(role)&&!"STOP".equals(role))||point.stopped!="STOP".equals(role))throw new SecurityException("Invalid live location outbox record");
+        DirectMessageCodec.Header header=DirectMessageCodec.inspect(pending.ciphertext);
+        queueTyped(pending.conversationId,pending.clientId,pending.ciphertext,header.signature,plaintext,pending.deviceSet,null,time,"TEXT",role,point.sessionId());
+    }
+    void cancelUnacceptedLive(String clientId)throws Exception{JSONObject n=copy(),m=n.getJSONObject("messages").optJSONObject(messageKey(ownIdentity,clientId));if(m==null)return;if(!m.optBoolean("liveJournal",false))throw new SecurityException("Not a live journal row");if(m.optLong("order",0)==0&&"QUEUED".equals(m.getString("status"))){m.put("status","FAILED");commit(n);}}
+    private void queueTyped(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time,String type)throws Exception{queueTyped(conversation,clientId,ciphertext,signature,plaintext,deviceSet,replyId,time,type,null,null);}
+    private void queueTyped(String conversation,String clientId,String ciphertext,String signature,String plaintext,String deviceSet,String replyId,long time,String type,String liveRole,String liveSession)throws Exception{
         if(replyId!=null)requireQueuedReply(conversation,replyId,ciphertext,signature,plaintext);
         JSONObject n=copy(), ms=n.getJSONObject("messages");requireEnvelope(n,conversation,ownIdentity,ciphertext,signature,replyId,true);requireRemoteText(n,conversation,plaintext,replyId,type);if(remoteConversation(n,conversation)!=ChatApi.isFederatedSnapshot(deviceSet))throw new SecurityException("Direct outbox recipient scope mismatch");String digest=hash(ciphertext);id(clientId,256);
         if(!n.getJSONObject("conversations").has(conversation))throw new SecurityException("Unknown conversation");
@@ -337,6 +347,7 @@ final class EncryptedChatStore {
         ms.put(id,new JSONObject().put("id",id).put("clientId",clientId).put("conversation",conversation).put("senderIdentity",ownIdentity)
             .put("ciphertext",ciphertext).put("signature",signature).put("envelopeDigest",digest).put("text",plaintext).put("deviceSet",deviceSet)
             .put("type",type).put("replyId",replyId==null?JSONObject.NULL:replyId).put("time",time).put("order",0).put("outgoing",true).put("status","QUEUED").put("acknowledged",true));
+        if(liveRole!=null)ms.getJSONObject(id).put("liveJournal",true).put("liveRole",liveRole).put("liveSession",liveSession);
         commit(n);
     }
     void sent(String clientId,String messageId,long order,long time)throws Exception{
@@ -387,7 +398,7 @@ final class EncryptedChatStore {
                .put("ciphertext",ciphertext).put("signature",signature).put("envelopeDigest",digest).put("text",plaintext).put("outgoing",outgoing)
                .put("status",outgoing?"SENT":"RECEIVED").put("acknowledged",outgoing);
             ms.put(id,old);
-        }else if(outgoing&&"QUEUED".equals(old.getString("status")))old.put("status","SENT");
+        }else if(outgoing&&("QUEUED".equals(old.getString("status"))||old.optBoolean("liveJournal",false)&&"FAILED".equals(old.getString("status"))))old.put("status","SENT");
         // Persist the verified signed reply ID on all new rows. Legacy rows
         // without replyId remain compatible through authenticatedHeader().
         old.put("type",type).put("replyId",replyId==null?JSONObject.NULL:replyId).put("messageId",messageId).put("order",order).put("time",time);
