@@ -28,19 +28,42 @@ dependencies {
 tasks.register('verifyConferenceNativeArtifacts') {
     doLast {
         def expected=[
-            'livekit-android-2.32.0.aar':'716cc74675800ed288a12a52e456c0773e8676a4c44cb56bd2aef29ccc178a76',
-            'livekit-ffi-android-0.13.2.aar':'609596d670d175819bdcdb4874f3281885f39b1512765399f142e68026a5b0fb',
-            'android-prefixed-150.7871.10.aar':'7f397209478d71e922b8d7458449899bf1e205ac11dead655d5807468878cd55'
+            'io.livekit:livekit-android':[version:'2.32.0', file:'livekit-android-2.32.0.aar', sha256:'716cc74675800ed288a12a52e456c0773e8676a4c44cb56bd2aef29ccc178a76'],
+            'io.livekit:livekit-ffi-android':[version:'0.13.2', file:'livekit-ffi-android-0.13.2.aar', sha256:'609596d670d175819bdcdb4874f3281885f39b1512765399f142e68026a5b0fb'],
+            'io.github.webrtc-sdk:android-prefixed':[version:'150.7871.10', file:'android-prefixed-150.7871.10.aar', sha256:'7f397209478d71e922b8d7458449899bf1e205ac11dead655d5807468878cd55']
         ]
-        def found=[:] as Map
-        configurations.debugRuntimeClasspath.incoming.artifacts.artifactFiles.files.each { f ->
-            if(expected.containsKey(f.name)) {
-                if(found.containsKey(f.name)) throw new GradleException('Duplicate conference SDK artifact')
-                def md=java.security.MessageDigest.getInstance('SHA-256')
-                f.withInputStream { input -> byte[] buf = new byte[65536]; int n; while ((n=input.read(buf))!=-1) md.update(buf,0,n) }
-                found[f.name]=md.digest().encodeHex().toString()
+        // AGP publishes multiple secondary artifact variants for projects
+        // (android-classes-jar, resources, JNI, AAR metadata, etc.). Requesting
+        // all files with no artifactType cannot choose :session-core's variant.
+        // Select only the three actual externally resolved SDK components BEFORE
+        // artifact selection, on this same real runtime graph. Not a detached
+        // configuration, cache scan, dependency substitution or lenient view.
+        def view=configurations.debugRuntimeClasspath.incoming.artifactView {
+            componentFilter { id ->
+                id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                    expected.containsKey("${id.group}:${id.module}".toString())
             }
+            attributes {
+                attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,'aar')
+            }
+            lenient(false)
         }
-        if(found!=expected) throw new GradleException('Conference SDK artifact hash/version mismatch')
+        def found=new HashSet<String>()
+        view.artifacts.artifacts.each { artifact ->
+            def id=artifact.id.componentIdentifier
+            if(!(id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier))
+                throw new GradleException('Unexpected non-module conference SDK artifact')
+            def key="${id.group}:${id.module}".toString()
+            def pinned=expected[key]
+            File f=artifact.file
+            if(pinned==null||id.version!=pinned.version||f.name!=pinned.file||!f.isFile()||!found.add(key))
+                throw new GradleException('Conference SDK artifact coordinate/file mismatch or duplicate')
+            def md=java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { input -> byte[] buf = new byte[65536]; int n; while ((n=input.read(buf))!=-1) md.update(buf,0,n) }
+            if(md.digest().encodeHex().toString()!=pinned.sha256)
+                throw new GradleException('Conference SDK artifact hash/version mismatch')
+        }
+        if(found!=expected.keySet()) throw new GradleException('Conference SDK artifact missing from actual runtime graph')
+        logger.lifecycle('Verified exact 3 conference runtime SDK AAR coordinates and SHA-256 digests')
     }
 }

@@ -246,43 +246,136 @@ if (loomNative) {
     tasks.register('verifyLoomGenuineRuntimeDependencies') {
         doLast {
             def runtime = project.configurations.getByName('afatDebugRuntimeClasspath')
-            def artifacts = runtime.incoming.artifacts.artifacts
-            def runtimeFiles = runtime.files
-            if (runtimeFiles.any { it.name.toLowerCase(java.util.Locale.ROOT).contains('gsaverification') } ||
-                    artifacts.any { it.file.name.toLowerCase(java.util.Locale.ROOT).contains('gsaverification') }) {
-                throw new GradleException('Opaque upstream Google search-action verification AAR must not be in the genuine Loom runtime')
+            // Resolve the real component/edge graph, not the untyped artifact
+            // file collection. AGP 9.5 exposes multiple secondary artifacts
+            // per project runtime variant; requesting all without artifactType
+            // is ambiguous even though the APK itself assembled successfully.
+            def result = runtime.incoming.resolutionResult
+            def componentId = { id ->
+                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier)
+                    return "${id.group}:${id.module}:${id.version}".toString()
+                if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier)
+                    return "project:${id.projectPath}".toString()
+                return 'other-component'
             }
-            def lines = ['component\tartifact\tsha256_or_type']
-            def rows = artifacts.collect { artifact ->
-                def id = artifact.id.componentIdentifier
-                def component
-                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
-                    component = "${id.group}:${id.module}:${id.version}"
-                } else if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) {
-                    component = "project:${id.projectPath}"
-                } else {
-                    component = 'local-artifact'
+            def clean = { value -> String.valueOf(value).replaceAll('[\r\n\t]', ' ') }
+            def rejectGsa = { value ->
+                if (String.valueOf(value).toLowerCase(java.util.Locale.ROOT).contains('gsaverification'))
+                    throw new GradleException('Opaque upstream Google search-action verification AAR must not be in the genuine Loom runtime')
+            }
+            def digest = { File f ->
+                def hash = java.security.MessageDigest.getInstance('SHA-256')
+                f.withInputStream { input ->
+                    byte[] buffer = new byte[65536]
+                    int n
+                    while ((n = input.read(buffer)) != -1) if (n > 0) hash.update(buffer, 0, n)
                 }
-                File file = artifact.file
-                if (!file.exists()) throw new GradleException('Resolved runtime artifact missing after assembly')
-                def digest = 'DIRECTORY_NOT_HASHED'
-                if (file.isFile()) {
-                    def hash = java.security.MessageDigest.getInstance('SHA-256')
-                    file.withInputStream { input ->
-                        byte[] buffer = new byte[65536]
-                        int n
-                        while ((n = input.read(buffer)) != -1) if (n > 0) hash.update(buffer, 0, n)
+                hash.digest().encodeHex().toString()
+            }
+            def rows = new LinkedHashSet<String>()
+            def components = result.allComponents
+            def labels = components.collect { componentId(it.id) } as Set
+            if (!labels.contains('project::TMessagesProj') || !labels.contains('project::session-core'))
+                throw new GradleException('Actual genuine runtime component graph missing required projects')
+            components.each { c ->
+                def id = componentId(c.id)
+                rejectGsa(id)
+                rows.add(['COMPONENT',clean(id),'-','RESOLVED_GRAPH'].join('\t'))
+            }
+            result.allDependencies.each { dep ->
+                if (!(dep instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult))
+                    throw new GradleException('Unresolved genuine runtime dependency')
+                def from = componentId(dep.from.id), to = componentId(dep.selected.id)
+                rejectGsa(dep.requested.displayName)
+                rows.add(['EDGE',clean(from),clean(to),clean(dep.requested.displayName)].join('\t'))
+            }
+            // FileCollectionDependency is a declaration, not a component variant.
+            // Inspect the actual inherited app runtime declarations and, for
+            // same-build selected projects, their runtime configuration
+            // declarations conservatively. Do not resolve any project's raw
+            // artifact files. The APK DEX verifier independently rejects GSA.
+            def reportFileDeclarations = { cfg, String owner, String scope ->
+                cfg.allDependencies.withType(org.gradle.api.artifacts.FileCollectionDependency).each { dep ->
+                    Set<File> declared = dep.files.files
+                    declared.each { f ->
+                        rejectGsa(f.name)
+                        def status = 'UNRESOLVED_FILE_BYTES'
+                        if (f.isFile()) {
+                            try { status = digest(f) } catch (IOException ignored) { status = 'UNRESOLVED_FILE_BYTES' }
+                        } else if (f.isDirectory()) { status = 'DIRECTORY_NOT_HASHED' }
+                        rows.add([scope,clean(owner),clean(f.name),status].join('\t'))
                     }
-                    digest = hash.digest().encodeHex().toString()
                 }
-                [component, file.name, digest].join('\t')
-            }.sort()
-            lines.addAll(rows)
-            if (rows.isEmpty()) throw new GradleException('Actual genuine runtime artifact inventory is empty')
+            }
+            reportFileDeclarations(runtime,'project:'+project.path,'SELECTED_APP_FILE_DECLARATION')
+            components.findAll { it.id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier }.each { c ->
+                def id = c.id
+                if (id.projectPath == project.path && (id.build.buildPath == ':')) return
+                if (!(id.build.buildPath == ':')) {
+                    rows.add(['UNRESOLVED_PROJECT_FILE_DECLARATIONS',clean(componentId(id)),'included build','NOT_INSPECTED'].join('\t'))
+                    return
+                }
+                def dependencyProject = rootProject.findProject(id.projectPath)
+                if (dependencyProject == null) {
+                    rows.add(['UNRESOLVED_PROJECT_FILE_DECLARATIONS',clean(componentId(id)),'project not available','NOT_INSPECTED'].join('\t'))
+                    return
+                }
+                // Do not infer the selected producer configuration name from a
+                // human-readable variant displayName. Inspect all production
+                // runtime classpath declarations of selected projects; these
+                // rows are explicitly conservative, not selected artifact claims.
+                def configs = dependencyProject.configurations.findAll { cfg ->
+                    def n = cfg.name.toLowerCase(java.util.Locale.ROOT)
+                    n.endsWith('runtimeclasspath') && !n.contains('test') && !n.contains('lint')
+                }
+                if (configs.isEmpty()) rows.add(['UNRESOLVED_PROJECT_FILE_DECLARATIONS',clean(componentId(id)),'no named production runtime classpath','NOT_INSPECTED'].join('\t'))
+                configs.each { cfg -> reportFileDeclarations(cfg,componentId(id)+':'+cfg.name,'SELECTED_PROJECT_CONSERVATIVE_FILE_DECLARATION') }
+            }
+            // Optional raw/typed byte coverage is separate from the mandatory
+            // graph + explicit file exclusion + actual APK structural gate.
+            // Never scan Gradle cache or fabricate fingerprints. AAR/JAR views
+            // are explicitly typed; project secondary variants are considered
+            // only in their respective typed view, no broad raw resolution.
+            def byteCovered = new HashSet<String>()
+            ['aar','jar','android-classes-jar'].each { type ->
+                def selected = []
+                try {
+                    def view = runtime.incoming.artifactView {
+                        componentFilter { id ->
+                            id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier ||
+                            id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier
+                        }
+                        attributes {
+                            attribute(org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,type)
+                        }
+                        lenient(true)
+                    }
+                    selected = view.artifacts.artifacts
+                    def missing = view.artifacts.failures.size()
+                    if (missing > 0) rows.add(['OPTIONAL_VIEW_UNRESOLVED',type,String.valueOf(missing),'NOT_FULL_BYTE_CLOSURE'].join('\t'))
+                } catch (Exception ex) {
+                    rows.add(['OPTIONAL_VIEW_UNRESOLVED',type,clean(ex.class.simpleName),'NOT_FULL_BYTE_CLOSURE'].join('\t'))
+                }
+                // GSA checks are deliberately outside optional-view catch.
+                selected.each { artifact ->
+                    def id = componentId(artifact.id.componentIdentifier)
+                    File f = artifact.file
+                    rejectGsa(id);rejectGsa(f.name)
+                    def status = 'UNRESOLVED_FILE_BYTES'
+                    if (f.isFile()) {
+                        try { status = digest(f);byteCovered.add(id) }
+                        catch (IOException ignored) { status = 'UNRESOLVED_FILE_BYTES' }
+                    } else if (f.isDirectory()) { status = 'DIRECTORY_NOT_HASHED' }
+                    rows.add(['TYPED_VIEW_'+type,clean(id),clean(f.name),status].join('\t'))
+                }
+            }
+            (labels-byteCovered).sort().each { id -> rows.add(['COMPONENT_WITHOUT_TYPED_FILE_HASH',clean(id),'-','UNRESOLVED_OR_NO_FILE'].join('\t')) }
+            def lines = ['kind\tcomponent_or_view\tartifact_or_target\tsha256_or_status','SCOPE\tafatDebugRuntimeClasspath\t-\tRESOLVED_GRAPH_NOT_COMPLETE_SBOM']
+            lines.addAll(rows.toList().sort())
             def out = project.layout.buildDirectory.file('reports/loom-runtime-artifacts.txt').get().asFile
             out.parentFile.mkdirs()
             out.setText(lines.join('\n') + '\n', 'UTF-8')
-            logger.lifecycle("Verified opaque GSA absent from actual genuine runtime configuration; ${rows.size()} input artifact entries")
+            logger.lifecycle("Verified genuine resolved graph and declared local-file GSA exclusion; ${labels.size()} components, ${byteCovered.size()} with typed file hashes; full artifact/notice closure not claimed")
         }
     }
 }
