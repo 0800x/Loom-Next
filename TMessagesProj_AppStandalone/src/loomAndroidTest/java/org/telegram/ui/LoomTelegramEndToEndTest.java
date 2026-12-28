@@ -36,7 +36,6 @@ import androidx.test.espresso.ViewAction;
 import androidx.test.espresso.ViewInteraction;
 import io.loom.next.auth.AccountIdentity;
 import io.loom.next.auth.DeviceBundle;
-import io.loom.next.auth.RecoveryPhrase;
 import io.loom.next.auth.MediaCipher;
 import io.loom.next.auth.VerifiedFileAttachment;
 import io.loom.next.identity.DiscoveryVerifier;
@@ -63,8 +62,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -112,18 +109,6 @@ public class LoomTelegramEndToEndTest {
         throw new AssertionError("Expected Loom field was not available",last);
     }
     static String unique(String prefix){return prefix+UUID.randomUUID().toString().replace("-","").substring(0,12);}
-    private static String recoveryWords()throws Exception{
-        AtomicReference<String> content=new AtomicReference<>();
-        visible(withText(startsWith("1. "))).perform(new ViewAction(){
-            @Override public org.hamcrest.Matcher<View> getConstraints(){return isAssignableFrom(TextView.class);}
-            @Override public String getDescription(){return "Read displayed disposable recovery words";}
-            @Override public void perform(UiController ui,View view){content.set(((TextView)view).getText().toString());}
-        });
-        Matcher words=Pattern.compile("[0-9]+\\.\\s+([a-z]+)").matcher(content.get());
-        StringBuilder p=new StringBuilder();int count=0;
-        while(words.find()){if(count++>0)p.append(' ');p.append(words.group(1));}
-        assertEquals(24,count);return p.toString();
-    }
     private static org.hamcrest.Matcher<View> upstreamTitle(String expected){
         return new org.hamcrest.TypeSafeMatcher<View>(){
             @Override protected boolean matchesSafely(View view){
@@ -553,12 +538,9 @@ public class LoomTelegramEndToEndTest {
                 visible(withText("Loom Android CI Renamed"));
                 assertEquals("Loom Android CI Renamed",peerApi.resolvePeer(nativeAddress).displayName);
                 captureScreen(app,"settings",SettingsActivity.class,"settings-display-name",null,withText("Loom Android CI Renamed"));stageEvidence("visual-settings");
-                visible(withText(R.string.loom_native_backup_title)).perform(click());
-                dialogPositive(R.string.loom_native_backup_now).perform(click());
-                String phrase=recoveryWords();byte[] entropy=RecoveryPhrase.decode(phrase);AccountIdentity expected;
-                try{expected=AccountIdentity.fromEntropy(entropy);}finally{Arrays.fill(entropy,(byte)0);}
-                fill(R.string.loom_recovery_hint,phrase);dialogPositive(android.R.string.ok).perform(click());
-                visible(withText(R.string.loom_native_backup_confirmed));dialogPositive(android.R.string.ok).perform(click());
+                // Actual recovery words stay inside the bounded protected UI harness;
+                // later peer verification below still checks their independently derived identity.
+                AccountIdentity expected=admission.revealAndConfirmRecovery();
                 androidx.test.espresso.Espresso.pressBack();fragment(app,DialogsActivity.class);
                 visible(org.hamcrest.Matchers.allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 fragment(app,ContactsActivity.class);

@@ -178,6 +178,11 @@ def main():
                         for label,utf8,utf16 in secrets:
                             require(utf8 not in scan and utf16 not in scan,"Original Telegram credential bundled: "+label)
                         tail=scan[-max_len:]
+    # These original standalone Google voice verification classes and opaque
+    # embedded AAR are not needed by the genuine Loom variant.
+    require(not any(c.startswith("Lcom/google/android/search/verification/") or
+                    c in {"Lorg/telegram/messenger/GoogleVoiceClientActivity;", "Lorg/telegram/messenger/GoogleVoiceClientService;"}
+                    for c in found_classes), "Opaque Google search-action verification classes bundled")
     missing=REQUIRED_CLASSES-found_classes
     require(not missing,"Missing actual upstream classes: "+", ".join(sorted(missing)))
     evidence={"apk":os.path.basename(args.apk),"package":args.package,"launcher":args.launcher,"application":args.application,

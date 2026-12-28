@@ -44,7 +44,9 @@ dependencies {
     implementation 'androidx.fragment:fragment:1.8.9'
     implementation 'androidx.core:core:1.16.0'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
-    implementation files('../TMessagesProj/libs/libgsaverification-client.aar')
+    // Only the original standalone GoogleVoiceClient classes require this opaque AAR.
+    // The genuine Loom source set excludes those classes and their manifest routes.
+    if (!loomNative) implementation files('../TMessagesProj/libs/libgsaverification-client.aar')
 }
 
 android {
@@ -225,4 +227,52 @@ if (loomGroupsCandidate) {
         }
     }
     tasks.named('preBuild').configure { dependsOn tasks.named('verifyLoomGroupNativeLibraries') }
+}
+
+
+// Actual resolved runtime artifact evidence, after the genuine APK is built.
+// This is an inventory of resolved inputs, not a complete packaged-code SBOM.
+if (loomNative) {
+    tasks.register('verifyLoomGenuineRuntimeDependencies') {
+        doLast {
+            def runtime = project.configurations.getByName('afatDebugRuntimeClasspath')
+            def artifacts = runtime.incoming.artifacts.artifacts
+            def runtimeFiles = runtime.files
+            if (runtimeFiles.any { it.name.toLowerCase(java.util.Locale.ROOT).contains('gsaverification') } ||
+                    artifacts.any { it.file.name.toLowerCase(java.util.Locale.ROOT).contains('gsaverification') }) {
+                throw new GradleException('Opaque upstream Google search-action verification AAR must not be in the genuine Loom runtime')
+            }
+            def lines = ['component\tartifact\tsha256_or_type']
+            def rows = artifacts.collect { artifact ->
+                def id = artifact.id.componentIdentifier
+                def component
+                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                    component = "${id.group}:${id.module}:${id.version}"
+                } else if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) {
+                    component = "project:${id.projectPath}"
+                } else {
+                    component = 'local-artifact'
+                }
+                File file = artifact.file
+                if (!file.exists()) throw new GradleException('Resolved runtime artifact missing after assembly')
+                def digest = 'DIRECTORY_NOT_HASHED'
+                if (file.isFile()) {
+                    def hash = java.security.MessageDigest.getInstance('SHA-256')
+                    file.withInputStream { input ->
+                        byte[] buffer = new byte[65536]
+                        int n
+                        while ((n = input.read(buffer)) != -1) if (n > 0) hash.update(buffer, 0, n)
+                    }
+                    digest = hash.digest().encodeHex().toString()
+                }
+                [component, file.name, digest].join('\t')
+            }.sort()
+            lines.addAll(rows)
+            if (rows.isEmpty()) throw new GradleException('Actual genuine runtime artifact inventory is empty')
+            def out = project.layout.buildDirectory.file('reports/loom-runtime-artifacts.txt').get().asFile
+            out.parentFile.mkdirs()
+            out.setText(lines.join('\n') + '\n', 'UTF-8')
+            logger.lifecycle("Verified opaque GSA absent from actual genuine runtime configuration; ${rows.size()} input artifact entries")
+        }
+    }
 }

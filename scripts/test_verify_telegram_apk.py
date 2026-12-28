@@ -97,6 +97,11 @@ class GateTests(unittest.TestCase):
     def test_foreground_location_only(self):
         with self.assertRaises(ValueError):self.run_fixture(MANIFEST.replace("<application",'<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/><application'))
         with self.assertRaises(ValueError):self.run_fixture(MANIFEST.replace('<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>', ""))
+    def test_opaque_google_voice_verification_rejected(self):
+        for extra in ("Lcom/google/android/search/verification/client/SearchActionVerificationClientActivity;",
+                      "Lorg/telegram/messenger/GoogleVoiceClientService;"):
+            with self.assertRaisesRegex(ValueError,"Opaque Google search-action verification"):
+                self.run_fixture(dex=fake_dex(sorted(gate.REQUIRED_CLASSES | {extra})))
     def test_malformed_dex_rejected(self):
         with self.assertRaisesRegex(ValueError,"Invalid classes DEX"):
             self.run_fixture(dex=b"not a dex")

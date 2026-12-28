@@ -188,7 +188,8 @@ public final class LoomTelegramLocationEndToEndTest {
         try{
             JSONObject raw=new JSONObject(NodeTransport.fetchDiscovery(ORIGIN));
             DiscoveryVerifier.Verified n=DiscoveryVerifier.verify(ORIGIN,raw.getString("endpoint"),raw.getString("protocol"),raw.getString("nodeId"),raw.getString("publicKey"),raw.getString("signature"));
-            Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();assertEquals("io.loom.next.telegrampreview",c.getPackageName());
+            Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();assertEquals("true".equals(InstrumentationRegistry.getArguments().getString("loomCombinedCandidate"))
+                    ? "io.loom.next.callscandidate" : "io.loom.next.telegrampreview", c.getPackageName());
             assertNotEquals(PackageManager.PERMISSION_GRANTED,c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION));
             assertNotEquals(PackageManager.PERMISSION_GRANTED,c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION));
             assertFalse(Arrays.asList(c.getPackageManager().getPackageInfo(c.getPackageName(),PackageManager.GET_PERMISSIONS).requestedPermissions).contains(Manifest.permission.ACCESS_BACKGROUND_LOCATION));

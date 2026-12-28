@@ -135,6 +135,9 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:assembleAfatDebug :TMessagesProj_AppStandalone:assembleAfatDebugAndroidTest --no-daemon --stacktrace | tee telegram-evidence/telegram-build.log
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:dependencies --configuration afatDebugRuntimeClasspath --no-daemon --stacktrace | tee telegram-evidence/telegram-runtime-dependencies.log
+          ./gradlew -PloomNative=true -PloomNativeCompilerCache="$LOOM_NATIVE_CCACHE" -PloomEmulatorOnly="$LOOM_EMULATOR_ONLY" :TMessagesProj_AppStandalone:verifyLoomGenuineRuntimeDependencies --no-daemon --stacktrace | tee -a telegram-evidence/telegram-runtime-dependencies.log
+          cp TMessagesProj_AppStandalone/build/reports/loom-runtime-artifacts.txt telegram-evidence/runtime-artifacts.txt
           mapfile -t apks < <(find TMessagesProj_AppStandalone/build/outputs/apk/afat/debug -type f -name '*.apk' | sort)
           mapfile -t tests < <(find TMessagesProj_AppStandalone/build/outputs/apk/androidTest/afat/debug -type f -name '*.apk' | sort)
           [[ "${#apks[@]}" -eq 1 && "${#tests[@]}" -eq 1 ]]

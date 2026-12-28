@@ -1,0 +1,7 @@
+# Genuine Loom runtime input evidence
+
+The original standalone app includes an opaque local `libgsaverification-client.aar`. Its two original adapter classes (`GoogleVoiceClientActivity` and `GoogleVoiceClientService`) are only in the non-Loom `src/main/java` source tree; the genuine Loom application replaces that source root with its own audited `src/loom` root and has no corresponding manifest route. The Loom variant therefore no longer resolves this standalone-only AAR. The original source files, archive bytes and the original non-Loom variant remain unchanged.
+
+The genuine hosted APK gate requires both the actual `afatDebugRuntimeClasspath` resolved artifact/file inventory to exclude this AAR and the actual APK DEX scan to exclude the corresponding Google verification and original adapter classes. The resolved module/project artifact input inventory and textual dependency graph are retained as non-secret CI evidence (component coordinate, artifact filename, SHA-256 where a regular file, no local absolute paths in the artifact inventory). The APK structural test rejects injected opaque module classes.
+
+This is one narrowly justified distribution-scope reduction and useful actual variant dependency evidence, not proof of complete dependency/embedded native/asset attribution closure or a signed-release readiness certification. The actual hosted APK build and runtime gate are still required; preserved source archive provenance remains documented even where it is not distributed.

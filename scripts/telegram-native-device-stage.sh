@@ -7,6 +7,16 @@ adb() { timeout --kill-after=5s "${LOOM_ADB_TIMEOUT:-30}s" "$ADB_BIN" "$@"; }
 phase() { printf 'LoomShellStage: %s
 ' "$*"; }
 PACKAGE=io.loom.next.telegrampreview
+VERSION=0.0.1-alpha-telegram-preview
+combined_gate="${LOOM_COMBINED_CANDIDATE:-false}"
+case "$combined_gate" in
+  true)
+    [[ "${LOOM_EMULATOR_ONLY:-false}" == true ]] || { echo 'Combined candidate requires isolated emulator-only mode' >&2; exit 2; }
+    PACKAGE=io.loom.next.callscandidate
+    VERSION=0.0.1-alpha-telegram-calls-candidate ;;
+  false) ;;
+  *) echo 'Invalid combined candidate gate mode' >&2; exit 2 ;;
+esac
 LAUNCHER=org.telegram.ui.LaunchActivity
 TEST=org.telegram.ui.LoomTelegramEndToEndTest#genuineTelegramLauncherAndBidirectionalDirectText
 group_gate="${LOOM_GROUP_GATE:-false}"
@@ -33,30 +43,30 @@ apk="$1"; tests="$2"; evidence="$3"
 mkdir -p "$evidence"
 [[ -s "$apk" && -s "$tests" ]]
 apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-if [[ "$notification_gate" == true ]]; then
+if [[ "$notification_gate" == true || "$combined_gate" == true ]]; then
   # Reconfirm exact application and requested permission on the unchanged APK.
   # The upstream structural gate and the same-SHA checks are also mandatory.
   "$apkanalyzer" manifest print "$apk" | python3 -c '
 import sys,xml.etree.ElementTree as ET
 m=ET.fromstring(sys.stdin.read());a="{http://schemas.android.com/apk/res/android}"
-assert m.get("package")=="io.loom.next.telegrampreview", "Wrong preview application"
-assert m.get(a+"versionName")=="0.0.1-alpha-telegram-preview", "Wrong preview version"
+assert m.get("package")==sys.argv[1], "Wrong preview application"
+assert m.get(a+"versionName")==sys.argv[2], "Wrong preview version"
 app=m.find("application");assert app is not None and app.get(a+"allowBackup")=="false" and app.get(a+"usesCleartextTraffic")=="false"
 permissions=[n.get(a+"name") for n in m if n.tag.startswith("uses-permission")]
 assert permissions.count("android.permission.POST_NOTIFICATIONS")==1, "Missing/duplicate notification runtime permission"
 assert not any(p and (p.startswith("android.permission.FOREGROUND_SERVICE") or p in {"android.permission.WAKE_LOCK","android.permission.RECEIVE_BOOT_COMPLETED","android.permission.ACCESS_BACKGROUND_LOCATION"}) for p in permissions), "Unexpected background service or location permission"
-print("Exact genuine preview foreground-only notification manifest verified")' | tee "$evidence/notification-manifest.txt"
+print("Exact genuine preview foreground-only notification manifest verified")' "$PACKAGE" "$VERSION" | tee "$evidence/notification-manifest.txt"
 fi
 # Validate the actual instrumentation targets the exact APK, not the rejected standalone app.
 runner="$("$apkanalyzer" manifest print "$tests" | python3 -c '
 import sys,xml.etree.ElementTree as ET
 x=ET.fromstring(sys.stdin.read());a="{http://schemas.android.com/apk/res/android}"
 tests=x.findall("instrumentation")
-assert len(tests)==1 and tests[0].get(a+"targetPackage")=="io.loom.next.telegrampreview"
+assert len(tests)==1 and tests[0].get(a+"targetPackage")==sys.argv[1]
 name=tests[0].get(a+"name")
 assert name=="androidx.test.runner.AndroidJUnitRunner"
 print(x.get("package")+"/"+name)
-')"
+' "$PACKAGE")"
 # Hosted emulator adbd occasionally closes immediately after boot. Retry only
 # provisioning, before installing/launching the APK; root is still mandatory.
 phase emulator-root-provisioning
@@ -75,8 +85,8 @@ if [[ "$rooted" != true ]]; then
   echo 'Rooted disposable emulator required for network isolation' >&2
   exit 1
 fi
-if [[ "$notification_gate" == true ]]; then
-  phase exact-disposable-notification-emulator
+if [[ "$notification_gate" == true || "$combined_gate" == true ]]; then
+  phase exact-disposable-emulator
   serial="$(adb get-serialno | tr -d '\r')"
   [[ "$serial" =~ ^emulator-[0-9]+$ ]]
   [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 || "$(adb shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]
@@ -206,9 +216,11 @@ if [[ "$location_gate" == true ]]; then
   gps_pid=$!
 fi
 phase exact-instrumentation-start
+combined_args=()
+if [[ "$combined_gate" == true ]]; then combined_args=(-e loomCombinedCandidate true); fi
 cert="$(openssl x509 -in "$LOOM_TEST_NODE_CA" -outform DER | base64 -w0)"
 # Refuse a missing or skipped test. Exact method and OK result are required.
-timeout --kill-after=20s "$instrument_timeout" "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
+timeout --kill-after=20s "$instrument_timeout" "$ADB_BIN" shell am instrument -w -r -e class "$TEST" -e loomTestNode "$LOOM_TEST_NODE_URL" -e loomTestCa "$cert" "${combined_args[@]}" "$runner"   | tr -d '\r' | tee "$evidence/instrumentation.txt"
 # Parse raw runner status bundles, not the optional human-readable summary.
 # This requires the exact sole started/completed test, final code -1 and
 # all required explicit genuine E2E PASS markers. No test waiver.
