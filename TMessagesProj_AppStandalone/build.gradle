@@ -146,13 +146,25 @@ android {
     }
 
     if (loomNative) {
-        sourceSets.main.manifest.srcFile 'src/loom/AndroidManifest.xml'
+        // The canonical main manifest strips unrelated transitive components.
+        // Do not overlay a sparse debug manifest: its merger drops the canonical
+        // main permission allowlist in this variant. Use the same complete
+        // manifest with the sole isolated system-biometric permission instead.
+        if (loomAppLockCandidate) {
+            def canonical = file('src/loom/AndroidManifest.xml').getText('UTF-8').replace('\r\n', '\n')
+            def candidate = file('src/loomLock/AndroidManifest.xml').getText('UTF-8').replace('\r\n', '\n')
+            def internet = '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+            def biometric = '    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n'
+            if (!canonical.contains(internet) || candidate != canonical.replace(internet, internet + biometric)) {
+                throw new GradleException('Lock candidate manifest must exactly match Loom main plus USE_BIOMETRIC')
+            }
+        }
+        sourceSets.main.manifest.srcFile(loomAppLockCandidate ? 'src/loomLock/AndroidManifest.xml' : 'src/loom/AndroidManifest.xml')
         sourceSets.main.java.setSrcDirs(['src/loom/java'] + (loomGroupsCandidate ? ['src/loomGroups/java'] : []) + (loomCallsCandidate ? ['src/loomCalls/java'] : []) + (loomAppLockCandidate ? ['src/loomLock/java'] : []))
         sourceSets.main.res.setSrcDirs(['src/loom/res', '../loom-android/app/src/main/res'])
         sourceSets.androidTest.java.setSrcDirs(['src/loomAndroidTest/java'] + (loomGroupsCandidate ? ['src/loomGroupsAndroidTest/java'] : []) + (loomCallsCandidate ? ['src/loomCallsAndroidTest/java'] : []) + (loomAppLockCandidate ? ['src/loomLockAndroidTest/java'] : []))
         if (loomAppLockCandidate) {
             sourceSets.test.java.setSrcDirs(['src/loomLockTest/java'])
-            sourceSets.debug.manifest.srcFile 'src/loomLock/AndroidManifest.xml'
         }
         sourceSets.androidTest.assets.setSrcDirs(['src/loomAndroidTest/assets'] + (loomCallsCandidate ? ['src/loomCallsAndroidTest/assets'] : []))
     } else {

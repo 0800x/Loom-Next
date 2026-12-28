@@ -1252,7 +1252,9 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
                 String title=pendingGroupTitle;confirmedCreatedTitles.put(result.group,title==null?groupTitle(result.group):title);
                 GroupCreateFinalActivity completed=groupFinal;GroupCreateActivity selector=groupSelector;
                 completed.finishLoomCreation(true,false,activity.getString(org.telegram.messenger.R.string.LoomGroupCreated));
-                layout.removeFragmentFromStack(completed);if(selector!=null)layout.removeFragmentFromStack(selector);
+                // Both completed wizard screens must close synchronously. An animated
+                // removal leaves ActionBarLayout rejecting the next presentFragment call.
+                layout.removeFragmentFromStack(completed,true);if(selector!=null)layout.removeFragmentFromStack(selector,true);
                 groupFinal=null;groupSelector=null;pendingGroupTitle=null;pendingGroupId=null;
                 openGroupChat(result.group,groupTitle(result.group));
             }else{

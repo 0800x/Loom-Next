@@ -1431,7 +1431,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            drawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
+            // The local RecordDot intentionally uses Canvas and allocates no RLottie.
+            if (!loomLocal) drawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
         }
 
         private final long DOT_PULSE_MS = 1300L;

@@ -1,4 +1,42 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Internal app-lock candidate only: Android system strong authentication. -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The Loom variant deliberately replaces the Telegram library manifest and
+         strips any transitive SDK components. Only user-pinned Loom HTTPS is allowed. -->
+    <uses-permission tools:node="removeAll"/>
+    <uses-permission-sdk-23 tools:node="removeAll"/>
+    <uses-feature tools:node="removeAll"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <application android:name="org.telegram.messenger.LoomApplicationLoader"
+        android:label="@string/app_name" android:icon="@mipmap/loom_next_launcher"
+        android:roundIcon="@mipmap/loom_next_launcher_round" android:theme="@style/Theme.TMessages"
+        android:allowBackup="false" android:restoreAnyVersion="false" android:usesCleartextTraffic="false"
+        android:supportsRtl="true" android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true"
+        tools:replace="android:name,android:label,android:theme,android:allowBackup,android:restoreAnyVersion,android:usesCleartextTraffic,android:supportsRtl">
+        <activity tools:node="removeAll"/>
+        <activity-alias tools:node="removeAll"/>
+        <service tools:node="removeAll"/>
+        <receiver tools:node="removeAll"/>
+        <provider tools:node="removeAll"/>
+        <activity android:name="org.telegram.ui.LaunchActivity" android:exported="true"
+            android:theme="@style/Theme.LoomNativeLaunch"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

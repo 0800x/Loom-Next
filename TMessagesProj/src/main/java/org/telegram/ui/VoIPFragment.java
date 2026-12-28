@@ -442,8 +442,10 @@ public class VoIPFragment implements
     }
     private VoIPToggleButton loomToggle(Context c,String tag,View.OnClickListener action){VoIPToggleButton button=new VoIPToggleButton(c,52f);button.setTag(tag);button.setOnClickListener(action);button.setTextSize(11);button.setFocusable(true);return button;}
     private void updateLoomToggle(VoIPToggleButton button,boolean available,boolean on,int icon,int onLabel,int offLabel){
-        button.setVisibility(available?View.VISIBLE:View.GONE);button.setEnabled(available&&!loomActionPending);String label=loomString(on?onLabel:offLabel);
+        String label=loomString(on?onLabel:offLabel);
+        // Upstream setData() makes its button visible; enforce capability policy afterwards.
         button.setData(icon,Color.WHITE,on?0xFF577F97:0xFF3B6079,label,false,false);button.setContentDescription(label);
+        button.setVisibility(available?View.VISIBLE:View.GONE);button.setEnabled(available&&!loomActionPending);
     }
     private void renderLoomCall(){
         if(loomSnapshot==null||loomDismissed||fragmentView==null)return;
