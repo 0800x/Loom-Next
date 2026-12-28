@@ -1592,21 +1592,15 @@ public class EmojiView extends FrameLayout implements
         setBackgroundColor(getThemedColor(Theme.key_chat_emojiPanelBackground));
         setLayoutDirection(LocaleController.isRTL?LAYOUT_DIRECTION_RTL:LAYOUT_DIRECTION_LTR);
         emojiGridView=new EmojiGridView(context);
-        // Keep the original emoji grid's instant selection semantics. The delayed
-        // pressed-state animation must not defer insertion into the real draft.
-        emojiGridView.setInstantClick(true);
         emojiGridView.setItemAnimator(null);emojiGridView.setVerticalScrollBarEnabled(false);
         emojiGridView.setPadding(dp(5),dp(4),dp(5),dp(4));emojiGridView.setClipToPadding(false);
         emojiLayoutManager=new GridLayoutManager(context,8);emojiGridView.setLayoutManager(emojiLayoutManager);
         emojiAdapter=new EmojiGridAdapter();emojiAdapter.updateRows();
         emojiLayoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup(){@Override public int getSpanSize(int position){return emojiAdapter.positionToSection.indexOfKey(position)>=0?emojiLayoutManager.getSpanCount():1;}});
         emojiGridView.setAdapter(emojiAdapter);
-        emojiGridView.setOnItemClickListener((view,position)->{
-            int bound=emojiGridView.getChildAdapterPosition(view);
-            if(loomEmojiSource==null||getVisibility()!=VISIBLE||bound<0||bound>=loomUnicodeRows.size())return;
-            String code=loomUnicodeRows.get(bound);
-            if(code!=null&&code.equals(view.getTag()))loomEmojiSource.selected(Emoji.fixEmoji(code));
-        });
+        // Each genuine ImageViewEmoji owns its normal View click, including
+        // accessibility. No parent item listener or legacy second dispatch.
+
         addView(emojiGridView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT,Gravity.TOP,0,0,0,44));
         // Static ORIGINAL category assets from EmojiTabsStrip, with existing original backspace glyph.
         LinearLayout categories=new LinearLayout(context);categories.setOrientation(LinearLayout.HORIZONTAL);categories.setGravity(Gravity.CENTER_VERTICAL);
@@ -1625,6 +1619,17 @@ public class EmojiView extends FrameLayout implements
         addView(categories,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,44,Gravity.BOTTOM));
         emojiGridView.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrolled(RecyclerView recyclerView,int dx,int dy){int first=emojiLayoutManager.findFirstVisibleItemPosition();int category=0;for(int i=0;i<emojiTitles.length;i++){int start=emojiAdapter.sectionToPosition.get(i,-1);if(start>=0&&start<=first)category=i;}setLoomEmojiCategory(category);}});
         setLoomEmojiCategory(0);
+    }
+    private void selectLoomUnicodeCell(View view){
+        LoomEmojiSource source=loomEmojiSource;
+        if(!loomUnicodeOnly||source==null||emojiGridView==null||!isShown()
+                ||!(view instanceof ImageViewEmoji)||view.getParent()!=emojiGridView
+                ||!view.isShown()||!view.isEnabled())return;
+        int bound=emojiGridView.getChildAdapterPosition(view);
+        if(bound<0||bound>=loomUnicodeRows.size()||((ImageViewEmoji)view).position!=bound)return;
+        String code=loomUnicodeRows.get(bound);
+        if(code!=null&&code.equals(view.getTag())&&source==loomEmojiSource)
+            source.selected(Emoji.fixEmoji(code));
     }
     private void setLoomEmojiCategory(int category){for(int i=0;i<loomCategoryButtons.size();i++){ImageView button=loomCategoryButtons.get(i);button.setSelected(i==category);button.setColorFilter(getThemedColor(i==category?Theme.key_chat_emojiPanelIconSelected:Theme.key_chat_emojiPanelIcon),PorterDuff.Mode.SRC_IN);}if(backspaceButton!=null)backspaceButton.setColorFilter(getThemedColor(Theme.key_chat_emojiPanelBackspace),PorterDuff.Mode.SRC_IN);}
     public EmojiView(BaseFragment fragment, boolean needAnimatedEmoji, boolean needStickers, boolean needGif, final Context context, boolean needSearch, final TLRPC.ChatFull chatFull, ViewGroup parentView, boolean shouldDrawBackground, Theme.ResourcesProvider resourcesProvider, boolean frozenAtStart, boolean glassDesign) {
@@ -3043,6 +3048,14 @@ public class EmojiView extends FrameLayout implements
         }
 
         @Override
+        protected boolean allowSelectChildAtPosition(View child) {
+            // RecyclerListView's item recognizer probes the child on DOWN and
+            // clears its pressed state on UP. In local mode the actual clickable
+            // child owns both events; RecyclerView's normal scrolling remains.
+            return !loomUnicodeOnly && super.allowSelectChildAtPosition(child);
+        }
+
+        @Override
         public boolean onInterceptTouchEvent(MotionEvent event) {
             if(loomUnicodeOnly)return super.onInterceptTouchEvent(event);
             if (ignorePagerScroll) {
@@ -3635,6 +3648,10 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
+            // The upstream multitouch path assumes the Telegram color picker
+            // and sendEmoji(delegate) are initialized. Loom's original local
+            // ImageViewEmoji cells use the platform touch/click path instead.
+            if(loomUnicodeOnly)return super.dispatchTouchEvent(ev);
             final boolean down = ev.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || ev.getActionMasked() == MotionEvent.ACTION_DOWN;
             final boolean up = ev.getActionMasked() == MotionEvent.ACTION_POINTER_UP || ev.getActionMasked() == MotionEvent.ACTION_UP;
             final boolean cancel = ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
@@ -7571,7 +7588,23 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, @SuppressLint("RecyclerView") int position) {
-            if(loomUnicodeOnly){String code=loomUnicodeRows.get(position);if(code==null){((StickerSetNameCell)holder.itemView).setText(emojiTitles[positionToSection.get(position)],0);holder.itemView.setTag(null);}else{ImageViewEmoji cell=(ImageViewEmoji)holder.itemView;cell.position=position;cell.setTag(code);cell.setContentDescription(Emoji.fixEmoji(code));cell.setFocusable(true);cell.setImageDrawable(Emoji.getEmojiBigDrawable(code),false);}return;}
+            if(loomUnicodeOnly){
+                String code=loomUnicodeRows.get(position);
+                if(code==null){
+                    ((StickerSetNameCell)holder.itemView).setText(emojiTitles[positionToSection.get(position)],0);
+                    holder.itemView.setTag(null);
+                    holder.itemView.setOnClickListener(null);
+                    holder.itemView.setClickable(false);
+                }else{
+                    ImageViewEmoji cell=(ImageViewEmoji)holder.itemView;
+                    cell.position=position;cell.setTag(code);
+                    cell.setContentDescription(Emoji.fixEmoji(code));cell.setFocusable(true);
+                    cell.setImageDrawable(Emoji.getEmojiBigDrawable(code),false);
+                    cell.setOnClickListener(EmojiView.this::selectLoomUnicodeCell);
+                    cell.setLongClickable(false);
+                }
+                return;
+            }
             int index;
             switch (holder.getItemViewType()) {
                 case VIEW_TYPE_EMOJI: {

@@ -602,7 +602,51 @@ public class LoomTelegramEndToEndTest {
                     @Override protected boolean matchesSafely(View view){if(!(view instanceof org.telegram.ui.Components.EmojiView.ImageViewEmoji))return false;android.graphics.drawable.Drawable drawable=((org.telegram.ui.Components.EmojiView.ImageViewEmoji)view).getDrawable();return drawable instanceof org.telegram.messenger.Emoji.EmojiDrawable&&((org.telegram.messenger.Emoji.EmojiDrawable)drawable).isLoaded();}
                     @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual original bundled Unicode emoji artwork loaded");}
                 });
-                waitFor(org.hamcrest.Matchers.allOf(originalEmoji,isDisplayed()),true).perform(click());
+                ViewInteraction realEmojiCell=waitFor(org.hamcrest.Matchers.allOf(originalEmoji,isDisplayed()),true);
+                final java.util.concurrent.atomic.AtomicReference<View> observedEmojiCell=new java.util.concurrent.atomic.AtomicReference<>();
+                final java.util.concurrent.atomic.AtomicInteger emojiDown=new java.util.concurrent.atomic.AtomicInteger(),emojiUp=new java.util.concurrent.atomic.AtomicInteger(),emojiCancel=new java.util.concurrent.atomic.AtomicInteger();
+                final Bundle emojiTouchEvidence=new Bundle();
+                emojiTouchEvidence.putString("LoomStage","emoji-touch-observed");
+                realEmojiCell.check((cell,error)->{
+                    if(error!=null)throw error;
+                    assertTrue("Actual original emoji cell owns its accessible tap",cell.isClickable());
+                    assertTrue(cell.getParent() instanceof org.telegram.ui.Components.RecyclerListView);
+                    View grid=(View)cell.getParent();
+                    assertTrue(grid.getParent() instanceof org.telegram.ui.Components.EmojiView);
+                    org.telegram.ui.Components.EmojiView picker=(org.telegram.ui.Components.EmojiView)grid.getParent();
+                    assertTrue(picker.isLoomUnicodeOnly());assertTrue(picker.isShown());
+                    android.graphics.Rect glyphBounds=new android.graphics.Rect(),gridBounds=new android.graphics.Rect(),pickerBounds=new android.graphics.Rect();
+                    assertTrue(cell.getGlobalVisibleRect(glyphBounds));
+                    assertTrue(grid.getGlobalVisibleRect(gridBounds));
+                    assertTrue(picker.getGlobalVisibleRect(pickerBounds));
+                    assertTrue("Actual glyph visible center must be inside original grid and picker",
+                            gridBounds.contains(glyphBounds.centerX(),glyphBounds.centerY())
+                            && pickerBounds.contains(glyphBounds.centerX(),glyphBounds.centerY()));
+                    emojiTouchEvidence.putInt("LoomEmojiCellWidth",glyphBounds.width());
+                    emojiTouchEvidence.putInt("LoomEmojiCellHeight",glyphBounds.height());
+                    emojiTouchEvidence.putInt("LoomEmojiGridHeight",gridBounds.height());
+                    emojiTouchEvidence.putInt("LoomEmojiPickerHeight",pickerBounds.height());
+                    observedEmojiCell.set(cell);
+                    // Non-consuming observation of the genuine real child dispatch only.
+                    cell.setOnTouchListener((v,event)->{
+                        switch(event.getActionMasked()){
+                            case android.view.MotionEvent.ACTION_DOWN:emojiDown.incrementAndGet();break;
+                            case android.view.MotionEvent.ACTION_UP:emojiUp.incrementAndGet();break;
+                            case android.view.MotionEvent.ACTION_CANCEL:emojiCancel.incrementAndGet();break;
+                        }
+                        return false;
+                    });
+                });
+                try{
+                    realEmojiCell.perform(click());
+                }finally{
+                    app.onActivity(a->{View observed=observedEmojiCell.getAndSet(null);if(observed!=null)observed.setOnTouchListener(null);});
+                    emojiTouchEvidence.putInt("LoomEmojiTouchDown",emojiDown.get());
+                    emojiTouchEvidence.putInt("LoomEmojiTouchUp",emojiUp.get());
+                    emojiTouchEvidence.putInt("LoomEmojiTouchCancel",emojiCancel.get());
+                    InstrumentationRegistry.getInstrumentation().sendStatus(1,emojiTouchEvidence);
+                }
+                assertTrue("Genuine real child received touch DOWN and UP",emojiDown.get()>0&&emojiUp.get()>0);
                 // Only the genuine loaded cell tap may insert. Allow a bounded UI
                 // dispatch interval; still require the exact untrimmed draft and cursor.
                 final long emojiSelectionDeadline=android.os.SystemClock.elapsedRealtime()+5000L;
