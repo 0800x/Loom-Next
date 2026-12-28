@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      native_compiler_cache:
+        description: Optional isolated compiler-cache trial only; never default or acceptance bypass
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -31,6 +36,7 @@ jobs:
       LOOM_FORWARD_GATE: ${{ inputs.forward_only }}
       LOOM_CONTROLS_GATE: ${{ inputs.controls_only }}
       LOOM_LOCATION_GATE: ${{ inputs.location_only }}
+      LOOM_NATIVE_CCACHE: 'false'
     runs-on: ubuntu-latest
     # Separate bounded fresh-emulator gate can follow the main rapid acceptance.
     timeout-minutes: 150
@@ -80,6 +86,9 @@ jobs:
           "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Prepare strict runner-local native compiler cache
         id: native-cache
+        # Exact hosted optional trial failed before compilation; the ordinary
+        # acceptance always builds uncached until a separate reviewed trial passes.
+        if: inputs.native_compiler_cache == true
         timeout-minutes: 5
         shell: bash
         run: bash scripts/prepare-telegram-compiler-cache.sh
