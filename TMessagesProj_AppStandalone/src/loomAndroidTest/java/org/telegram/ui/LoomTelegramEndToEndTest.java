@@ -416,6 +416,89 @@ public class LoomTelegramEndToEndTest {
     private static ChatApi.Event awaitVideo(ChatApi api,ChatApi.Peer own,ChatApi.Peer sender,byte[] agreement,String address,String caption,DiscoveryVerifier.Verified n)throws Exception{
         long deadline=System.currentTimeMillis()+90000;do{for(ChatApi.Event event:api.sync(null,200).events){if(!"message.created".equals(event.kind)||!address.equals(event.payload.optString("senderAddress")))continue;String clear=api.decryptText(event,own,sender,agreement);try(VerifiedFileAttachment video=VerifiedFileAttachment.parseMedia(clear,n.authority)){if(video.kind()==VerifiedFileAttachment.Kind.VIDEO&&caption.equals(video.caption()))return event;}catch(SecurityException ignored){}}Thread.sleep(250);}while(System.currentTimeMillis()<deadline);throw new AssertionError("Actual encrypted regular video was not delivered");
     }
+    /** Actual secure PhotoViewer dialog controls. Espresso's global idle
+     * waits can outlast the five-second video; use bounded accessibility
+     * observation and real touchscreen DOWN/UP, never the player or host API. */
+    private static final class ActualVideoControls implements AutoCloseable {
+        private final android.app.UiAutomation automation;
+        private final java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"Actual video UI fixture");t.setDaemon(true);return t;});
+        private final String appPackage,play,pause,seek;
+        private final int expectedSeconds;
+        private static final java.util.regex.Pattern TIME=java.util.regex.Pattern.compile("(\\d{1,2}):([0-5]\\d) / (\\d{1,2}):([0-5]\\d)");
+        private static final class Snapshot {
+            Rect play,pause;int seeks,times,position=-1,duration=-1;
+        }
+        ActualVideoControls(Context context,int durationMillis){
+            appPackage=context.getPackageName();play=context.getString(org.telegram.messenger.R.string.AccActionPlay);
+            pause=context.getString(org.telegram.messenger.R.string.AccActionPause);seek=context.getString(org.telegram.messenger.R.string.LoomVideoSeek);
+            expectedSeconds=durationMillis/1000;
+            automation=call(()->InstrumentationRegistry.getInstrumentation().getUiAutomation());
+        }
+        private <T>T call(java.util.concurrent.Callable<T> action){
+            java.util.concurrent.Future<T> task=worker.submit(action);try{return task.get(3,java.util.concurrent.TimeUnit.SECONDS);}
+            catch(Exception unavailable){task.cancel(true);throw new AssertionError("Actual video UI operation exceeded its bound");}
+        }
+        private boolean same(CharSequence actual,String expected){return actual!=null&&expected.contentEquals(actual);}
+        private void scan(android.view.accessibility.AccessibilityNodeInfo node,Snapshot snap,int depth,int[] count){
+            if(depth>32||++count[0]>512)throw new AssertionError("Actual video accessibility tree bound exceeded");
+            if(node.isVisibleToUser()&&same(node.getPackageName(),appPackage)){
+                CharSequence label=node.getContentDescription();
+                if(node.isEnabled()&&node.isClickable()&&(same(label,play)||same(label,pause))){
+                    Rect bounds=new Rect();node.getBoundsInScreen(bounds);if(bounds.width()>8&&bounds.height()>8){
+                        if(same(label,play)){if(snap.play!=null)throw new AssertionError("Ambiguous actual video play control");snap.play=bounds;}
+                        else {if(snap.pause!=null)throw new AssertionError("Ambiguous actual video pause control");snap.pause=bounds;}
+                    }
+                }
+                if(node.isEnabled()&&same(label,seek)&&"android.widget.SeekBar".contentEquals(node.getClassName()==null?"":node.getClassName()))snap.seeks++;
+                if("android.widget.TextView".contentEquals(node.getClassName()==null?"":node.getClassName())&&node.getText()!=null){
+                    java.util.regex.Matcher m=TIME.matcher(node.getText());
+                    if(m.matches()){snap.times++;snap.position=Integer.parseInt(m.group(1))*60+Integer.parseInt(m.group(2));snap.duration=Integer.parseInt(m.group(3))*60+Integer.parseInt(m.group(4));}
+                }
+            }
+            for(int i=0;i<node.getChildCount();i++){android.view.accessibility.AccessibilityNodeInfo child=node.getChild(i);if(child!=null)try{scan(child,snap,depth+1,count);}finally{child.recycle();}}
+        }
+        private Snapshot snapshot(){
+            return call(()->{android.view.accessibility.AccessibilityNodeInfo root=automation.getRootInActiveWindow();if(root==null)return null;
+                try{if(!same(root.getPackageName(),appPackage))return null;Snapshot snap=new Snapshot();scan(root,snap,0,new int[]{0});
+                    if(snap.seeks!=1||snap.times!=1||snap.duration<1||Math.abs(snap.duration-expectedSeconds)>1||snap.position<0||snap.position>snap.duration)return null;
+                    Rect bounds=new Rect();root.getBoundsInScreen(bounds);
+                    if(snap.play!=null&&!bounds.contains(snap.play.centerX(),snap.play.centerY()))return null;
+                    if(snap.pause!=null&&!bounds.contains(snap.pause.centerX(),snap.pause.centerY()))return null;
+                    return snap;
+                }finally{root.recycle();}
+            });
+        }
+        private Snapshot await(java.util.function.Predicate<Snapshot> predicate,long timeout,String reason)throws Exception{
+            long deadline=android.os.SystemClock.elapsedRealtime()+timeout;
+            do{Snapshot s=snapshot();if(s!=null&&predicate.test(s))return s;Thread.sleep(50);}while(android.os.SystemClock.elapsedRealtime()<deadline);
+            throw new AssertionError(reason);
+        }
+        private void tap(Rect bounds){
+            call(()->{long t=android.os.SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(t,t,android.view.MotionEvent.ACTION_DOWN,bounds.exactCenterX(),bounds.exactCenterY(),0);
+                down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);try{assertTrue("Actual video touch DOWN accepted",automation.injectInputEvent(down,true));}finally{down.recycle();}
+                Thread.sleep(35);android.view.MotionEvent up=android.view.MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,bounds.exactCenterX(),bounds.exactCenterY(),0);
+                up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);try{assertTrue("Actual video touch UP accepted",automation.injectInputEvent(up,true));}finally{up.recycle();}return Boolean.TRUE;
+            });
+        }
+        void playAndPause(String role)throws Exception{
+            Snapshot initial=await(s->s.play!=null&&s.pause==null&&s.position==0,90000,"Actual ready video viewer or initial zero position missing");
+            stageEvidence("video-"+role+"-ready");
+            tap(initial.play);
+            Snapshot advancing=await(s->s.pause!=null&&s.play==null&&s.position>=1&&s.position<s.duration,8000,"Actual playing video did not advance before completion");
+            stageEvidence("video-"+role+"-advanced");
+            tap(advancing.pause);
+            Snapshot paused=await(s->s.play!=null&&s.pause==null&&s.position>=1&&s.position<s.duration,3000,"Actual explicit video pause did not retain a nonterminal position");
+            // Observe for longer than one rendered second, not just a transient icon.
+            Thread.sleep(1100);
+            Snapshot stable=await(s->s.play!=null&&s.pause==null&&s.position==paused.position&&s.duration==paused.duration,1000,"Actual paused video position was not stable");
+            assertEquals(paused.position,stable.position);
+            stageEvidence("video-"+role+"-paused-stable");
+        }
+        @Override public void close(){worker.shutdownNow();}
+    }
+    private static void actualVideoPlayAndPause(Context context,int durationMillis,String role)throws Exception{
+        try(ActualVideoControls controls=new ActualVideoControls(context,durationMillis)){controls.playAndPause(role);}
+    }
     private static void videoRoundtrip(ActivityScenario<LaunchActivity> app,DiscoveryVerifier.Verified n,AccountApi.Session remote,byte[] remoteSign,byte[] remoteAgree,ChatApi peerApi,ChatApi.Peer own,ChatApi.Peer nativePeer,String nativeAddress,String conversation)throws Exception{
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();byte[] fixture;
         try(java.io.InputStream in=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("loom-video-e2e.mp4");ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int r;while((r=in.read(b))!=-1)out.write(b,0,r);fixture=out.toByteArray();}
@@ -424,13 +507,13 @@ public class LoomTelegramEndToEndTest {
             selected=document(context,"loom-ci-video-"+UUID.randomUUID()+".mp4",fixture,"video/mp4");
             Intents.init();try{Intent result=new Intent().setData(selected).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intending(hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrAttachButton),true).perform(click());revealAttachmentTab(org.telegram.messenger.R.string.AttachVideo).perform(click());awaitIntent(Intent.ACTION_OPEN_DOCUMENT);}finally{Intents.release();}
             // Actual original full-screen local viewer, no autoplay; explicitly play then pause and caption/send.
-            visible(withContentDescription(org.telegram.messenger.R.string.AccActionPlay)).perform(click());visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause));visible(withText(containsString("0:01 /")));visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause)).perform(click());
+            actualVideoPlayAndPause(context,info.durationMillis,"outgoing");
             fill(org.telegram.messenger.R.string.AddCaption,caption);visible(withContentDescription(org.telegram.messenger.R.string.Send)).perform(click());
             ChatApi.Event event=awaitVideo(peerApi,own,nativePeer,remoteAgree,nativeAddress,caption,n);assertFalse(event.payload.toString().contains("video.mp4"));String decoded=peerApi.decryptText(event,own,nativePeer,remoteAgree);
             try(VerifiedFileAttachment descriptor=VerifiedFileAttachment.parseMedia(decoded,n.authority)){assertEquals(VerifiedFileAttachment.Kind.VIDEO,descriptor.kind());assertEquals(info.width,descriptor.width());assertEquals(info.height,descriptor.height());byte[] encrypted=media.download(descriptor),clear=null;try{clear=MediaCipher.decrypt(descriptor,encrypted);assertArrayEquals(fixture,clear);io.loom.next.session.VideoPreparation.validate(clear,descriptor.width(),descriptor.height(),descriptor.durationMillis());}finally{Arrays.fill(encrypted,(byte)0);if(clear!=null)Arrays.fill(clear,(byte)0);}}
             try(MediaCipher.Sealed sealed=MediaCipher.encrypt(fixture)){byte[] ciphertext=sealed.ciphertext();try{FileAttachmentApi.Receipt receipt=media.upload(conversation,ciphertext,fixture.length);String wire=VerifiedFileAttachment.encodeVideo(incoming,"verified-video.mp4",receipt.url,n.authority,sealed,info.width,info.height,info.durationMillis);peerApi.send(peerApi.prepareText(conversation,own,nativePeer,wire,UUID.randomUUID().toString(),null));}finally{Arrays.fill(ciphertext,(byte)0);}}
             visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incoming)))).perform(click());
-            visible(withContentDescription(org.telegram.messenger.R.string.AccActionPlay)).perform(click());visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause));visible(withText(containsString("0:01 /")));visible(withContentDescription(org.telegram.messenger.R.string.AccActionPause)).perform(click());
+            actualVideoPlayAndPause(context,info.durationMillis,"incoming");
             exported=document(context,"loom-ci-export-video-"+UUID.randomUUID()+".mp4",new byte[0],"video/mp4");Intents.init();try{Intent result=new Intent().setData(exported).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);intending(hasAction(Intent.ACTION_CREATE_DOCUMENT)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_OK,result));visible(withContentDescription(org.telegram.messenger.R.string.Save)).perform(click());awaitIntent(Intent.ACTION_CREATE_DOCUMENT);}finally{Intents.release();}
             visible(org.hamcrest.Matchers.allOf(isAssignableFrom(ChatMessageCell.class),withContentDescription(containsString(incoming)),withContentDescription(containsString(context.getString(io.loom.next.session.core.R.string.loom_file_saved)))));byte[] written=readDocument(context,exported);try{assertArrayEquals(fixture,written);}finally{Arrays.fill(written,(byte)0);}
         }finally{if(selected!=null)context.getContentResolver().delete(selected,null,null);if(exported!=null)context.getContentResolver().delete(exported,null,null);Arrays.fill(fixture,(byte)0);}

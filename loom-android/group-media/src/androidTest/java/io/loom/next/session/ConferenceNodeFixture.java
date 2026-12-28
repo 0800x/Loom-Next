@@ -55,7 +55,10 @@ public final class ConferenceNodeFixture implements AutoCloseable {
         JSONObject call(String operation,String group,JSONObject extra,boolean accepted)throws Exception{
             JSONObject request=new JSONObject().put("operation",operation).put("device",ints(utf8(device))).put("key",ints(key))
                     .put("generation",generation).put("state",ints(sealed)).put("group",ints(group==null?new byte[0]:utf8(group)));
-            if(extra!=null)for(String name:extra.keySet())request.put(name,extra.get(name));
+            if(extra!=null){
+                java.util.Iterator<String> names=extra.keys();
+                while(names.hasNext()){String name=names.next();request.put(name,extra.get(name));}
+            }
             byte[] raw=utf8(request.toString()),response=null;
             try{
                 response=NativeMlsBridge.request(raw);JSONObject json=new JSONObject(new String(response,StandardCharsets.UTF_8));

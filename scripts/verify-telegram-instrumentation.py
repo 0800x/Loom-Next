@@ -8,11 +8,15 @@ TEST_METHOD = "genuineTelegramLauncherAndBidirectionalDirectText"
 MARKERS = set("LoomGateLaunchActivity LoomGateDialogsActivity LoomGateChatActivity LoomGateNoTelegramCredentials LoomGateEncryptedRoundtrip LoomGateRestart LoomGateFileAttachmentRoundtrip LoomGateRecoveryLater LoomGateVisualLayout LoomGateOwnProfileUpdate LoomGateAuthenticatedReply LoomGateContactsAdapter LoomGateLoginActivity LoomGatePeerProfile LoomGateChatFidelity LoomGateAuthenticatedPhotoRoundtrip LoomGateAuthenticatedVoiceRoundtrip LoomGateAuthenticatedMusicRoundtrip LoomGateAuthenticatedVideoRoundtrip LoomGateOriginalEmojiPicker".split())
 
 
-def verify(raw):
+def verify(raw, *, marker_status_code=0):
+    if marker_status_code not in (0, 1):
+        raise ValueError("Unsupported explicit marker status code")
     if re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed", raw):
         raise ValueError("Instrumentation reported failure")
     pending, bundles, final_codes = {}, [], []
     for line in raw.splitlines():
+        if final_codes and line.startswith("INSTRUMENTATION_STATUS"):
+            raise ValueError("Instrumentation status after final result")
         if line.startswith("INSTRUMENTATION_STATUS: "):
             key, sep, value = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
             if sep:
@@ -40,8 +44,12 @@ def verify(raw):
             raise ValueError("Unexpected test index")
         marked = MARKERS & bundle.keys()
         if marked:
-            if code != 0 or marked != MARKERS or any(bundle[m] != "pass" for m in MARKERS):
+            if code != marker_status_code or marked != MARKERS or any(bundle[m] != "pass" for m in MARKERS):
                 raise ValueError("Missing or incomplete explicit genuine E2E markers")
+            # Progress-code evidence is not a test result: it must be emitted
+            # inside the one exact test, followed independently by runner success.
+            if marker_status_code == 1 and (starts != 1 or finishes != 0):
+                raise ValueError("Progress evidence outside the exact started test")
             marker_bundles += 1
         if "class" in bundle or "test" in bundle:
             if bundle.get("class") != TEST_CLASS or bundle.get("test") != TEST_METHOD:

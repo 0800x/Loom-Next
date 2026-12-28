@@ -7,5 +7,7 @@ gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
 gate.TEST_CLASS='org.telegram.ui.LoomTelegramAppLockEndToEndTest'
 gate.TEST_METHOD='genuineDeviceCredentialAppLock'
 gate.MARKERS=set('LoomLockGateLauncher LoomLockGateOptInSystemAuth LoomLockGateBackgroundOpaque LoomLockGateCancelWrongPin LoomLockGateVerifiedUnlock LoomLockGateRecreation LoomLockGateDisableAuthenticated'.split())
-gate.verify(Path(sys.argv[1]).read_text())
+# The actual lock test sends one complete progress evidence bundle (status 1).
+# The shared parser still requires the separate exact successful test completion.
+gate.verify(Path(sys.argv[1]).read_text(), marker_status_code=1)
 print('Exact genuine system credential app-lock evidence passed')
