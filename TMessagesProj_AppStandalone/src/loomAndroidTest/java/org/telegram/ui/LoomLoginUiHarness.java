@@ -106,24 +106,36 @@ public final class LoomLoginUiHarness {
         fill(R.string.loom_username,username,"login-username");fill(R.string.loom_display_name,display,"login-display");fill(R.string.loom_password,password,"login-password");
     }
     public void submitCreate()throws Exception{String title=activity.getString(R.string.loom_create_account);click(v->v instanceof FragmentFloatingButton&&v.isClickable()&&TextUtils.equals(v.getContentDescription(),title),"login-submit-create");}
-    private static boolean actualClick(AccessibilityNodeInfo node){return node!=null&&node.isVisibleToUser()&&node.isEnabled()&&node.isClickable()&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK);}
+    private static boolean advertisesClick(AccessibilityNodeInfo node){return node.getActionList().stream().anyMatch(a->a.getId()==AccessibilityNodeInfo.ACTION_CLICK);}
+    private static boolean actualClick(AccessibilityNodeInfo node){return node!=null&&node.isVisibleToUser()&&node.isEnabled()&&(node.isClickable()||advertisesClick(node))&&node.performAction(AccessibilityNodeInfo.ACTION_CLICK);}
     public void backupNow()throws Exception{dialogAction(R.string.loom_native_backup_now,"android:id/button1","login-backup-now");}
     public void backupLater(boolean fromPhrase)throws Exception{
         dialogAction(R.string.loom_native_backup_later,fromPhrase?"android:id/button3":"android:id/button2","login-backup-later");
     }
     private void dialogAction(int labelId,String buttonId,String name)throws Exception{
-        stage(name+"-before");UiAutomation automation=InstrumentationRegistry.getInstrumentation().getUiAutomation();
-        AccessibilityServiceInfo info=automation.getServiceInfo();int flags=info.flags;info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;automation.setServiceInfo(info);
-        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
-        try{do{AccessibilityNodeInfo root=automation.getRootInActiveWindow();if(root!=null){try{
-            if(root.getPackageName()!=null&&activity.getPackageName().contentEquals(root.getPackageName())){
-                String label=activity.getString(labelId);List<AccessibilityNodeInfo> buttons=root.findAccessibilityNodeInfosByViewId(buttonId);
-                boolean clicked=false;for(AccessibilityNodeInfo button:buttons){try{if(TextUtils.equals(button.getText(),label)&&actualClick(button))clicked=true;}finally{button.recycle();}}
-                if(clicked){stage(name+"-after");return;}
-            }
-        }finally{root.recycle();}}Thread.sleep(150);}while(System.nanoTime()<end);}
-        finally{info.flags=flags;automation.setServiceInfo(info);}
-        throw new AssertionError("Actual setup backup dialog choice unavailable");
+        NativeDialogProbe diagnostic=new NativeDialogProbe();
+        try(RecoveryUi recovery=new RecoveryUi()){
+            String label=activity.getString(labelId);
+            recovery.await(name,root->clickNativeDialogButton(root,buttonId,label,diagnostic)?Boolean.TRUE:null);
+        }finally{diagnostic.report(name);}
+    }
+    /** One aggregate diagnostic per actual dialog selection. Never emit text, UI
+     * trees, fingerprint, credentials, resource values or recovery material. */
+    private static final class NativeDialogProbe {
+        int found;boolean samePackage,visible,enabled,clickable,action,label,clicked;
+        void report(String stageName){Bundle b=new Bundle();b.putString("LoomDialogProbeStage",stageName);b.putInt("LoomDialogIdCount",found);b.putBoolean("LoomDialogPackageMatch",samePackage);b.putBoolean("LoomDialogVisible",visible);b.putBoolean("LoomDialogEnabled",enabled);b.putBoolean("LoomDialogClickable",clickable);b.putBoolean("LoomDialogClickAction",action);b.putBoolean("LoomDialogLabelMatch",label);b.putBoolean("LoomDialogClicked",clicked);InstrumentationRegistry.getInstrumentation().sendStatus(1,b);}
+    }
+    private boolean clickNativeDialogButton(AccessibilityNodeInfo root,String exactId,String exactLabel,NativeDialogProbe diagnostic){
+        if(!"android:id/button1".equals(exactId)&&!"android:id/button2".equals(exactId)&&!"android:id/button3".equals(exactId))throw new AssertionError("Invalid native dialog button selector");
+        List<AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(exactId);AccessibilityNodeInfo match=null;
+        try{diagnostic.found=Math.max(diagnostic.found,nodes.size());for(AccessibilityNodeInfo node:nodes){
+            boolean sameId=exactId.equals(node.getViewIdResourceName());
+            boolean samePackage=node.getPackageName()!=null&&activity.getPackageName().contentEquals(node.getPackageName());
+            boolean visible=node.isVisibleToUser(),enabled=node.isEnabled(),clickable=node.isClickable(),action=advertisesClick(node),label=sameLabel(node.getText(),exactLabel,true);
+            diagnostic.samePackage|=samePackage;diagnostic.visible|=visible;diagnostic.enabled|=enabled;diagnostic.clickable|=clickable;diagnostic.action|=action;diagnostic.label|=label;
+            if(sameId&&samePackage&&visible&&enabled&&(clickable||action)&&label){if(match!=null)throw new AssertionError("Ambiguous actual native dialog action");match=node;}
+        }if(match==null)return false;diagnostic.clicked=actualClick(match);return diagnostic.clicked;
+        }finally{for(AccessibilityNodeInfo node:nodes)node.recycle();}
     }
     /** Sensitive recovery UI only. Never hand a displayed phrase or an editable
      * credential to Espresso, an assertion comparison, a screenshot, or an
@@ -133,15 +145,15 @@ public final class LoomLoginUiHarness {
         UiAutomation automation;
         int originalFlags;
         boolean flagsSet;
-        RecoveryUi(){try{call(()->{automation=InstrumentationRegistry.getInstrumentation().getUiAutomation();AccessibilityServiceInfo info=automation.getServiceInfo();originalFlags=info.flags;info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;automation.setServiceInfo(info);flagsSet=true;return Boolean.TRUE;});}catch(Throwable unavailable){worker.shutdownNow();throw new AssertionError("Actual recovery accessibility session unavailable");}}
-        private <T>T call(Callable<T> action){Future<T> task=worker.submit(action);try{return task.get(5,TimeUnit.SECONDS);}catch(Throwable unavailable){task.cancel(true);throw new AssertionError("Actual recovery accessibility operation incomplete");}}
+        RecoveryUi(){try{call(()->{automation=InstrumentationRegistry.getInstrumentation().getUiAutomation();AccessibilityServiceInfo info=automation.getServiceInfo();originalFlags=info.flags;info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;automation.setServiceInfo(info);flagsSet=true;return Boolean.TRUE;});}catch(Throwable unavailable){worker.shutdownNow();throw new AssertionError("Actual dialog accessibility session unavailable");}}
+        private <T>T call(Callable<T> action){Future<T> task=worker.submit(action);try{return task.get(5,TimeUnit.SECONDS);}catch(Throwable unavailable){task.cancel(true);throw new AssertionError("Actual dialog accessibility operation incomplete");}}
         private interface Probe<T>{T read(AccessibilityNodeInfo root)throws Exception;}
         <T>T await(String stageName,Probe<T> probe)throws Exception{
             stage(stageName+"-before");long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
             do{T result=call(()->{AccessibilityNodeInfo root=automation.getRootInActiveWindow();if(root==null)return null;try{if(!activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName()))return null;return probe.read(root);}finally{root.recycle();}});
                 if(result!=null){stage(stageName+"-after");return result;}Thread.sleep(150);
             }while(System.nanoTime()<end);
-            throw new AssertionError("Expected actual recovery control not reached: "+stageName);
+            throw new AssertionError("Expected actual dialog control not reached: "+stageName);
         }
         @Override public void close(){try{if(flagsSet)call(()->{AccessibilityServiceInfo info=automation.getServiceInfo();info.flags=originalFlags;automation.setServiceInfo(info);return Boolean.TRUE;});}catch(Throwable ignored){/* no sensitive cause */}finally{worker.shutdownNow();}}
     }
@@ -174,24 +186,17 @@ public final class LoomLoginUiHarness {
     }
     /** Actual native Android trust dialog: require visible exact disposable fingerprint and actual positive button. */
     public void trust(String knownFingerprint)throws Exception{
-        stage("login-trust-visible-before");UiAutomation automation=InstrumentationRegistry.getInstrumentation().getUiAutomation();
-        AccessibilityServiceInfo info=automation.getServiceInfo();int flags=info.flags;info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;automation.setServiceInfo(info);
-        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
-        try{do{
-            AccessibilityNodeInfo root=automation.getRootInActiveWindow();if(root!=null){try{
-                String packageName=String.valueOf(root.getPackageName());
-                if(activity.getPackageName().equals(packageName)){
-                    boolean observed=false;List<AccessibilityNodeInfo> texts=root.findAccessibilityNodeInfosByText(knownFingerprint);
-                    for(AccessibilityNodeInfo n:texts){try{if(n.isVisibleToUser()&&n.getText()!=null&&n.getText().toString().contains(knownFingerprint))observed=true;}finally{n.recycle();}}
-                    if(observed){
-                        stage("login-trust-visible-after");String label=activity.getString(R.string.trust_node);List<AccessibilityNodeInfo> positives=root.findAccessibilityNodeInfosByViewId("android:id/button1");
-                        boolean clicked=false;for(AccessibilityNodeInfo n:positives){try{if(TextUtils.equals(n.getText(),label)&&actualClick(n))clicked=true;}finally{n.recycle();}}
-                        if(clicked){stage("login-trust-positive-after");return;}
-                    }
-                }
-            }finally{root.recycle();}}
-            Thread.sleep(150);
-        }while(System.nanoTime()<end);}finally{info.flags=flags;automation.setServiceInfo(info);}
-        throw new AssertionError("Actual node fingerprint confirmation dialog or positive action not reached");
+        NativeDialogProbe diagnostic=new NativeDialogProbe();boolean[] observedOnce={false};
+        stage("login-trust-visible-before");
+        try(RecoveryUi recovery=new RecoveryUi()){
+            String label=activity.getString(R.string.trust_node);
+            recovery.await("login-trust-positive",root->{
+                boolean observed=false;List<AccessibilityNodeInfo> texts=root.findAccessibilityNodeInfosByText(knownFingerprint);
+                try{for(AccessibilityNodeInfo n:texts)if(n.isVisibleToUser()&&n.getPackageName()!=null&&activity.getPackageName().contentEquals(n.getPackageName())&&n.getText()!=null&&n.getText().toString().contains(knownFingerprint))observed=true;}finally{for(AccessibilityNodeInfo n:texts)n.recycle();}
+                if(!observed)return null;
+                if(!observedOnce[0]){observedOnce[0]=true;stage("login-trust-visible-after");}
+                return clickNativeDialogButton(root,"android:id/button1",label,diagnostic)?Boolean.TRUE:null;
+            });
+        }finally{diagnostic.report("login-trust-positive");}
     }
 }
