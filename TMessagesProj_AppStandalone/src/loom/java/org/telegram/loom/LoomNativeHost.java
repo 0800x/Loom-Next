@@ -721,6 +721,13 @@ public final class LoomNativeHost implements LoomNativeBridge.Host, DialogsActiv
     @Override public void forwardFinished(String source,String row,String target,boolean queued,CharSequence error){
         if(forwardSelector!=null&&Objects.equals(source,forwardSourceConversation)&&Objects.equals(row,forwardSourceRow))forwardSelector.finishLoomForward(source,row,target,queued,error);
     }
+    /** Local Unicode is ordinary verified plaintext inside the existing authenticated send path, not a rich/federated capability or a new transport. */
+    @Override public boolean supportsLocalEmoji(ChatActivity screen,String conversationId){
+        if(!alive()||!foreground||screen==null||screen!=chat||conversationId==null||!conversationId.equals(screen.loomConversationId())||!screen.isLoomSendReady()||fileBusy||voiceDraft.active(conversationId))return false;
+        List<BaseFragment> stack=layout.getFragmentStack();if(stack==null||stack.isEmpty()||stack.get(stack.size()-1)!=screen)return false;
+        if(isGroup(conversationId))return groups!=null&&!groupNeedsReopen&&groupRows.containsKey(conversationId);
+        return coordinator!=null;
+    }
     @Override public boolean supportsReplies(ChatActivity screen,String conversationId){return screen==chat&&coordinator!=null&&richAllowedFor(conversationId);}
     @Override public void sendReply(ChatActivity screen,String conversationId,String message,String targetRowId){
         if(supportsReplies(screen,conversationId))coordinator.sendText(conversationId,message,targetRowId);else if(screen==chat)screen.finishLoomSend(conversationId,false,text(io.loom.next.session.core.R.string.loom_reply_unavailable));

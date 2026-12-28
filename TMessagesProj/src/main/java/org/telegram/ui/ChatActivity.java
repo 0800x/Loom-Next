@@ -2605,6 +2605,7 @@ public class ChatActivity extends BaseFragment implements
         void sendText(ChatActivity screen, String loomConversationId, String text);
         void closed(ChatActivity screen, String loomConversationId);
         default int localWallpaper(ChatActivity screen,String conversationId){return WallpapersListActivity.LOOM_WALLPAPER_DEFAULT;}
+        default boolean supportsLocalEmoji(ChatActivity screen,String conversationId){return false;}
         default boolean supportsAttachments(ChatActivity screen, String conversationId) { return false; }
         default void requestAttachment(ChatActivity screen, String conversationId) {}
         default boolean supportsPhotos(ChatActivity screen, String conversationId) { return false; }
@@ -3484,6 +3485,7 @@ public class ChatActivity extends BaseFragment implements
 
     public RecyclerListView getLoomMessageList() { return loomChatList; }
     public ChatActivityEnterView getLoomComposer() { return isLoomTransport() ? chatActivityEnterView : null; }
+    public boolean isLoomSendReady(){return isLoomTransport()&&loomChatSource!=null&&loomChatCanSend;}
 
     public String loomConversationId() {
         return isLoomTransport() ? arguments.getString("loom_conversation_id") : null;
@@ -3697,6 +3699,7 @@ public class ChatActivity extends BaseFragment implements
         }
         if (chatActivityEnterView != null) {
             chatActivityEnterView.setLoomSendAllowed(loomChatCanSend);
+            chatActivityEnterView.setLoomEmojiSupported(loomChatSource!=null&&loomChatSource.supportsLocalEmoji(this,loomConversationId()));
             chatActivityEnterView.setLoomAttachmentState(loomSupportsAttachments(), loomChatSource != null
                     && loomChatSource.supportsPhotos(this, loomConversationId()), loomChatSource != null
                     && loomChatSource.supportsMusic(this, loomConversationId()), loomChatSource != null
@@ -32880,7 +32883,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onPause() {
-        if (isLoomTransport()) { dismissLoomMessageOptions(); dismissLoomDeleteConfirmation(); dismissLoomReceivedPhoto(); super.onPause(); return; }
+        if (isLoomTransport()) { if(chatActivityEnterView!=null)chatActivityEnterView.closeLoomEmojiPicker();dismissLoomMessageOptions(); dismissLoomDeleteConfirmation(); dismissLoomReceivedPhoto(); super.onPause(); return; }
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
@@ -37646,6 +37649,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public boolean onBackPressed(boolean invoked) {
         if (isLoomTransport()) {
+            if(chatActivityEnterView!=null&&chatActivityEnterView.hasLoomEmojiPicker()){if(invoked)chatActivityEnterView.closeLoomEmojiPicker();return false;}
             if (loomEditRow != null && loomControlPendingAction != LoomControlAction.EDIT) {
                 if (invoked) cancelLoomEdit(); return false;
             }

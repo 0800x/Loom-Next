@@ -48,6 +48,12 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
     }
 
     /** Genuine original voice glyph without constructing the RLottie transition/JNI state. */
+    /** Original static composer smile/keyboard artwork, no RLottie/JNI transition. */
+    public void setLoomEmojiIcon(boolean keyboard){
+        currentState=keyboard?State.KEYBOARD:State.SMILE;animatingState=null;clearAnimationDrawable();
+        setImageResource(keyboard?R.drawable.input_keyboard:R.drawable.input_smile);
+        setContentDescription(LocaleController.getString(keyboard?R.string.LoomEmojiShowKeyboard:R.string.AccDescrEmojiButton));
+    }
     public void setLoomVoiceIcon() {
         currentState = State.VOICE;
         animatingState = null;

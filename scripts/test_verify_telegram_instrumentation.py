@@ -23,6 +23,10 @@ class VerifyInstrumentation(unittest.TestCase):
         with self.assertRaises(ValueError): gate.verify(GOOD.replace(gate.TEST_METHOD,"anotherTest"))
     def test_missing_marker_rejected(self):
         with self.assertRaises(ValueError): gate.verify(GOOD.replace("LoomGateRestart=pass","LoomGateRestart=fail"))
+    def test_missing_original_emoji_picker_marker_rejected(self):
+        with self.assertRaises(ValueError): gate.verify(GOOD.replace("INSTRUMENTATION_STATUS: LoomGateOriginalEmojiPicker=pass\n",""))
+    def test_failed_original_emoji_picker_marker_rejected(self):
+        with self.assertRaises(ValueError): gate.verify(GOOD.replace("LoomGateOriginalEmojiPicker=pass","LoomGateOriginalEmojiPicker=fail"))
     def test_skip_rejected(self):
         with self.assertRaises(ValueError): gate.verify(GOOD.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: -3",1))
     def test_extra_test_rejected(self):

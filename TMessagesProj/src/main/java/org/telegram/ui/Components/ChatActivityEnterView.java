@@ -4018,6 +4018,10 @@ public class ChatActivityEnterView extends FrameLayout implements
     private SendButton loomEditDone;
     private LoomAttachmentActions loomAttachmentActions;
     private ChatActivity.LoomAttachmentDraft loomAttachmentDraft;
+    private boolean loomEmojiSupported;
+    private ChatActivityEnterViewAnimatedIconView loomEmojiButton;
+    private EmojiView loomEmojiPicker;
+    private LinearLayout loomComposerColumn;
     private boolean loomAttachmentSupported, loomPhotosSupported, loomMusicSupported, loomVideosSupported, loomLocationSupported;
     private ImageView loomAttachButton;
     private ImageView loomSelectedPhotoThumb;
@@ -4044,7 +4048,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         setClipChildren(false);
         setBackgroundColor(getThemedColor(Theme.key_chat_messagePanelBackground));
         LinearLayout column = new LinearLayout(context);
-        column.setOrientation(LinearLayout.VERTICAL);
+        loomComposerColumn=column;column.setOrientation(LinearLayout.VERTICAL);
         // Original upstream ChatReplyContainer and original input-clear close affordance.
         loomReplyPanel = new FrameLayout(context);
         loomReplyPanel.setVisibility(GONE);
@@ -4098,6 +4102,10 @@ public class ChatActivityEnterView extends FrameLayout implements
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.BOTTOM);
         row.setPaddingRelative(dp(8), dp(4), dp(8), dp(4));
+        loomEmojiButton=new ChatActivityEnterViewAnimatedIconView(context,24);loomEmojiButton.setLoomEmojiIcon(false);loomEmojiButton.setScaleType(ImageView.ScaleType.CENTER);
+        ThemeBind.colorFilter(loomEmojiButton,Theme.key_glass_defaultIcon,resourcesProvider,PorterDuff.Mode.SRC_IN);loomEmojiButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));loomEmojiButton.setFocusable(true);loomEmojiButton.setVisibility(GONE);
+        loomEmojiButton.setOnClickListener(v->{if(!loomCanUseEmoji())return;if(hasLoomEmojiPicker()){closeLoomEmojiPicker();requestLoomDraftFocus();AndroidUtilities.showKeyboard(messageEditText);}else openLoomEmojiPicker();});
+        row.addView(loomEmojiButton,new LinearLayout.LayoutParams(dp(44),dp(48)));
         // Original upstream attach icon and theme selector. Disabled until the real host enables file support.
         loomAttachButton = new ImageView(context);
         loomAttachButton.setScaleType(ImageView.ScaleType.CENTER);
@@ -4118,13 +4126,14 @@ public class ChatActivityEnterView extends FrameLayout implements
                     ()->loomPickMedia(ChatActivity.LoomAttachmentKind.VIDEO),
                     ()->loomPickMedia(ChatActivity.LoomAttachmentKind.LOCATION));
             if (!AndroidUtilities.isSafeToShow(parentActivity)) return;
-            loomAttachmentSheet = current;
+            closeLoomEmojiPicker();loomAttachmentSheet = current;
             current.setOnDismissListener(dialog -> { if (loomAttachmentSheet == current) loomAttachmentSheet = null; });
             current.show();
             if (!current.isShowing() && loomAttachmentSheet == current) loomAttachmentSheet = null;
         });
         row.addView(loomAttachButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         messageEditText = new EditTextCaption(context, resourcesProvider);
+        messageEditText.setOnTouchListener((v,event)->{if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&hasLoomEmojiPicker())closeLoomEmojiPicker();return false;});
         messageEditText.setTextSize(17);
         messageEditText.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
         messageEditText.setHint(getString(R.string.TypeMessage));
@@ -4152,7 +4161,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (loomAttachmentDraft == null && value.trim().isEmpty()) return;
             if (loomAttachmentDraft != null && (!loomAttachmentSupported || loomAttachmentDraft.busy || loomAttachmentActions == null
                     || !loomCanSendAttachmentDraft())) return;
-            loomPendingDraft = value;
+            closeLoomEmojiPicker();loomPendingDraft = value;
             updateLoomSendButton();
             try {
                 if (loomAttachmentDraft != null) loomAttachmentActions.send(value);
@@ -4171,7 +4180,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         loomEditDone.setVisibility(GONE);
         loomEditDone.setOnClickListener(v -> {
             if (!loomCanSubmitEdit()) return;
-            loomEditPending = true; updateLoomSendButton();
+            closeLoomEmojiPicker();loomEditPending = true; updateLoomSendButton();
             try { loomEditSender.send(getLoomDraft()); } catch (RuntimeException error) { finishLoomEdit(false); }
         });
         row.addView(loomEditDone,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -4204,6 +4213,60 @@ public class ChatActivityEnterView extends FrameLayout implements
         updateLoomSendButton();
     }
 
+    public void setLoomEmojiSupported(boolean supported){
+        if(!loomTextOnly||loomEmojiSupported==supported)return;loomEmojiSupported=supported;
+        if(!supported)closeLoomEmojiPicker();
+        // Original composer chrome: smile, draft, attach, send/mic. Keep the
+        // previous fallback ordering until the real local-emoji capability is enabled.
+        if(loomComposerRow!=null&&loomAttachButton!=null){loomComposerRow.removeView(loomAttachButton);int position=supported?loomComposerRow.indexOfChild(messageEditText)+1:loomComposerRow.indexOfChild(loomEmojiButton)+1;loomComposerRow.addView(loomAttachButton,Math.max(0,position),new LinearLayout.LayoutParams(dp(48),dp(48)));}
+        updateLoomSendButton();
+    }
+    public boolean hasLoomEmojiPicker(){return loomEmojiPicker!=null&&loomEmojiPicker.getVisibility()==VISIBLE;}
+    public EmojiView getLoomEmojiPicker(){return loomEmojiPicker;}
+    public View getLoomEmojiButton(){return loomEmojiButton;}
+    private boolean loomCanUseEmoji(){return loomTextOnly&&loomEmojiSupported&&loomCanSend&&loomPendingDraft==null&&!loomEditPending&&loomVoiceDraft==null&&(loomAttachmentDraft==null||!loomAttachmentDraft.busy)&&messageEditText!=null&&loomSender!=null&&loomAttachmentSheet==null;}
+    private void requestLoomDraftFocus(){
+        int a=messageEditText.getSelectionStart(),b=messageEditText.getSelectionEnd();messageEditText.requestFocus();
+        if(a>=0&&b>=0&&a<=messageEditText.length()&&b<=messageEditText.length())messageEditText.setSelection(a,b);
+    }
+    private void openLoomEmojiPicker(){
+        if(!loomCanUseEmoji()||loomComposerColumn==null||hasLoomEmojiPicker())return;
+        if(loomEmojiPicker==null){loomEmojiPicker=EmojiView.forLoom(getContext(),resourcesProvider,new EmojiView.LoomEmojiSource(){
+            @Override public void selected(String unicode){if(loomCanUseEmoji()&&hasLoomEmojiPicker())insertLoomUnicode(messageEditText,unicode);}
+            @Override public void backspace(){if(loomCanUseEmoji()&&hasLoomEmojiPicker())deleteLoomUnicode(messageEditText);}
+        });int height=Math.max(dp(160),Math.min(dp(280),AndroidUtilities.displaySize.y/3));loomComposerColumn.addView(loomEmojiPicker,new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT,height));}
+        requestLoomDraftFocus();messageEditText.setShowSoftInputOnFocus(false);AndroidUtilities.hideKeyboard(messageEditText);loomEmojiPicker.setVisibility(VISIBLE);loomEmojiButton.setLoomEmojiIcon(true);updateLoomVoiceControls();
+    }
+    public boolean closeLoomEmojiPicker(){
+        if(!hasLoomEmojiPicker())return false;
+        loomEmojiPicker.setVisibility(GONE);if(messageEditText!=null)messageEditText.setShowSoftInputOnFocus(true);if(loomEmojiButton!=null)loomEmojiButton.setLoomEmojiIcon(false);updateLoomVoiceControls();return true;
+    }
+    private static int safeUnicodeBoundary(CharSequence text,int index,boolean end){
+        int p=Math.max(0,Math.min(index,text.length()));if(p>0&&p<text.length()&&Character.isHighSurrogate(text.charAt(p-1))&&Character.isLowSurrogate(text.charAt(p)))return end?p+1:p-1;return p;
+    }
+    private static int loomGraphemeBoundary(CharSequence text,int index,boolean end){
+        int p=safeUnicodeBoundary(text,index,end);android.icu.text.BreakIterator breakIterator=android.icu.text.BreakIterator.getCharacterInstance();breakIterator.setText(text.toString());
+        if(!breakIterator.isBoundary(p)){int boundary=end?breakIterator.following(p):breakIterator.preceding(p);p=boundary==android.icu.text.BreakIterator.DONE?(end?text.length():0):boundary;}
+        for(Emoji.EmojiSpanRange range:Emoji.parseEmojis(text))if(p>range.start&&p<range.end)p=end?range.end:range.start;
+        return p;
+    }
+    /** Genuine local Unicode only: replace actual Android selection, never send. */
+    public static void insertLoomUnicode(android.widget.EditText field,String code){
+        if(field==null||code==null||code.isEmpty()||code.length()>64||Emoji.getEmojiBigDrawable(code)==null&&Emoji.getEmojiBigDrawable(code.replace("\uFE0F",""))==null)return;
+        Editable text=field.getText();int a=field.getSelectionStart(),b=field.getSelectionEnd();if(a<0||b<0)a=b=text.length();
+        int start=loomGraphemeBoundary(text,Math.min(a,b),false),end=loomGraphemeBoundary(text,Math.max(a,b),true);if(a==b)start=end;
+        if(text.length()-end+start+code.length()>32000)return;
+        text.replace(start,end,code);field.setSelection(Math.min(text.length(),start+code.length()));
+    }
+    /** Use the original emoji parser plus Android grapheme boundaries for normal
+     * text; deletion never leaves an isolated surrogate/emoji modifier. */
+    public static void deleteLoomUnicode(android.widget.EditText field){
+        if(field==null)return;Editable text=field.getText();int a=field.getSelectionStart(),b=field.getSelectionEnd();if(a<0||b<0)a=b=text.length();
+        int start=loomGraphemeBoundary(text,Math.min(a,b),false),end=loomGraphemeBoundary(text,Math.max(a,b),true);
+        if(a==b){if(end==0)return;android.icu.text.BreakIterator graphemes=android.icu.text.BreakIterator.getCharacterInstance();graphemes.setText(text.toString());int previous=graphemes.preceding(end);start=previous==android.icu.text.BreakIterator.DONE?0:previous;
+            for(Emoji.EmojiSpanRange range:Emoji.parseEmojis(text))if(range.end==end)start=Math.min(start,range.start);}
+        if(start<end){text.delete(start,end);field.setSelection(start);}
+    }
     private boolean loomCanSendAttachmentDraft() {
         return loomAttachmentDraft != null && (loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.FILE
                 || loomAttachmentDraft.kind == ChatActivity.LoomAttachmentKind.PHOTO && loomPhotosSupported && ChatActivity.validLoomPhotoPreview(loomAttachmentDraft.preview)
@@ -4254,6 +4317,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             loomEditDone.setContentDescription(getString(loomEditPending ? R.string.Loading : R.string.EditMessage));
         }
         messageEditText.setEnabled(loomCanSend && !loomEditPending);
+        if(loomEmojiButton!=null){boolean allowed=loomCanUseEmoji();if(!allowed)closeLoomEmojiPicker();loomEmojiButton.setVisibility(loomEmojiSupported&&loomVoiceDraft==null?VISIBLE:GONE);loomEmojiButton.setEnabled(allowed);loomEmojiButton.setAlpha(allowed?1f:.45f);}
         if (loomAttachButton != null) {
             boolean pickAllowed = !editing && loomVoiceDraft == null && loomAttachmentSupported && loomCanSend && loomAttachmentDraft == null && loomReplyDraft == null && loomPendingDraft == null;
             loomAttachButton.setVisibility(loomAttachmentSupported && !editing ? VISIBLE : GONE);
@@ -4325,7 +4389,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private boolean loomMayStartVoice() {
         return loomEditId == null && loomVoiceSupported && loomVoiceActions != null && loomVoiceDraft == null && loomCanSend
                 && loomPendingDraft == null && loomAttachmentDraft == null && loomReplyDraft == null
-                && loomAttachmentSheet == null && messageEditText != null && messageEditText.getText().toString().trim().isEmpty();
+                && loomAttachmentSheet == null && !hasLoomEmojiPicker() && messageEditText != null && messageEditText.getText().toString().trim().isEmpty();
     }
 
     private boolean loomVoiceTouch(MotionEvent event) {
@@ -11592,6 +11656,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public void onDestroy() {
         if (loomTextOnly) {
+            closeLoomEmojiPicker();if(loomEmojiPicker!=null){loomEmojiPicker.onDestroy();AndroidUtilities.removeFromParent(loomEmojiPicker);loomEmojiPicker=null;}loomEmojiSupported=false;loomComposerColumn=null;
             loomCanSend = false;
             loomSender = null;
             loomPendingDraft = null;
@@ -11786,7 +11851,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private Runnable hideKeyboardRunnable;
 
     public void onPause() {
-        if (loomTextOnly) { isPaused = true; return; }
+        if (loomTextOnly) { closeLoomEmojiPicker();isPaused = true; return; }
         isPaused = true;
         if (voiceLive != null) voiceLive.dispose("chat paused"); // [VOICE-LIVE]
         if (dictHold() && recordingAudioVideo) dictRecordingStop(); // [DICT-VOICE] nothing records: the text stays
@@ -15791,6 +15856,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 messageEditText.setHintTextColor(getThemedColor(Theme.key_chat_messagePanelHint));
             }
             if (sendButton != null) sendButton.invalidate();
+            if(loomEmojiPicker!=null)loomEmojiPicker.updateColors();
             return;
         }
         updateColorsExtra();

@@ -84,7 +84,8 @@ public class LoomTelegramEndToEndTest {
     private static final String ORIGIN="https://127.0.0.1:17483";
     private static final String PASSWORD="disposable-telegram-ci-password-42";
     private static final String PEER_NAME="CI Loom Peer";
-    private static final String OUTGOING="سلام از صفحه گفتگوی واقعی 🌱";
+    private static final String OUTGOING_PREFIX="سلام از صفحه ", OUTGOING_SUFFIX=" گفتگوی واقعی 🌱", PICKED_EMOJI="😀";
+    private static final String OUTGOING=OUTGOING_PREFIX+PICKED_EMOJI+OUTGOING_SUFFIX;
     private static final String INCOMING="پیام برگشتی از نود واقعی ✅";
     static ViewInteraction waitFor(org.hamcrest.Matcher<View> match,boolean enabled)throws Exception{
         long deadline=System.currentTimeMillis()+90000;Throwable last=null;
@@ -564,7 +565,29 @@ public class LoomTelegramEndToEndTest {
                 visible(withContentDescription(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(org.telegram.messenger.R.string.LoomPeerAddress)+": "+remote.address));
                 visible(withContentDescription(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(org.telegram.messenger.R.string.LoomPeerPinnedFingerprint)+": "+remoteKey.fingerprint));
                 visible(withContentDescription(org.telegram.messenger.R.string.SendMessage)).perform(click());fragment(app,ChatActivity.class);
-                waitFor(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(org.telegram.ui.Components.ChatActivityEnterView.class))),true).perform(replaceText("  "+OUTGOING+"  "),closeSoftKeyboard());
+                // Reuse the same outgoing real Direct-v1 message: the Unicode is inserted by
+                // the actual original EmojiView cell at the actual Android draft selection.
+                String paddedBefore="  "+OUTGOING_PREFIX+OUTGOING_SUFFIX+"  ", paddedAfter="  "+OUTGOING+"  ";
+                int insertionIndex=2+OUTGOING_PREFIX.length();
+                waitFor(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(org.telegram.ui.Components.ChatActivityEnterView.class))),true).perform(replaceText(paddedBefore),closeSoftKeyboard());
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);assertTrue(current.isLoomSendReady());ChatActivityEnterView composer=current.getLoomComposer();assertEquals(paddedBefore,composer.getLoomDraft());composer.getEditField().setSelection(insertionIndex);});
+                waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrEmojiButton),true).perform(click());
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivityEnterView composer=current.getLoomComposer();assertTrue(composer.hasLoomEmojiPicker());assertEquals(org.telegram.ui.Components.EmojiView.class,composer.getLoomEmojiPicker().getClass());assertTrue(composer.getLoomEmojiPicker().isLoomUnicodeOnly());assertNotNull(composer.getLoomEmojiPicker().getLoomEmojiGrid());assertEquals(insertionIndex,composer.getEditField().getSelectionStart());});
+                // The original bundled artwork, not a blank placeholder, must finish decoding.
+                org.hamcrest.Matcher<View> originalEmoji=org.hamcrest.Matchers.allOf(withContentDescription(PICKED_EMOJI),new org.hamcrest.TypeSafeMatcher<View>(){
+                    @Override protected boolean matchesSafely(View view){if(!(view instanceof org.telegram.ui.Components.EmojiView.ImageViewEmoji))return false;android.graphics.drawable.Drawable drawable=((org.telegram.ui.Components.EmojiView.ImageViewEmoji)view).getDrawable();return drawable instanceof org.telegram.messenger.Emoji.EmojiDrawable&&((org.telegram.messenger.Emoji.EmojiDrawable)drawable).isLoaded();}
+                    @Override public void describeTo(org.hamcrest.Description description){description.appendText("Actual original bundled Unicode emoji artwork loaded");}
+                });
+                waitFor(originalEmoji,true).perform(click());
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivityEnterView composer=current.getLoomComposer();assertEquals(paddedAfter,composer.getLoomDraft());assertEquals(insertionIndex+PICKED_EMOJI.length(),composer.getEditField().getSelectionStart());assertTrue(composer.hasLoomEmojiPicker());});
+                // System Back consumes the picker before the chat route, without losing the draft.
+                androidx.test.espresso.Espresso.pressBack();fragment(app,ChatActivity.class);
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);assertFalse(current.getLoomComposer().hasLoomEmojiPicker());assertEquals(paddedAfter,current.getLoomComposer().getLoomDraft());});
+                // The original keyboard glyph returns to the actual focused editable field, preserving selection/draft.
+                waitFor(withContentDescription(org.telegram.messenger.R.string.AccDescrEmojiButton),true).perform(click());
+                waitFor(withContentDescription(org.telegram.messenger.R.string.LoomEmojiShowKeyboard),true).perform(click());
+                app.onActivity(a->{ChatActivity current=(ChatActivity)a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivityEnterView composer=current.getLoomComposer();assertFalse(composer.hasLoomEmojiPicker());assertTrue(composer.getEditField().hasFocus());assertTrue(composer.getEditField().getShowSoftInputOnFocus());assertEquals(paddedAfter,composer.getLoomDraft());assertEquals(insertionIndex+PICKED_EMOJI.length(),composer.getEditField().getSelectionStart());});
+                waitFor(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(org.telegram.ui.Components.ChatActivityEnterView.class))),true).perform(closeSoftKeyboard());
                 waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
                 ChatApi.Event incoming=awaitIncoming(peerApi,nativeAddress);
                 ChatApi.Peer nativePeer=peerApi.resolvePeer(nativeAddress),own=peerApi.resolvePeer(remote.address);nativePeer.requirePin(expected.identityId,expected.publicKey);
@@ -637,7 +660,7 @@ public class LoomTelegramEndToEndTest {
                 assertEquals(nativePeer.requireDevice(nativePeer.devices.get(0).deviceId).fingerprint,
                     peerApi.resolvePeer(nativeAddress).requireDevice(nativePeer.devices.get(0).deviceId).fingerprint);
                 Bundle markers=new Bundle();
-                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip","LoomGateRecoveryLater","LoomGateVisualLayout","LoomGateOwnProfileUpdate","LoomGateAuthenticatedReply","LoomGateContactsAdapter","LoomGateLoginActivity","LoomGatePeerProfile","LoomGateChatFidelity","LoomGateAuthenticatedPhotoRoundtrip","LoomGateAuthenticatedVoiceRoundtrip","LoomGateAuthenticatedMusicRoundtrip","LoomGateAuthenticatedVideoRoundtrip"})markers.putString(marker,"pass");
+                for(String marker:new String[]{"LoomGateLaunchActivity","LoomGateDialogsActivity","LoomGateChatActivity","LoomGateNoTelegramCredentials","LoomGateEncryptedRoundtrip","LoomGateRestart","LoomGateFileAttachmentRoundtrip","LoomGateRecoveryLater","LoomGateVisualLayout","LoomGateOwnProfileUpdate","LoomGateAuthenticatedReply","LoomGateContactsAdapter","LoomGateLoginActivity","LoomGatePeerProfile","LoomGateChatFidelity","LoomGateAuthenticatedPhotoRoundtrip","LoomGateAuthenticatedVoiceRoundtrip","LoomGateAuthenticatedMusicRoundtrip","LoomGateAuthenticatedVideoRoundtrip","LoomGateOriginalEmojiPicker"})markers.putString(marker,"pass");
                 InstrumentationRegistry.getInstrumentation().sendStatus(0,markers);
             }
         }finally{HttpsURLConnection.setDefaultSSLSocketFactory(prior);Arrays.fill(remoteIdentity,(byte)0);Arrays.fill(remoteSign,(byte)0);Arrays.fill(remoteAgree,(byte)0);}

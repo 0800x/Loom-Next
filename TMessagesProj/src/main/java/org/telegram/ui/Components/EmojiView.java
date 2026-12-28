@@ -1574,13 +1574,71 @@ public class EmojiView extends FrameLayout implements
 
     private final GlassEngine glassEngine = new GlassEngine();
 
+    /** The original picker/grid and bundled Unicode artwork, without Telegram account,
+     * custom emoji, search, sticker/GIF, or recent-usage persistence. */
+    public interface LoomEmojiSource {void selected(String unicode);void backspace();}
+    private boolean loomUnicodeOnly;
+    private LoomEmojiSource loomEmojiSource;
+    private final ArrayList<String> loomUnicodeRows=new ArrayList<>();
+    private final ArrayList<ImageView> loomCategoryButtons=new ArrayList<>();
+    public static EmojiView forLoom(Context context,Theme.ResourcesProvider provider,LoomEmojiSource source){
+        if(source==null)throw new IllegalArgumentException("Local emoji source required");
+        return new EmojiView(null,false,false,false,context,false,null,null,true,provider,false,false,source);
+    }
+    public boolean isLoomUnicodeOnly(){return loomUnicodeOnly;}
+    public RecyclerListView getLoomEmojiGrid(){return loomUnicodeOnly?emojiGridView:null;}
+    private void initLoomUnicode(Context context){
+        emojiTitles=new String[]{getString(R.string.Emoji1),getString(R.string.Emoji2),getString(R.string.Emoji3),getString(R.string.Emoji4),getString(R.string.Emoji5),getString(R.string.Emoji6),getString(R.string.Emoji7),getString(R.string.Emoji8)};
+        setBackgroundColor(getThemedColor(Theme.key_chat_emojiPanelBackground));
+        setLayoutDirection(LocaleController.isRTL?LAYOUT_DIRECTION_RTL:LAYOUT_DIRECTION_LTR);
+        emojiGridView=new EmojiGridView(context);
+        emojiGridView.setItemAnimator(null);emojiGridView.setVerticalScrollBarEnabled(false);
+        emojiGridView.setPadding(dp(5),dp(4),dp(5),dp(4));emojiGridView.setClipToPadding(false);
+        emojiLayoutManager=new GridLayoutManager(context,8);emojiGridView.setLayoutManager(emojiLayoutManager);
+        emojiAdapter=new EmojiGridAdapter();emojiAdapter.updateRows();
+        emojiLayoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup(){@Override public int getSpanSize(int position){return emojiAdapter.positionToSection.indexOfKey(position)>=0?emojiLayoutManager.getSpanCount():1;}});
+        emojiGridView.setAdapter(emojiAdapter);
+        emojiGridView.setOnItemClickListener((view,position)->{
+            int bound=emojiGridView.getChildAdapterPosition(view);
+            if(loomEmojiSource==null||getVisibility()!=VISIBLE||bound<0||bound>=loomUnicodeRows.size())return;
+            String code=loomUnicodeRows.get(bound);
+            if(code!=null&&code.equals(view.getTag()))loomEmojiSource.selected(Emoji.fixEmoji(code));
+        });
+        addView(emojiGridView,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,LayoutHelper.MATCH_PARENT,Gravity.TOP,0,0,0,44));
+        // Static ORIGINAL category assets from EmojiTabsStrip, with existing original backspace glyph.
+        LinearLayout categories=new LinearLayout(context);categories.setOrientation(LinearLayout.HORIZONTAL);categories.setGravity(Gravity.CENTER_VERTICAL);
+        categories.setBackgroundColor(getThemedColor(Theme.key_chat_emojiPanelBackground));
+        final int[] icons={R.drawable.msg_emoji_smiles,R.drawable.msg_emoji_cat,R.drawable.msg_emoji_food,R.drawable.msg_emoji_activities,R.drawable.msg_emoji_travel,R.drawable.msg_emoji_objects,R.drawable.msg_emoji_other,R.drawable.msg_emoji_flags};
+        for(int i=0;i<icons.length;i++){
+            final int category=i;ImageView button=new ImageView(context);button.setScaleType(ImageView.ScaleType.CENTER);button.setImageResource(icons[i]);
+            button.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));button.setFocusable(true);button.setContentDescription(emojiTitles[i]);
+            button.setOnClickListener(v->{if(loomEmojiSource!=null&&getVisibility()==VISIBLE){int position=emojiAdapter.sectionToPosition.get(category,-1);if(position>=0)emojiLayoutManager.scrollToPositionWithOffset(position,0);setLoomEmojiCategory(category);}});
+            categories.addView(button,new LinearLayout.LayoutParams(0,dp(44),1));loomCategoryButtons.add(button);
+        }
+        backspaceButton=new ImageView(context);backspaceButton.setScaleType(ImageView.ScaleType.CENTER);backspaceButton.setImageResource(R.drawable.smiles_tab_clear);
+        backspaceButton.setContentDescription(getString(R.string.AccDescrBackspace));backspaceButton.setFocusable(true);backspaceButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        backspaceButton.setOnClickListener(v->{if(loomEmojiSource!=null&&getVisibility()==VISIBLE)loomEmojiSource.backspace();});
+        categories.addView(backspaceButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        addView(categories,LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,44,Gravity.BOTTOM));
+        emojiGridView.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrolled(RecyclerView recyclerView,int dx,int dy){int first=emojiLayoutManager.findFirstVisibleItemPosition();int category=0;for(int i=0;i<emojiTitles.length;i++){int start=emojiAdapter.sectionToPosition.get(i,-1);if(start>=0&&start<=first)category=i;}setLoomEmojiCategory(category);}});
+        setLoomEmojiCategory(0);
+    }
+    private void setLoomEmojiCategory(int category){for(int i=0;i<loomCategoryButtons.size();i++){ImageView button=loomCategoryButtons.get(i);button.setSelected(i==category);button.setColorFilter(getThemedColor(i==category?Theme.key_chat_emojiPanelIconSelected:Theme.key_chat_emojiPanelIcon),PorterDuff.Mode.SRC_IN);}if(backspaceButton!=null)backspaceButton.setColorFilter(getThemedColor(Theme.key_chat_emojiPanelBackspace),PorterDuff.Mode.SRC_IN);}
     public EmojiView(BaseFragment fragment, boolean needAnimatedEmoji, boolean needStickers, boolean needGif, final Context context, boolean needSearch, final TLRPC.ChatFull chatFull, ViewGroup parentView, boolean shouldDrawBackground, Theme.ResourcesProvider resourcesProvider, boolean frozenAtStart, boolean glassDesign) {
+        this(fragment,needAnimatedEmoji,needStickers,needGif,context,needSearch,chatFull,parentView,shouldDrawBackground,resourcesProvider,frozenAtStart,glassDesign,null);
+    }
+    private EmojiView(BaseFragment fragment, boolean needAnimatedEmoji, boolean needStickers, boolean needGif, final Context context, boolean needSearch, final TLRPC.ChatFull chatFull, ViewGroup parentView, boolean shouldDrawBackground, Theme.ResourcesProvider resourcesProvider, boolean frozenAtStart, boolean glassDesign,LoomEmojiSource loomSource) {
         super(context);
+        loomUnicodeOnly=loomSource!=null;loomEmojiSource=loomSource;
         this.shouldDrawBackground = shouldDrawBackground;
         this.fragment = fragment;
         this.allowAnimatedEmoji = needAnimatedEmoji;
         this.resourcesProvider = resourcesProvider;
         this.glassDesign = glassDesign;
+        if(loomUnicodeOnly){
+            scrollableViewNoiseSuppressor=null;blurCaptureMethod=null;blurredBackgroundSourceRenderNode=null;blurredBackgroundSourceColor=null;blurredBackgroundDrawableFactory=null;
+            initLoomUnicode(context);return;
+        }
 
         blurredBackgroundSourceColor = new GlassSourceColor();
         blurredBackgroundSourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
@@ -2933,6 +2991,7 @@ public class EmojiView extends FrameLayout implements
     private int bottomInset;
 
     public void setBottomInset(int bottomInset) {
+        if(loomUnicodeOnly)return;
         if (this.bottomInset != bottomInset) {
             this.bottomInset = bottomInset;
 
@@ -2960,6 +3019,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     public void applyInAppKeyboardAnimatedHeight(float height) {
+        if(loomUnicodeOnly)return;
         visibleInAppKeyboardHeight = height;
         updateBottomTabContainerPosition();
     }
@@ -2981,6 +3041,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent event) {
+            if(loomUnicodeOnly)return super.onInterceptTouchEvent(event);
             if (ignorePagerScroll) {
                 return false;
             }
@@ -3023,6 +3084,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            if(loomUnicodeOnly){super.onLayout(changed,l,t,r,b);return;}
             if (needEmojiSearch && firstEmojiAttach) {
                 ignoreLayout = true;
                 emojiLayoutManager.scrollToPositionWithOffset(0, 0);
@@ -3044,6 +3106,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            if(loomUnicodeOnly)return super.onTouchEvent(event);
             if (emojiTouchedView != null && colorPickerView != null) {
                 if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
                     if (colorPickerView != null && colorPickerView.isShowing() && !colorPickerView.isCompound()) {
@@ -3111,12 +3174,14 @@ public class EmojiView extends FrameLayout implements
         }
 
         public void updateEmojiDrawables() {
+            if(loomUnicodeOnly)return;
             animatedEmojiDrawables = AnimatedEmojiSpan.update(emojiCacheType, this, getAnimatedEmojiSpans(), animatedEmojiDrawables);
         }
 
         @Override
         public void onScrollStateChanged(int state) {
             super.onScrollStateChanged(state);
+            if(loomUnicodeOnly)return;
             if (state == SCROLL_STATE_IDLE) {
                 if (!canScrollVertically(-1) || !canScrollVertically(1)) {
                     showBottomTab(true, true);
@@ -3132,6 +3197,7 @@ public class EmojiView extends FrameLayout implements
         @Override
         protected void dispatchDraw(Canvas canvas) {
             super.dispatchDraw(canvas);
+            if(loomUnicodeOnly)return;
             glassEngine.invalidate();
 
             if (lastChildCount != getChildCount()) {
@@ -3235,6 +3301,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         protected void captureChildren(Canvas canvas, RectF positionRect, long drawingTime) {
+            if(loomUnicodeOnly)return;
             super.captureChildren(canvas, positionRect, drawingTime);
 
             canvas.save();
@@ -3347,12 +3414,14 @@ public class EmojiView extends FrameLayout implements
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            if(loomUnicodeOnly)return;
             updateEmojiDrawables();
         }
 
         @Override
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
+            if(loomUnicodeOnly)return;
             AnimatedEmojiSpan.release(this, animatedEmojiDrawables);
             for (int i = 0; i < lineDrawables.size(); i++) {
                 lineDrawables.get(i).onDetachFromWindow();
@@ -4567,12 +4636,14 @@ public class EmojiView extends FrameLayout implements
     @Override
     public void setTranslationY(float translationY) {
         super.setTranslationY(translationY);
+        if(loomUnicodeOnly)return;
         updateStickerTabsPosition();
         updateBottomTabContainerPosition();
     }
 
     public boolean fixBottomTabContainerTranslation = true;
     private void updateBottomTabContainerPosition() {
+        if(loomUnicodeOnly)return;
         View parent = (View) getParent();
         if (parent != null) {
             float y = getY() ;
@@ -4642,6 +4713,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        if(loomUnicodeOnly){super.dispatchDraw(canvas);return;}
         updateBottomTabContainerPosition();
         super.dispatchDraw(canvas);
     }
@@ -4664,6 +4736,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if(loomUnicodeOnly)return super.drawChild(canvas,child,drawingTime);
         if (child == pager) {
             canvas.save();
             if (bottomTabContainer.getVisibility() != View.GONE) {
@@ -5927,6 +6000,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     public void updateColors() {
+        if(loomUnicodeOnly){setBackgroundColor(getThemedColor(Theme.key_chat_emojiPanelBackground));int current=0;for(int i=0;i<loomCategoryButtons.size();i++)if(loomCategoryButtons.get(i).isSelected())current=i;setLoomEmojiCategory(current);if(emojiAdapter!=null)emojiAdapter.notifyDataSetChanged();return;}
         try {
             updateColorsInternal();
             updateExtraColors();
@@ -6109,6 +6183,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     public void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if(loomUnicodeOnly){super.onMeasure(widthMeasureSpec,heightMeasureSpec);return;}
         isLayout = true;
         if (AndroidUtilities.isInMultiwindow || forseMultiwindowLayout) {
             if (currentBackgroundType != 1) {
@@ -6147,6 +6222,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if(loomUnicodeOnly){super.onLayout(changed,left,top,right,bottom);return;}
         if (lastNotifyWidth != right - left) {
             lastNotifyWidth = right - left;
             reloadStickersAdapter();
@@ -6191,6 +6267,7 @@ public class EmojiView extends FrameLayout implements
     }
 
     public void onOpen(boolean forceEmoji, boolean groupEmojiHintWasVisible) {
+        if(loomUnicodeOnly)return;
         if (currentPage != 0 && stickersBanned) {
             currentPage = 0;
         }
@@ -6259,6 +6336,7 @@ public class EmojiView extends FrameLayout implements
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if(loomUnicodeOnly){NotificationCenter.getGlobalInstance().addWeakObserver(this,NotificationCenter.emojiLoaded);return;}
 
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
@@ -6290,6 +6368,7 @@ public class EmojiView extends FrameLayout implements
     public void setVisibility(int visibility) {
         boolean changed = getVisibility() != visibility;
         super.setVisibility(visibility);
+        if(loomUnicodeOnly)return;
         if (changed) {
             if (visibility != GONE) {
                 Emoji.sortEmoji();
@@ -6328,6 +6407,7 @@ public class EmojiView extends FrameLayout implements
     }
 
     public void onDestroy() {
+        if(loomUnicodeOnly){loomEmojiSource=null;NotificationCenter.getGlobalInstance().removeObserver(this,NotificationCenter.emojiLoaded);return;}
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
             observersGroup = null;
@@ -6342,6 +6422,7 @@ public class EmojiView extends FrameLayout implements
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if(loomUnicodeOnly){NotificationCenter.getGlobalInstance().removeObserver(this,NotificationCenter.emojiLoaded);return;}
         if (colorPickerView != null && colorPickerView.isShowing()) {
             colorPickerView.dismiss();
         }
@@ -6564,6 +6645,7 @@ public class EmojiView extends FrameLayout implements
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if(loomUnicodeOnly){if(id==NotificationCenter.emojiLoaded&&emojiGridView!=null)emojiGridView.invalidateViews();return;}
         if (id == NotificationCenter.stickersDidLoad) {
             if ((Integer) args[0] == MediaDataController.TYPE_IMAGE) {
                 if (stickersGridAdapter != null) {
@@ -7399,6 +7481,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if(loomUnicodeOnly){View local=viewType==VIEW_TYPE_EMOJI?new ImageViewEmoji(getContext()):new StickerSetNameCell(getContext(),true,true,resourcesProvider,false);local.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT,LayoutHelper.WRAP_CONTENT));return new RecyclerListView.Holder(local);}
             View view;
             switch (viewType) {
                 case VIEW_TYPE_EMOJI:
@@ -7485,6 +7568,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, @SuppressLint("RecyclerView") int position) {
+            if(loomUnicodeOnly){String code=loomUnicodeRows.get(position);if(code==null){((StickerSetNameCell)holder.itemView).setText(emojiTitles[positionToSection.get(position)],0);holder.itemView.setTag(null);}else{ImageViewEmoji cell=(ImageViewEmoji)holder.itemView;cell.position=position;cell.setTag(code);cell.setContentDescription(Emoji.fixEmoji(code));cell.setFocusable(true);cell.setImageDrawable(Emoji.getEmojiBigDrawable(code),false);}return;}
             int index;
             switch (holder.getItemViewType()) {
                 case VIEW_TYPE_EMOJI: {
@@ -7655,6 +7739,7 @@ public class EmojiView extends FrameLayout implements
 
         @Override
         public int getItemViewType(int position) {
+            if(loomUnicodeOnly)return loomUnicodeRows.get(position)==null?VIEW_TYPE_HEADER:VIEW_TYPE_EMOJI;
             if (position == trendingRow) {
                 return VIEW_TYPE_TRENDING;
             } else if (position == trendingHeaderRow || position == recentlyUsedHeaderRow) {
@@ -7877,6 +7962,11 @@ public class EmojiView extends FrameLayout implements
         }
 
         public void updateRows() {
+            if(loomUnicodeOnly){loomUnicodeRows.clear();positionToSection.clear();sectionToPosition.clear();
+                for(int category=0;category<EmojiData.dataColored.length&&category<emojiTitles.length;category++){
+                    int position=loomUnicodeRows.size();positionToSection.put(position,category);sectionToPosition.put(category,position);loomUnicodeRows.add(null);
+                    for(String code:EmojiData.dataColored[category])if(code!=null&&code.length()<=64&&Emoji.getEmojiBigDrawable(code)!=null)loomUnicodeRows.add(code);
+                }itemCount=plainEmojisCount=loomUnicodeRows.size();return;}
             positionToSection.clear();
             sectionToPosition.clear();
             positionToUnlock.clear();
@@ -7958,6 +8048,7 @@ public class EmojiView extends FrameLayout implements
         }
 
         public void notifyDataSetChanged(boolean updateEmojipack) {
+            if(loomUnicodeOnly){super.notifyDataSetChanged();return;}
             if (frozen) {
                 return;
             }
@@ -10403,6 +10494,7 @@ public class EmojiView extends FrameLayout implements
 
     @Override
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
+        if(loomUnicodeOnly)return;
         if (id == ANIMATOR_ID_SEARCH_STICKERS_PACK_SELECTED) {
             checkStickersSearchFieldScroll(false);
             checkStickersSearchFieldVisibility();
