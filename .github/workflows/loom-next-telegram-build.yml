@@ -119,6 +119,7 @@ jobs:
           python3 scripts/test_verify_telegram_instrumentation.py
           python3 scripts/test_verify_telegram_visuals.py
           python3 scripts/test_resolve_debug_keystore.py
+          python3 scripts/verify-source-provenance.py --repo . --inventory-root . | tee telegram-evidence/source-provenance.txt
       - name: Merge genuine application manifest (before native build)
         shell: bash
         run: |

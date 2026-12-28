@@ -1,0 +1,59 @@
+{
+  "source_commit": "45da21b2e48019b9b7c4ef158e73aad7cfb7793e",
+  "wrapper_commit": "bb65bd8b5e8289b86cbbb322c9825d682caed918",
+  "release_url": "https://github.com/webrtc-sdk/android/releases/tag/v150.7871.10",
+  "build_release_url": "https://github.com/webrtc-sdk/webrtc-build/releases/tag/m150.7871.10",
+  "release_aar_sha256": "9c5b1f94c74297dbaa092786f4e92aa2b50784ed712b533014a2733b66a85e4f",
+  "maven_aar_sha256": "7f397209478d71e922b8d7458449899bf1e205ac11dead655d5807468878cd55",
+  "native_entries": [
+    {
+      "release_entry": "jni/armeabi-v7a/libjingle_peerconnection_so.so",
+      "maven_entry": "jni/armeabi-v7a/liblkjingle_peerconnection_so.so",
+      "bytes": 6829164,
+      "sha256": "af368ed374771e8d3d4a021fe99b3153d8623deaf901ea41a86106cd4474264a",
+      "identical": true
+    },
+    {
+      "release_entry": "jni/arm64-v8a/libjingle_peerconnection_so.so",
+      "maven_entry": "jni/arm64-v8a/liblkjingle_peerconnection_so.so",
+      "bytes": 12331984,
+      "sha256": "2bd85451ed6ef800ed05483c35bc24c1241388101abe98b0655cc76af0e59d80",
+      "identical": true
+    },
+    {
+      "release_entry": "jni/x86_64/libjingle_peerconnection_so.so",
+      "maven_entry": "jni/x86_64/liblkjingle_peerconnection_so.so",
+      "bytes": 16210640,
+      "sha256": "736651f6897b4dd88c874f79ccc6d9cc3fbbbb7f53b0a3c19575649b2a8d8652",
+      "identical": true
+    },
+    {
+      "release_entry": "jni/x86/libjingle_peerconnection_so.so",
+      "maven_entry": "jni/x86/liblkjingle_peerconnection_so.so",
+      "bytes": 12853864,
+      "sha256": "3cc50ac31f3a225e2152a793ea5e978cc403ed5c5af4235aa0a62af55af1a1a8",
+      "identical": true
+    }
+  ],
+  "classes_jar_identical": false,
+  "java_relocation_source": "https://github.com/webrtc-sdk/android/blob/bb65bd8b5e8289b86cbbb322c9825d682caed918/android-prefixed/shadow/build.gradle",
+  "native_source_notices": [
+    {
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc/45da21b2e48019b9b7c4ef158e73aad7cfb7793e/LICENSE",
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/LICENSE",
+      "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc/45da21b2e48019b9b7c4ef158e73aad7cfb7793e/PATENTS",
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/PATENTS",
+      "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/webrtc-sdk/webrtc/45da21b2e48019b9b7c4ef158e73aad7cfb7793e/AUTHORS",
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/AUTHORS",
+      "sha256": "0d111130ece163ae3d65918344ebdbdba5072135c0447eed1d71804753e1b9cd"
+    }
+  ],
+  "native_DEPS_sha256": "dcf605b64a79a0ea7808b13bd9373a57d3bb441cb00436292ab865485a5ffdd3",
+  "scope": "publisher release metadata + byte comparison of native payloads, not complete compiled third-party notice closure"
+}

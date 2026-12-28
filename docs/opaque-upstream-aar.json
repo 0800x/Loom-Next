@@ -1,0 +1,9 @@
+{
+  "path": "TMessagesProj/libs/libgsaverification-client.aar",
+  "sha256": "fe6fac5a24d8fd576998540fe63c34890818f4b464529729610a3fb3b42d1be4",
+  "git_blob": "7b7f6745a166e3aae1b00bab762c72b1924f50c1",
+  "entries": 168,
+  "class_names_count": 22,
+  "notice_like_paths": [],
+  "status": "Upstream embedded opaque local AAR; no exact corresponding source or artifact license identified by this inventory."
+}

@@ -1,0 +1,24 @@
+{
+  "widgetSandboxQuickJS": {
+    "nested_gitlink_path": "packages/ios/Sources/CQuickJS/quickjs",
+    "commit": "fbc91d85432b967d5ad112308e6c752f7b5a9417",
+    "source": "https://github.com/TelegramMessenger/quickjs",
+    "notice_url": "https://raw.githubusercontent.com/TelegramMessenger/quickjs/fbc91d85432b967d5ad112308e6c752f7b5a9417/LICENSE",
+    "preserved": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--twidget--widget-sandbox/quickjs-fbc91d85432b/LICENSE",
+    "sha256": "96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171"
+  },
+  "note": "Nested closure partial; widget-sandbox THIRD_PARTY_NOTICES lists QuickJS, JS bundles, npm dependencies and renderer prototypes; no own root grant verified.",
+  "rEfiAttribution": [
+    {
+      "archivePath": "r-efi-6.0.0/AUTHORS",
+      "preserved": "third_party/provenance-notices/mls-upstream/r-efi-6.0.0/AUTHORS",
+      "sha256": "d027e91dbc9cdbb2f1190068e498bd6b61cff022b6a032b191021ba658d96111"
+    },
+    {
+      "archivePath": "r-efi-6.0.0/README.md",
+      "preserved": "third_party/provenance-notices/mls-upstream/r-efi-6.0.0/README.md",
+      "sha256": "420f65fec3ba2e89d49da51b222d2881d26959037a7b7d3794143db4bd4627b1"
+    }
+  ],
+  "rEfiNote": "Exact package AUTHORS and README declares MIT OR Apache-2.0 OR LGPL-2.1-or-later; full text not located in archive or exact VCS tree, unresolved."
+}

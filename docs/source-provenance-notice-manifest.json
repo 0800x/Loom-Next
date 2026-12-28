@@ -1,0 +1,1157 @@
+{
+  "scope": "exact preserved notice texts; not full distribution closure",
+  "files": [
+    {
+      "path": "third_party/provenance-notices/maven-embedded/4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc.txt",
+      "bytes": 1178,
+      "sha256": "4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc",
+      "git_blob_sha1": "f5c0abddf1786dbdbf572a280c917a5c1af914fa"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/audioswitch/LICENSE.txt",
+      "bytes": 11342,
+      "sha256": "213239ce0c5363e0e8e08bbb9ed64a0e8622f66f54953f5b5605c299c4f20f49",
+      "git_blob_sha1": "20fc09f94e5552278ae8df1b1aa72bfd9aa3d769"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/bcprov/LICENSE.md",
+      "bytes": 1171,
+      "sha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd",
+      "git_blob_sha1": "1f0172c5b42e09e809d0c43f4c8393fdd1ade4f5"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/java-websocket/LICENSE",
+      "bytes": 1082,
+      "sha256": "15101a7cbdaa7f1c161424b760e907e7832e4a1e7f05d03373ca91fbffdb95ee",
+      "git_blob_sha1": "bc4515cc66ff5247368a01f8aa453f2a1a09b680"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/livekit-android/LICENSE",
+      "bytes": 11357,
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "git_blob_sha1": "7a4a3ea2424c09fbe48d455aed1eaa94d9124835"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/livekit-android/NOTICE",
+      "bytes": 5305,
+      "sha256": "dae3375b7a34fa5e154f989e88942fda5919eabba5d6f6e70ae88854cd3ae984",
+      "git_blob_sha1": "478d958753d5099a011c9c5a93d9b12a62817e9a"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/livekit-ffi/LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/livekit-ffi/NOTICE",
+      "bytes": 553,
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "git_blob_sha1": "692adc99215eab510e2f4617a132cdcdb5cda026"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/nv-websocket/LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/slf4j/LICENSE.txt",
+      "bytes": 1154,
+      "sha256": "6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73",
+      "git_blob_sha1": "1a3d053237bec66cfaee6cd674f0678a7f7d5aa2"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/AUTHORS",
+      "bytes": 7977,
+      "sha256": "0d111130ece163ae3d65918344ebdbdba5072135c0447eed1d71804753e1b9cd",
+      "git_blob_sha1": "e9f6f9b90cd4ecb805a1b8cf31ea73c49bbb4456"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/LICENSE",
+      "bytes": 1511,
+      "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+      "git_blob_sha1": "4c41b7b251e2f7606c70fad48eb92c8a2bc8e357"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-native-45da21b2/PATENTS",
+      "bytes": 1388,
+      "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+      "git_blob_sha1": "190607ac2619bcb28f5c3af61a2fda3953364f7c"
+    },
+    {
+      "path": "third_party/provenance-notices/maven-upstream/webrtc-prefixed/LICENSE",
+      "bytes": 1068,
+      "sha256": "e6b282fe6c0fb353928923470457f31b44cbab203effd60c0cde4a5bb96c8aec",
+      "git_blob_sha1": "303560824d7e4aaeaf9df30fb4da1824809596a8"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13.txt",
+      "bytes": 1119,
+      "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
+      "git_blob_sha1": "aa2a5e13fef7d801a5a64d19ec6647b03c5763e6"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0.txt",
+      "bytes": 1082,
+      "sha256": "003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0",
+      "git_blob_sha1": "d49c41b5249f880c3f38b991b999ac6992c7488a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+      "bytes": 126,
+      "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "git_blob_sha1": "bb9c20a094e41b7632d63bcff20c0b4b95e80777"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/02168781a5b59970e3da1784d2eb69f432598a3757f283dbffdafd9d483a9113.txt",
+      "bytes": 1070,
+      "sha256": "02168781a5b59970e3da1784d2eb69f432598a3757f283dbffdafd9d483a9113",
+      "git_blob_sha1": "c4edc443d01ceff1010b7f61ac15ef18b8bf8b86"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a.txt",
+      "bytes": 10854,
+      "sha256": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a",
+      "git_blob_sha1": "1eb321535426d86a4cbc411c0a9dfa7749663d3e"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720.txt",
+      "bytes": 1071,
+      "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720",
+      "git_blob_sha1": "25597d5838fa4cd7ff5c3c2bb1d1b4c3731eda7f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0c1240e29b4a2c528bcc3ccc38a98b1dba5e3e6b465da910208935f082e2ced6.txt",
+      "bytes": 1153,
+      "sha256": "0c1240e29b4a2c528bcc3ccc38a98b1dba5e3e6b465da910208935f082e2ced6",
+      "git_blob_sha1": "46648a21a97b0894cfeeab53367d0c10a6814c94"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+      "bytes": 10174,
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "git_blob_sha1": "f433b1a53f5b830a205fd2df78e2b34974656c7b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+      "bytes": 1081,
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+      "git_blob_sha1": "3b0a5dc09c1e16357459ddc9182a50f360f3cdba"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e.txt",
+      "bytes": 1066,
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
+      "git_blob_sha1": "f4095b2fa2d9b6b96341d85c5e8d4943edf7a079"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/143d3ffc9da16f300ca1bc53fafc3cbcbbe71f38f12e9c7dfc4bf10400f1a10f.txt",
+      "bytes": 2531,
+      "sha256": "143d3ffc9da16f300ca1bc53fafc3cbcbbe71f38f12e9c7dfc4bf10400f1a10f",
+      "git_blob_sha1": "a265d2f259501c0e03d78c84dfa2fe5fe75cdeb0"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/1a136ab533f5e6fb3b660656a09fbd3ad00ecd7cc48ee58b97061765f836e3d0.txt",
+      "bytes": 2575,
+      "sha256": "1a136ab533f5e6fb3b660656a09fbd3ad00ecd7cc48ee58b97061765f836e3d0",
+      "git_blob_sha1": "824afe12590133c9f97998b7d8e94123ffc74076"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df.txt",
+      "bytes": 1060,
+      "sha256": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df",
+      "git_blob_sha1": "26e15216cd727a960953f4cfab99c16acd7eaf3f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/1c133c302d38ebfda8a0c12b3ab6f011e3cb747d3de85a4c9c253a9e217de9c5.txt",
+      "bytes": 2575,
+      "sha256": "1c133c302d38ebfda8a0c12b3ab6f011e3cb747d3de85a4c9c253a9e217de9c5",
+      "git_blob_sha1": "c11688c9227e32f3706936311ecb97de7bfb97eb"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
+      "bytes": 1117,
+      "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b",
+      "git_blob_sha1": "d93b5baf341d9813bb48a51f42a7e8e4af89ec52"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d.txt",
+      "bytes": 1070,
+      "sha256": "233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d",
+      "git_blob_sha1": "50b1254c1b8ce84aab5ee9d3c53e6dc96c64f353"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/233be68ab89eaccff940b48aa638fbecbf060f4da9148837f78d0c3146b1dd30.txt",
+      "bytes": 1053,
+      "sha256": "233be68ab89eaccff940b48aa638fbecbf060f4da9148837f78d0c3146b1dd30",
+      "git_blob_sha1": "db45620c6512b69fcac8209a1697ff296698de0f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "git_blob_sha1": "31aa79387f27e730e33d871925e152e35e428031"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/25f77efa393854f7c15eaf6a2589a2071db2d7337642742763adb12bdecf0445.txt",
+      "bytes": 1115,
+      "sha256": "25f77efa393854f7c15eaf6a2589a2071db2d7337642742763adb12bdecf0445",
+      "git_blob_sha1": "a85fb15a3ed5a7bac7c6f330c94d3f85a6c6eeab"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5.txt",
+      "bytes": 12243,
+      "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+      "git_blob_sha1": "f9d81955f4bcb8f96a025e2ecc46f39ec536d465"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427.txt",
+      "bytes": 10874,
+      "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "git_blob_sha1": "9eb0b097f5d0b5e147323e043b3adf35949b9f5a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/27995d58ad5c1145c1a8cd86244ce844886958a35eb2b78c6b772748669999ac.txt",
+      "bytes": 1054,
+      "sha256": "27995d58ad5c1145c1a8cd86244ce844886958a35eb2b78c6b772748669999ac",
+      "git_blob_sha1": "44fbc4d8b90dbe07864fdf49939308839e5735b2"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/2ca9996043628ad4dea1408974e1d92d3932f6acf9db8ffb7faecbfa6d928997.txt",
+      "bytes": 1095,
+      "sha256": "2ca9996043628ad4dea1408974e1d92d3932f6acf9db8ffb7faecbfa6d928997",
+      "git_blob_sha1": "72bd8a2e183406112527394487b32ab1ccccfd04"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d.txt",
+      "bytes": 1148,
+      "sha256": "2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d",
+      "git_blob_sha1": "9727d5fd52222de882bc8a9b4a9f22e92f3333b7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/304b898acad7f02e03d6d8832d682a3b43ee729ab5d3a069af5a36979083b6b4.txt",
+      "bytes": 1110,
+      "sha256": "304b898acad7f02e03d6d8832d682a3b43ee729ab5d3a069af5a36979083b6b4",
+      "git_blob_sha1": "26af94064eeec2571dfe7258ea11ec295e25e526"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652.txt",
+      "bytes": 1022,
+      "sha256": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652",
+      "git_blob_sha1": "468cd79a8f6e50f2b24558c41ed3abafa5bb40ae"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/33b32a251d445c5c03a634e64c53314c55540fc367fabdd45d9b6c8f260c028c.txt",
+      "bytes": 1117,
+      "sha256": "33b32a251d445c5c03a634e64c53314c55540fc367fabdd45d9b6c8f260c028c",
+      "git_blob_sha1": "4a68199a61ac63a5ac125667ad409906776e6774"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897.txt",
+      "bytes": 1065,
+      "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897",
+      "git_blob_sha1": "efb0b5f8b03a11a2cdbee0676c6253d57e538130"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab.txt",
+      "bytes": 9724,
+      "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+      "git_blob_sha1": "494ad3bfdfe44d1a2a1e20553308ba59574fb969"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026.txt",
+      "bytes": 10848,
+      "sha256": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "git_blob_sha1": "1e5006dc141e22213c898c27abaded8d936c32f0"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397.txt",
+      "bytes": 1057,
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+      "git_blob_sha1": "39e0ed6602151f235148e6c08413aa7eda5b9038"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "git_blob_sha1": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/3b4f73047906835fba5005acdf68f25a460b9ee298dae710f22b435d335a6f7b.txt",
+      "bytes": 1070,
+      "sha256": "3b4f73047906835fba5005acdf68f25a460b9ee298dae710f22b435d335a6f7b",
+      "git_blob_sha1": "2dc3cac44297e016843bc387cc7c890ff0de53bd"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/3c0dfa33fd2e6976038555b52095699452653b1fcabe113074f14e0848a6b11e.txt",
+      "bytes": 1077,
+      "sha256": "3c0dfa33fd2e6976038555b52095699452653b1fcabe113074f14e0848a6b11e",
+      "git_blob_sha1": "b7f571161ea120469afe25ccfe682c741ba8563e"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/403c53069750101aeb9df7e15f127056ceaf7e4e92d0b919a1f4c084afd5f1d4.txt",
+      "bytes": 1559,
+      "sha256": "403c53069750101aeb9df7e15f127056ceaf7e4e92d0b919a1f4c084afd5f1d4",
+      "git_blob_sha1": "987ee5311456a2a2327f35dbdd905eeca47d0647"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/4148e7b027fba018131f297b4fe27995386ba317018d6855e182fd0e86cd754f.txt",
+      "bytes": 1082,
+      "sha256": "4148e7b027fba018131f297b4fe27995386ba317018d6855e182fd0e86cd754f",
+      "git_blob_sha1": "8eb4afa2aaba1b2d0047e25bb62d18ed09e8e3c4"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737.txt",
+      "bytes": 1130,
+      "sha256": "42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737",
+      "git_blob_sha1": "8ca28a1a09ec20e827362e3f3572e5cef90b0115"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d.txt",
+      "bytes": 1157,
+      "sha256": "436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d",
+      "git_blob_sha1": "99a3078e627e2b84bdcced87abd0bfc4911f7803"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt",
+      "bytes": 1058,
+      "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+      "git_blob_sha1": "1f2a3262d0b84159455c08a64dc086027f43824c"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1.txt",
+      "bytes": 1092,
+      "sha256": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1",
+      "git_blob_sha1": "5ec1fe1cd795faf5efa2a215813a514170a6ccfc"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/4621bda86773a67b5645bbd25cf1bf8b6820d4fcec3885b23b9ceec612007f63.txt",
+      "bytes": 1070,
+      "sha256": "4621bda86773a67b5645bbd25cf1bf8b6820d4fcec3885b23b9ceec612007f63",
+      "git_blob_sha1": "5d5f11aaa65beb8c0c12c2cabdc8f8d70487eaec"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f.txt",
+      "bytes": 1076,
+      "sha256": "4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f",
+      "git_blob_sha1": "d78c961bcac100919dc8566608e09861a8004b3f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0.txt",
+      "bytes": 1065,
+      "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0",
+      "git_blob_sha1": "88557e44e34e2469f83d9c87701821c14386ba6b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406.txt",
+      "bytes": 10835,
+      "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406",
+      "git_blob_sha1": "4bf355c3e02b7d32d990a3b7d2acfdf012e9c2ef"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b.txt",
+      "bytes": 1130,
+      "sha256": "523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b",
+      "git_blob_sha1": "cd3f7cb3ae92c6910467c66b165445df70aeb3a1"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/54fb6dfe99a6906f862aa40282f0e8e9d9d0f22d57d99ab8acbaf4c8ceaa70e0.txt",
+      "bytes": 1148,
+      "sha256": "54fb6dfe99a6906f862aa40282f0e8e9d9d0f22d57d99ab8acbaf4c8ceaa70e0",
+      "git_blob_sha1": "9288c906d7e33650f06a4f87ee6df689353ab7eb"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583.txt",
+      "bytes": 566,
+      "sha256": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583",
+      "git_blob_sha1": "37465048a6f63d82585781a48df0c80e32aa333a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab.txt",
+      "bytes": 1099,
+      "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab",
+      "git_blob_sha1": "068d491fd551ae2531f4d28583245719a2e19e2d"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88.txt",
+      "bytes": 1082,
+      "sha256": "57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88",
+      "git_blob_sha1": "11d191686916a833cbedf1eef8deab793e45c2ce"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018.txt",
+      "bytes": 10848,
+      "sha256": "59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018",
+      "git_blob_sha1": "53b7ccd84d6bc60ea07a91f1fbed31b3ac8252a0"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80.txt",
+      "bytes": 1101,
+      "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80",
+      "git_blob_sha1": "3e0b2205770788aa8be68b6736bcbe9bbdb99941"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/5c7bd92d1f096f12203dc1b601e3cb17484fa1b023e30b6b8edcc80e416237ec.txt",
+      "bytes": 1070,
+      "sha256": "5c7bd92d1f096f12203dc1b601e3cb17484fa1b023e30b6b8edcc80e416237ec",
+      "git_blob_sha1": "f3a832c3b9fc3face0d29eed8e741b4272acc99e"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+      "bytes": 9723,
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "git_blob_sha1": "1b5ec8b78e237b5c3b3d812a7c0a6589d0f7161d"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68.txt",
+      "bytes": 1103,
+      "sha256": "63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68",
+      "git_blob_sha1": "d19d409ab67ecacc83790bf8d3706f80f29d942b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb.txt",
+      "bytes": 1071,
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb",
+      "git_blob_sha1": "39d4bdb5acd313c1a92dbeaa1c379aaf0596a315"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/65f94e99ddaf4f5d1782a6dae23f35d4293a9a01444a13135a6887017d353cee.txt",
+      "bytes": 1059,
+      "sha256": "65f94e99ddaf4f5d1782a6dae23f35d4293a9a01444a13135a6887017d353cee",
+      "git_blob_sha1": "bac6fb98de263cc49643b5c038496070684e0004"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd.txt",
+      "bytes": 1094,
+      "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd",
+      "git_blob_sha1": "8ad082ec4f93b748959a7634b12d25da2000c59e"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6a60deb2168cc9d1cfd94f6449b22f724648352ddf823d5db79dea1144db9231.txt",
+      "bytes": 2592,
+      "sha256": "6a60deb2168cc9d1cfd94f6449b22f724648352ddf823d5db79dea1144db9231",
+      "git_blob_sha1": "2708a47314fe53fdc5fdae5d6c17470a18bb25b6"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6b50510a0400c72172355cc5d2ba0f2c5c2eb33149b8f96539dc345fdc484920.txt",
+      "bytes": 1070,
+      "sha256": "6b50510a0400c72172355cc5d2ba0f2c5c2eb33149b8f96539dc345fdc484920",
+      "git_blob_sha1": "468bccc2dabf564b212f22240feda93c90801a54"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6c935d087a2992d0f092665400a2fa99c98db58d96fbe29368f8f48182bed9aa.txt",
+      "bytes": 375,
+      "sha256": "6c935d087a2992d0f092665400a2fa99c98db58d96fbe29368f8f48182bed9aa",
+      "git_blob_sha1": "7a4ccde9b54a313146c4116bfc31dcac9e1f1433"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6d99fffea918d1f7dfe567029c7bd21d6fcaf310ad28c44e6511a0e1f68c79ea.txt",
+      "bytes": 1070,
+      "sha256": "6d99fffea918d1f7dfe567029c7bd21d6fcaf310ad28c44e6511a0e1f68c79ea",
+      "git_blob_sha1": "4596d9fad1f9a71af404524de6a5d5571b257b29"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51.txt",
+      "bytes": 10282,
+      "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51",
+      "git_blob_sha1": "455787c2334661b0c74590c1d35e5f711393cb82"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/6e7645bb4d530a7a754a602a45043fdf91d68fd5206fa9a1924c55ab5943a457.txt",
+      "bytes": 2587,
+      "sha256": "6e7645bb4d530a7a754a602a45043fdf91d68fd5206fa9a1924c55ab5943a457",
+      "git_blob_sha1": "8b75c4d2a4194e0a532cc8c078602eabe4b16d08"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9.txt",
+      "bytes": 1082,
+      "sha256": "70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9",
+      "git_blob_sha1": "5b37ba5c5e0d974fd58a330848dc1a53ff2d2f9a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa.txt",
+      "bytes": 1082,
+      "sha256": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa",
+      "git_blob_sha1": "b135e18de3e8cb1b3de3409fdf0d344198ea2a8f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/7429802d3e67e3308471b91fbea341e484c4e0a23d0fb230a8636c38184cec79.txt",
+      "bytes": 615,
+      "sha256": "7429802d3e67e3308471b91fbea341e484c4e0a23d0fb230a8636c38184cec79",
+      "git_blob_sha1": "849e327475022a9c0b3323905c4d00da8632293a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3.txt",
+      "bytes": 2847,
+      "sha256": "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3",
+      "git_blob_sha1": "b82826bdbdd2c34622ca53747e9011919d8b78bf"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545.txt",
+      "bytes": 1043,
+      "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545",
+      "git_blob_sha1": "9203baa055d41d89e1ab8f4d6aa9180a49e078a7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4.txt",
+      "bytes": 10846,
+      "sha256": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+      "git_blob_sha1": "c394d8ad9fc933588039ff3bc222470f205ef0b3"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3.txt",
+      "bytes": 1497,
+      "sha256": "7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3",
+      "git_blob_sha1": "acf8498e2c4ed51f724aba4ae1d8c88009e9f79c"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c.txt",
+      "bytes": 1211,
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+      "git_blob_sha1": "68a49daad8ff7e35068f2b7a97d643aab440eaec"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90.txt",
+      "bytes": 10850,
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+      "git_blob_sha1": "11069edd79019f7dafbe3138841cf289209270dd"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25.txt",
+      "bytes": 1196,
+      "sha256": "831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25",
+      "git_blob_sha1": "9ce242cec82eacfd7e8199f8560227b6ee669691"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32.txt",
+      "bytes": 1275,
+      "sha256": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+      "git_blob_sha1": "7ed244f42dce8ae75632684206f3ef237165119b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0.txt",
+      "bytes": 1076,
+      "sha256": "8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0",
+      "git_blob_sha1": "da1082af52999b8b0a86cb9eed5396bd7a516508"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b.txt",
+      "bytes": 1082,
+      "sha256": "8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b",
+      "git_blob_sha1": "3cd1ff74127d9d95dbd87645da1bc3cc3b59475d"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18.txt",
+      "bytes": 1055,
+      "sha256": "8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18",
+      "git_blob_sha1": "819ce21187da4043f615b816bbd0114a4d9fd782"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8d0c1d1d4b2bebf5b9211f0e883d5a482b7808f3ed31320da14ddee95811f4ef.txt",
+      "bytes": 1076,
+      "sha256": "8d0c1d1d4b2bebf5b9211f0e883d5a482b7808f3ed31320da14ddee95811f4ef",
+      "git_blob_sha1": "ed3a13fdd93bfe7e49a44f6257a0ca0459c81418"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/8f80203a2206337f12864020560ce8415735cc9bd80481d36637c70025800d02.txt",
+      "bytes": 2593,
+      "sha256": "8f80203a2206337f12864020560ce8415735cc9bd80481d36637c70025800d02",
+      "git_blob_sha1": "61b18aa153a69dfad9774a4ab535420886e5f728"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
+      "bytes": 569,
+      "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5",
+      "git_blob_sha1": "468d907caf99fb0cc0dcbb3c322cbb69f740ffd1"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae.txt",
+      "bytes": 1082,
+      "sha256": "91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae",
+      "git_blob_sha1": "2329694829d0e6b416bac075deb72be6319bca54"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/92b81db30f7ab6d693e0af5661a40d273ca1947e891123ed823924192c10cbc7.txt",
+      "bytes": 478,
+      "sha256": "92b81db30f7ab6d693e0af5661a40d273ca1947e891123ed823924192c10cbc7",
+      "git_blob_sha1": "6bb2c641dee4e18bd3e427b3d09396d2c79768ec"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/949ab7b3e7140fee216f06fe3a2bd67d68dd511f8ea73c1e01c98cb348e9c8ae.txt",
+      "bytes": 1112,
+      "sha256": "949ab7b3e7140fee216f06fe3a2bd67d68dd511f8ea73c1e01c98cb348e9c8ae",
+      "git_blob_sha1": "88e64ca7b02c90449380b23306071042a725b2a5"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5.txt",
+      "bytes": 1070,
+      "sha256": "950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5",
+      "git_blob_sha1": "82812ae61ec51e9323d2a16339c50af25e75bda2"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc.txt",
+      "bytes": 9722,
+      "sha256": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc",
+      "git_blob_sha1": "a7e77cb28d386ec6eddeaabf441f91473ddefa1e"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01.txt",
+      "bytes": 1082,
+      "sha256": "98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01",
+      "git_blob_sha1": "ecb2ee5c51fa3e8a38e4d5e86228aa3fd0145da8"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725.txt",
+      "bytes": 10756,
+      "sha256": "9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725",
+      "git_blob_sha1": "9b7b24ebdade5b7d4ce74e476d62dbbee593f65b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466.txt",
+      "bytes": 1070,
+      "sha256": "9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466",
+      "git_blob_sha1": "b887850cc3d8614150f40d74ec1629de80af164a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3.txt",
+      "bytes": 11350,
+      "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+      "git_blob_sha1": "2dc22c12fa9c6ef93d7e9319ded0df3fc055aec5"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba.txt",
+      "bytes": 1057,
+      "sha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba",
+      "git_blob_sha1": "8dcb85b30273aab0c3d6e47e151680a061c47cf7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f.txt",
+      "bytes": 638,
+      "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f",
+      "git_blob_sha1": "3bc4b882eb49636a5d0a154867a8325becbff0ab"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c.txt",
+      "bytes": 1115,
+      "sha256": "a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c",
+      "git_blob_sha1": "126fdd7bf3ac9332fc3ac9b9f26c412189bfbfb4"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "git_blob_sha1": "16fe87b06e802f094b3fbb0894b137bca2b16ef1"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f.txt",
+      "bytes": 1083,
+      "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f",
+      "git_blob_sha1": "e567a4d2802f702583a903a791cf75f494d2ed81"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5.txt",
+      "bytes": 10849,
+      "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "git_blob_sha1": "78173fa2e753d614bb0aa5ad125ddbbe70b282c4"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf.txt",
+      "bytes": 10849,
+      "sha256": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "git_blob_sha1": "17d74680f8cf2d2571d1d5873cb4d14cc6b12246"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/ac7ad2d98b077d386c467560708c2fad4bcc08022a8b0d5db28f5b6681a79743.txt",
+      "bytes": 1071,
+      "sha256": "ac7ad2d98b077d386c467560708c2fad4bcc08022a8b0d5db28f5b6681a79743",
+      "git_blob_sha1": "582c4ebe49f66e496d316e160e8cda1e435e832a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985.txt",
+      "bytes": 1082,
+      "sha256": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985",
+      "git_blob_sha1": "0cd648f76b488a00f8fa6bf50b3120c7e1d8464b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad.txt",
+      "bytes": 1103,
+      "sha256": "af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad",
+      "git_blob_sha1": "37f14fe5e7e4b5c8cf36855cf7d88924868feca1"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b1cf9a3333ca78152b859012cd4a804156e5243e9ca20ad1df7327ba5ea7405c.txt",
+      "bytes": 10850,
+      "sha256": "b1cf9a3333ca78152b859012cd4a804156e5243e9ca20ad1df7327ba5ea7405c",
+      "git_blob_sha1": "7650239c7685473823fb0ffefb795088dd19c698"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f.txt",
+      "bytes": 736,
+      "sha256": "b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f",
+      "git_blob_sha1": "9137d5607a42844cf2789296ab259304037ee06b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b67acfaaf787b346e1d3bf7654b4fabfd20360fdeb4351cc5e9d624147824527.txt",
+      "bytes": 1082,
+      "sha256": "b67acfaaf787b346e1d3bf7654b4fabfd20360fdeb4351cc5e9d624147824527",
+      "git_blob_sha1": "a9eb4ab7f932a04b2d54028105a3d368661e80a3"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b6f6f01b03ee7e93c0ae96d62ed39527e98a120fb951afc9de456a741ef3f204.txt",
+      "bytes": 1082,
+      "sha256": "b6f6f01b03ee7e93c0ae96d62ed39527e98a120fb951afc9de456a741ef3f204",
+      "git_blob_sha1": "2889a9a80f99576dded6ac53d89b1c77d72f18db"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b78a7d46974cc262db8f79e54bf9d6f294fb7aa8ed2b12e12f876edcde943a1e.txt",
+      "bytes": 2566,
+      "sha256": "b78a7d46974cc262db8f79e54bf9d6f294fb7aa8ed2b12e12f876edcde943a1e",
+      "git_blob_sha1": "cb18f0726b642587b80c715dd3a4c4ea6caafc91"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e.txt",
+      "bytes": 1085,
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e",
+      "git_blob_sha1": "dfc0e73b19f687984b394c8f3d0865705623b6ba"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0.txt",
+      "bytes": 1082,
+      "sha256": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0",
+      "git_blob_sha1": "f9d910e2f08624b76f81b98fba092673fb486ebb"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/bebc725b8cb1ba1ed1798cb505cf31bf9bce4cbe942baf358b642666ba8186bd.txt",
+      "bytes": 1555,
+      "sha256": "bebc725b8cb1ba1ed1798cb505cf31bf9bce4cbe942baf358b642666ba8186bd",
+      "git_blob_sha1": "6577d97c240b28d24abd5cc39c5e3635a9250ed6"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583.txt",
+      "bytes": 1107,
+      "sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583",
+      "git_blob_sha1": "6d318946df8ed9fcef27388dd128508dc340648b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b.txt",
+      "bytes": 11351,
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b",
+      "git_blob_sha1": "b5ed4ecec27b39347f6f6c081cf6c512f62bca0a"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c1c9d5ca65122bab96e368709f8cfe9b92b443a3c21306c3260fc98eaac7e5fc.txt",
+      "bytes": 1114,
+      "sha256": "c1c9d5ca65122bab96e368709f8cfe9b92b443a3c21306c3260fc98eaac7e5fc",
+      "git_blob_sha1": "89be91a883fcd89974020c8967beedc8f420f321"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c23953d9deb0a3312dbeaf6c128a657f3591acee45067612fa68405eaa4525db.txt",
+      "bytes": 1512,
+      "sha256": "c23953d9deb0a3312dbeaf6c128a657f3591acee45067612fa68405eaa4525db",
+      "git_blob_sha1": "62f55f45a1d1f7ac0a92bb8f8fddd0a53d4b1673"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+      "bytes": 1141,
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "git_blob_sha1": "9e841e7a26e4eb057b24511e7b92d42b257a80e5"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt",
+      "bytes": 10756,
+      "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+      "git_blob_sha1": "b9000b9bdcba593e73aa283f9a7a7b4cc16e3d26"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5.txt",
+      "bytes": 1071,
+      "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5",
+      "git_blob_sha1": "40b8817a47beba464cd86e3f81260cd41b5e70dd"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b.txt",
+      "bytes": 1582,
+      "sha256": "d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b",
+      "git_blob_sha1": "9e2751f8886fb99c7725c565f618cde5a597b363"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69.txt",
+      "bytes": 1108,
+      "sha256": "d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69",
+      "git_blob_sha1": "c0d07816bc2840dac35ca95a5e4df85c50a23952"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963.txt",
+      "bytes": 1070,
+      "sha256": "d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963",
+      "git_blob_sha1": "4296756c650ce9f5c98e7b3feded3289deee6ef7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d65da3a81fe00028ccfaed20be6e0c9d1fbbea113a6cc6a2aa32bfdb3c21a703.txt",
+      "bytes": 192,
+      "sha256": "d65da3a81fe00028ccfaed20be6e0c9d1fbbea113a6cc6a2aa32bfdb3c21a703",
+      "git_blob_sha1": "2eb8bde52f241cdbe3e545d52a042dce072cb2c7"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd.txt",
+      "bytes": 1070,
+      "sha256": "d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd",
+      "git_blob_sha1": "ede6f74f204c4687aac4d2e4f02e16e93183e210"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/d9771b8c6cf4426d3846de54c1febe20907f1eeadf7adfb5ade89a83bd9ea77f.txt",
+      "bytes": 1061,
+      "sha256": "d9771b8c6cf4426d3846de54c1febe20907f1eeadf7adfb5ade89a83bd9ea77f",
+      "git_blob_sha1": "ed958e7ade0fc4bdf95928f229ce3b5cc1d2bccd"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/da3bff247a4f6aadce684efe27ad35cf3d2fd3115eaf2ba9b158cc8e8305fe64.txt",
+      "bytes": 1072,
+      "sha256": "da3bff247a4f6aadce684efe27ad35cf3d2fd3115eaf2ba9b158cc8e8305fe64",
+      "git_blob_sha1": "9e96e69bb46c902b5f3733407a2e7c6d57c27cc5"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a.txt",
+      "bytes": 17,
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "git_blob_sha1": "364b7731ca3f552248fbe13284741350d0ce9d4f"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/dbe1fff0fb1314b6af94f161511406275cf01c5a32441fbf24528a57a051d599.txt",
+      "bytes": 2003,
+      "sha256": "dbe1fff0fb1314b6af94f161511406275cf01c5a32441fbf24528a57a051d599",
+      "git_blob_sha1": "2442bbfbf3cc8063659c356fa948ef92d97572a5"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt",
+      "bytes": 1064,
+      "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+      "git_blob_sha1": "e37060b8f11a166b0368a5144814fc081fbb3779"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/efa52eb70a774b62c50cf50f5e57e2625c29d375d09b91132f4f020e47b9944e.txt",
+      "bytes": 1070,
+      "sha256": "efa52eb70a774b62c50cf50f5e57e2625c29d375d09b91132f4f020e47b9944e",
+      "git_blob_sha1": "bb7ff7c2c3585e100930cca9cfa703d3a5782000"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/f59f5a78193597e04fd932ee9af86254d14d08be5c9d0e003ab888feccce2161.txt",
+      "bytes": 1082,
+      "sha256": "f59f5a78193597e04fd932ee9af86254d14d08be5c9d0e003ab888feccce2161",
+      "git_blob_sha1": "1aef8daab9a25cd66ede7d9822634bc938a12f9c"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-crates/f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1.txt",
+      "bytes": 1995,
+      "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
+      "git_blob_sha1": "11f2842a303a7935740f7a1d09139b0b9c28c3b6"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt",
+      "bytes": 1058,
+      "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+      "git_blob_sha1": "1f2a3262d0b84159455c08a64dc086027f43824c"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725.txt",
+      "bytes": 10756,
+      "sha256": "9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725",
+      "git_blob_sha1": "9b7b24ebdade5b7d4ce74e476d62dbbee593f65b"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt",
+      "bytes": 10756,
+      "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+      "git_blob_sha1": "b9000b9bdcba593e73aa283f9a7a7b4cc16e3d26"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt",
+      "bytes": 1064,
+      "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+      "git_blob_sha1": "e37060b8f11a166b0368a5144814fc081fbb3779"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/r-efi-6.0.0/AUTHORS",
+      "bytes": 3733,
+      "sha256": "d027e91dbc9cdbb2f1190068e498bd6b61cff022b6a032b191021ba658d96111",
+      "git_blob_sha1": "79c8b7c4a1dabcfbc718b7fe6d43b1892f9850cd"
+    },
+    {
+      "path": "third_party/provenance-notices/mls-upstream/r-efi-6.0.0/README.md",
+      "bytes": 2919,
+      "sha256": "420f65fec3ba2e89d49da51b222d2881d26959037a7b7d3794143db4bd4627b1",
+      "git_blob_sha1": "b5b8f8757693ddeeda3e45e2a8a6488cb9bb6a82"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--mtproto-engine/LICENSE",
+      "bytes": 18028,
+      "sha256": "0c8ee06f33eefdd8aea2ee7b9970737b47d720875287ea5be23602641c5bf934",
+      "git_blob_sha1": "92919f403a9572f8f580e723fb17d5799f86141a"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--td/LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+      "git_blob_sha1": "36b7cd93cdfbac762f5be4c6ce276df2ea6305c2"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--tgcalls/LICENSE",
+      "bytes": 7651,
+      "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+      "git_blob_sha1": "65c5ca88a67c30becee01c5a8816d964b03862f9"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--absl/LICENSE",
+      "bytes": 11361,
+      "sha256": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747",
+      "git_blob_sha1": "ccd61dcfe3dbcdf77a72794d7794b1e112a39e0b"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--boost-regex/HEADER-NOTICE.txt",
+      "bytes": 249,
+      "sha256": "6e5256b6e30d57d284c95627a32625130d3ff68cac3e1196a8f85092f697286b",
+      "git_blob_sha1": "adfb4e08bad8adffe940104e2476f794820059dd"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--boost-regex/LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+      "git_blob_sha1": "36b7cd93cdfbac762f5be4c6ce276df2ea6305c2"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--boringssl/AUTHORS",
+      "bytes": 1208,
+      "sha256": "6e5283f25977ae2fbbf5fd8a840b7184b2b48915279c10bf01107263d3f26936",
+      "git_blob_sha1": "f3e85c03ad996330d1ed4ce764c708e06ae26585"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--boringssl/LICENSE",
+      "bytes": 13115,
+      "sha256": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
+      "git_blob_sha1": "37a5b7439bf6d245179326da069fa561e20067ef"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--dav1d/COPYING",
+      "bytes": 1317,
+      "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5",
+      "git_blob_sha1": "8d4d6418c1ab4adf0a05bddfc11182216d5238a1"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--ffmpeg/COPYING.GPLv2",
+      "bytes": 18092,
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "git_blob_sha1": "d159169d1050894d3ea3b98e1c965c4058208fe1"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--ffmpeg/COPYING.GPLv3",
+      "bytes": 35147,
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "git_blob_sha1": "94a9ed024d3859793618152ea559a168bbcbb5e2"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--ffmpeg/COPYING.LGPLv2.1",
+      "bytes": 26517,
+      "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+      "git_blob_sha1": "40924c2a6da76a2b0c639f6fe7ef0b2d095a6adb"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--ffmpeg/COPYING.LGPLv3",
+      "bytes": 7651,
+      "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+      "git_blob_sha1": "65c5ca88a67c30becee01c5a8816d964b03862f9"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--ffmpeg/LICENSE.md",
+      "bytes": 4352,
+      "sha256": "e6dc72d5665a1ebd6dcc841de59278dad4ca77ecc47b03f1064a55c3e9ea8bb8",
+      "git_blob_sha1": "0e75dd3030844784ae339fb51300bd1a3b1e6207"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libprisma/LICENSE",
+      "bytes": 1065,
+      "sha256": "06c72c0dd56ae23738676814f482d78cb57dec4cb8b912fcd9e2e3b6b35e29cc",
+      "git_blob_sha1": "1941f980b3a4f3e3828705a9db5fe5c053f505ac"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libsrtp/LICENSE",
+      "bytes": 1614,
+      "sha256": "8e19d42a1eec9561f3f347253ddf2e385c55f392f025bb0fd41b88dbf38db5ae",
+      "git_blob_sha1": "af0a2ac312708a0f9d15aa68472e6863de0156ff"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libvpx/AUTHORS",
+      "bytes": 9579,
+      "sha256": "8a98b560e5314713550e6d3ba2d8acf3ef54dfc870fc448bef08a7c57648a0bd",
+      "git_blob_sha1": "f01bca461dab3151394bb3d2e1a668c9b0b8836d"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libvpx/LICENSE",
+      "bytes": 1537,
+      "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+      "git_blob_sha1": "1ce44343c4a325e9e1189fd98bb44a9f2f096da9"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libvpx/PATENTS",
+      "bytes": 1436,
+      "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+      "git_blob_sha1": "caedf607e95ae4c3dc84d057fddcc301cd0e4863"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libyuv/AUTHORS",
+      "bytes": 212,
+      "sha256": "9bb006eaa8cc06d145c5234ae6b12f8fed6109e0b744d2c530f9b774c607e931",
+      "git_blob_sha1": "42959c1d8708909aafc2e3e258c763e847551042"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libyuv/LICENSE",
+      "bytes": 1506,
+      "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f",
+      "git_blob_sha1": "c911747a6b53f063503992c3903d932f54cf6c57"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--libyuv/PATENTS",
+      "bytes": 1387,
+      "sha256": "4da84211f947c6f9f7dd8fbce513e1522e01833407ae732b8c9a2bbb75fed495",
+      "git_blob_sha1": "64aa5c90d8fd97484876870a6722163468e9c0e7"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--openh264/LICENSE",
+      "bytes": 1295,
+      "sha256": "dd5c1c9668512530fa5a96e4c29ac4033d70a7eeb0eed7a42fddb6dd794ebdbb",
+      "git_blob_sha1": "8e730c4e2c646c2057326c54c932bdbddf11deea"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--sframe/LICENSE",
+      "bytes": 2734,
+      "sha256": "55942e3b6ebf4df940d32e2fc8ce7ba59cdd4b32babcf479c1a9b5bb45bbad40",
+      "git_blob_sha1": "934e8ffbdae374b169e0c8e3652381976d3a3ea6"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--sqlite/LICENSE.md",
+      "bytes": 3850,
+      "sha256": "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
+      "git_blob_sha1": "5f59bb8fefd54767e2eb08a17d0dc19007958d90"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--ogg/AUTHORS",
+      "bytes": 198,
+      "sha256": "6fcb33d0cdd60b5054e7df820916388b590427514288c2bab01c626bb8ae9506",
+      "git_blob_sha1": "a0023f2c15b76b7462a8268433ae86e14e1a565f"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--ogg/COPYING",
+      "bytes": 1466,
+      "sha256": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814",
+      "git_blob_sha1": "6111c6c5a6b95057e43d36b7c217b073bf5f9b22"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--opus/AUTHORS",
+      "bytes": 239,
+      "sha256": "f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b",
+      "git_blob_sha1": "b3d22a20c908ed21d42ceac81ec2255b0d7f55dc"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--opus/COPYING",
+      "bytes": 1945,
+      "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+      "git_blob_sha1": "75711467a3eb220f35f72afdb55a4734ee5cdb47"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--opusfile/AUTHORS",
+      "bytes": 262,
+      "sha256": "7bafd4ec8a8f284cce7a8c9dab476f141ed0de91f38947c145e49929d0922071",
+      "git_blob_sha1": "d0ac09d60929f8610251be6c80ba05b168247851"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--third_party--xiph--opusfile/COPYING",
+      "bytes": 1487,
+      "sha256": "0267ae795ab744c4e0f9c45e249440fdf2e75dac8c804f36066b28649bf74aaf",
+      "git_blob_sha1": "7b53d665dfd82eef62ce20b50ff365df9c4253cb"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--tinyasr/LICENSE",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "git_blob_sha1": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--tlottie/LICENSE",
+      "bytes": 1094,
+      "sha256": "9c00f2e6db74aedafec31c1e479c8c3fa296f269ad763103de9764bc044e2700",
+      "git_blob_sha1": "0f4cd8dc25aacf2ef7d2137b03ce1a21cd870e62"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--twidget--nova-safe/LICENSE.md",
+      "bytes": 15182,
+      "sha256": "2d52c2001a5d9ebc06802c9e5d8d8bd70ca8c57daf6a6c63e66156326597ac7a",
+      "git_blob_sha1": "ce65eb807b0ab6979a560412178d1631fb88894d"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--twidget--twidget/LICENSE",
+      "bytes": 1527,
+      "sha256": "cc7bece62799195d40d9526ae9d09e64aed9fcc03744488249b985e2a2dd2ed4",
+      "git_blob_sha1": "22288683ecc1341c907677c6035a36f557799c2c"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--twidget--widget-sandbox/THIRD_PARTY_NOTICES.md",
+      "bytes": 2856,
+      "sha256": "52a09f8356680abcbc913f17e47e878c2c6cf7ac82aa23c60aeff7aa40894d5c",
+      "git_blob_sha1": "59aaeeef94ff1faa5e779b2dfaa8f0c8cd70b85b"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--twidget--widget-sandbox/quickjs-fbc91d85432b/LICENSE",
+      "bytes": 1212,
+      "sha256": "96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171",
+      "git_blob_sha1": "fae657320cdf957cab10654ac39990fdb20e97ef"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--voip--webrtc/AUTHORS",
+      "bytes": 8381,
+      "sha256": "6ee6a19f67231f876020b317b2bf4a4a2390aed560e7371f83425593d956f60e",
+      "git_blob_sha1": "28d25edfb07c3731987d78fef3dc2f956e6591e9"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--voip--webrtc/LICENSE",
+      "bytes": 1511,
+      "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+      "git_blob_sha1": "4c41b7b251e2f7606c70fad48eb92c8a2bc8e357"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--voip--webrtc/PATENTS",
+      "bytes": 1388,
+      "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+      "git_blob_sha1": "190607ac2619bcb28f5c3af61a2fda3953364f7c"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--wallet-engine/LICENSE-APACHE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "git_blob_sha1": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj--jni--wallet-engine/LICENSE-MIT",
+      "bytes": 1065,
+      "sha256": "f668e6538d3e3bddf985af87f9b74fd6da1784115395157ea2f70d6c7aab439d",
+      "git_blob_sha1": "37b521346de924d980680dbc0a95cfb289f8b9d1"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj_Modules--jlatexmath/LICENSE",
+      "bytes": 2809,
+      "sha256": "55a1524c2889cd2e2cdc9c345090973798782923e0dc022cb7e55e0dc2ba6e2a",
+      "git_blob_sha1": "cb67505f8fce238995b200c319ccaceb861779da"
+    },
+    {
+      "path": "third_party/provenance-notices/telegram-submodules/TMessagesProj_Modules--media/LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    }
+  ]
+}

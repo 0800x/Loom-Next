@@ -1,0 +1,225 @@
+[
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/gram.ttf",
+    "git_blob": "4121e9a259e88d9bcb3bd6e1db9edb6e1035070c",
+    "sha256": "d7f4772e698115b15dbb157741892e30bf7f5ab14777324baeeca7a9071cdf60",
+    "name_records": {
+      "1": [
+        "gram"
+      ],
+      "2": [
+        "Medium"
+      ],
+      "5": [
+        "Version 001.000"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/mw_bold.ttf",
+    "git_blob": "004a5e916f09d0064bfc4fd179aa87ac9455f729",
+    "sha256": "6b4918689d3f5d2b82b5727e86a56f79909359cfc948ec0bfa5628fd5c30bd05",
+    "name_records": {
+      "0": [
+        "Copyright 2016 The Merriweather Project Authors (https://github.com/EbenSorkin/Merriweather), with Reserved Font Name \"Merriweather\"."
+      ],
+      "1": [
+        "Merriweather"
+      ],
+      "2": [
+        "Bold"
+      ],
+      "5": [
+        "Version 2.002"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/mw_bolditalic.ttf",
+    "git_blob": "42ecf9faf8689439b1baf8cf15b693392128d7a0",
+    "sha256": "b4271e53ee50f4182f22f4759117ca24eb24aa1b547eec277f9246b49d615ee4",
+    "name_records": {
+      "0": [
+        "Copyright 2024 The Merriweather Project Authors (https://github.com/EbenSorkin/Merriweather4) with Reserved Font Name \"Merriweather\"."
+      ],
+      "1": [
+        "Merriweather 24pt"
+      ],
+      "2": [
+        "Bold Italic"
+      ],
+      "5": [
+        "Version 2.101"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/num.otf",
+    "git_blob": "4bc5b12e7a263b7965002ee81300df6f4d9e1deb",
+    "sha256": "afa8e4eb576575c47b90ffd5065ffd91d583ee5c7ae81d4f3033fceb140378bf",
+    "name_records": {
+      "1": [
+        "numbers SemBd"
+      ],
+      "2": [
+        "Regular"
+      ],
+      "5": [
+        "Version 1.000"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rcondensedbold.ttf",
+    "git_blob": "ca4a1221f15af53adacb6419dd629b844b347aae",
+    "sha256": "95fba758c813b14b70649a846ec51462b817567f7761fb2f3d4208fca025d573",
+    "name_records": {
+      "0": [
+        "Copyright 2011 Google Inc. All Rights Reserved."
+      ],
+      "1": [
+        "Roboto Condensed"
+      ],
+      "2": [
+        "Bold"
+      ],
+      "5": [
+        "Version 2.137; 2017"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rextrabold.ttf",
+    "git_blob": "7667a95db90334acee783d1f89bb36d25807f3e8",
+    "sha256": "2256f38d3a72ae0ec0306c8ed051595c9c8675de10f3727da054b68e0e499414",
+    "name_records": {
+      "0": [
+        "Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)"
+      ],
+      "1": [
+        "Roboto ExtraBold"
+      ],
+      "2": [
+        "Regular"
+      ],
+      "5": [
+        "Version 3.009; 2024"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/ritalic.ttf",
+    "git_blob": "fa346190f4e0eb29a4537da9723679d45f9372b7",
+    "sha256": "5a3a0ccd2dac34116c5ed9e2e3ad3ec43ef44f3c0f2d6d55ae784bec4a5df15d",
+    "name_records": {
+      "0": [
+        "Copyright 2011 Google Inc. All Rights Reserved."
+      ],
+      "1": [
+        "Roboto"
+      ],
+      "2": [
+        "Italic"
+      ],
+      "5": [
+        "Version 2.138; 2017"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rmedium.ttf",
+    "git_blob": "aba251d159c783048b352d17f6581d406f2a6ddb",
+    "sha256": "c4a17ec40f13be4a229e34893e3e04f19dd190f48b4908e0649402cb2229e9cb",
+    "name_records": {
+      "0": [
+        "Copyright 2011 Google Inc. All Rights Reserved."
+      ],
+      "1": [
+        "Roboto Medium"
+      ],
+      "2": [
+        "Regular"
+      ],
+      "5": [
+        "Version 2.138; 2017"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rmediumitalic.ttf",
+    "git_blob": "433b80f82971b1aa8330d75768773674b05498fd",
+    "sha256": "e03f99f5a301d93f64c75ec7e5c16793701850f7e0a494b388ac05d168a3d241",
+    "name_records": {
+      "0": [
+        "Copyright 2011 Google Inc. All Rights Reserved."
+      ],
+      "1": [
+        "Roboto Medium"
+      ],
+      "2": [
+        "Italic"
+      ],
+      "5": [
+        "Version 2.138; 2017"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rmono.ttf",
+    "git_blob": "59c0a2210086b7b7c63ed62d136b4c10f90bb17b",
+    "sha256": "ab153dea6beb96c27886dcb0414cb7bd48718564358c78fd96cdeb49bc6511a8",
+    "name_records": {
+      "0": [
+        "Copyright 2015 The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono)"
+      ],
+      "1": [
+        "Roboto Mono"
+      ],
+      "2": [
+        "Regular"
+      ],
+      "5": [
+        "Version 3.000"
+      ]
+    },
+    "embedded_license_metadata_present": false
+  },
+  {
+    "path": "TMessagesProj/src/main/assets/fonts/rmono_var.ttf",
+    "git_blob": "3a2d704bbb2a8fb301c5bf57a4003b06801fcfa3",
+    "sha256": "ffe6db2a820fad13df78365b4d471a5adb5d7530f409d462aa105a109586eb94",
+    "name_records": {
+      "0": [
+        "Copyright 2015 The Roboto Mono Project Authors (https://github.com/googlefonts/robotomono)"
+      ],
+      "1": [
+        "Roboto Mono"
+      ],
+      "2": [
+        "Regular"
+      ],
+      "5": [
+        "Version 3.001"
+      ],
+      "9": [
+        "Google"
+      ],
+      "13": [
+        "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org"
+      ],
+      "14": [
+        "https://openfontlicense.org"
+      ]
+    },
+    "embedded_license_metadata_present": true
+  }
+]

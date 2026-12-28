@@ -1,0 +1,81 @@
+{
+  "recipes": [
+    {
+      "path": "TMessagesProj/jni/prebuild/build_all.sh",
+      "sha256": "9121936214c3fc9a3c2059739d66328f6fecb3fa1f658834f3bc42887cf59edd"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_boringssl.sh",
+      "sha256": "2c93ff1ac2e763df173220c6ad7fa6bfc9875bb07354f1c2ffafe27b7fbb8fa7"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_dav1d.sh",
+      "sha256": "62bb44f9f1459605f8da83589ad4b8d96857c7656051cf3771b0bd7f322b0073"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_ffmpeg.sh",
+      "sha256": "f784b907f4c74cba16197b5ce78b49937954daf8ba680773664e998082cb5a4d"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_libvpx.sh",
+      "sha256": "6f0781bc0679b486b371eb796402f70af24a2591fc7ac81c92bb3f9726d11399"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_openh264.sh",
+      "sha256": "61bbf47f98759e3c9af71b34e5e4e55331bb3ed05efc8297d625e1feb020d1e0"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_opus.sh",
+      "sha256": "d4b88f42e7a450e420744bf91635d77c48bb37bb5b1d3dab6f539ede4f91e7bc"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_rust_bundle.sh",
+      "sha256": "44ed55c9de1de9e31258403f28384f3936bdf82860f49e1f28409e579eadd49e"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_sqlite.sh",
+      "sha256": "f74d7c80292fd9c9ac91ab356aedde7dd0174a9b18a70e1aa0e99eee19d93899"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_tdlib.sh",
+      "sha256": "bb3cd059d262d1d491ac387a9c86110d0d4aff6238376d536369de637d059fca"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_twidget_rust.sh",
+      "sha256": "563a4e1de4507b40a7c9f0e74acd72ad84040cf875617475dd31d4a517eb4545"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/build_wallet_engine.sh",
+      "sha256": "2d53e5035e1bd7fc30d0be86547f9ca94586e9935e7737755a1e76cdfdf8a244"
+    },
+    {
+      "path": "TMessagesProj/jni/prebuild/common.sh",
+      "sha256": "f7f6eec57f1af3f297297159e1bb9f3b37a54db08b3b20ead05d0769c04dafe4"
+    }
+  ],
+  "rust_bundle_commits": [
+    "arm64-v8a rustc=1.99.1 tlottie=59164037c284 tinyasr=70dc7786290e tinylid=5fea3f090665 wallet-engine=5c65e47cb8d6 mtproto-engine=0ba93d87ea30 twidget=fc24c4ebaf8c widget-sandbox=e4601ae1873e",
+    "armeabi-v7a rustc=1.99.1 tlottie=59164037c284 tinyasr=70dc7786290e tinylid=5fea3f090665 wallet-engine=5c65e47cb8d6 mtproto-engine=0ba93d87ea30 twidget=fc24c4ebaf8c widget-sandbox=e4601ae1873e",
+    "x86 rustc=1.99.1 tlottie=59164037c284 tinyasr=70dc7786290e tinylid=5fea3f090665 wallet-engine=5c65e47cb8d6 mtproto-engine=0ba93d87ea30 twidget=fc24c4ebaf8c widget-sandbox=e4601ae1873e",
+    "x86_64 rustc=1.99.1 tlottie=59164037c284 tinyasr=70dc7786290e tinylid=5fea3f090665 wallet-engine=5c65e47cb8d6 mtproto-engine=0ba93d87ea30 twidget=fc24c4ebaf8c widget-sandbox=e4601ae1873e"
+  ],
+  "twidget_commits": [
+    "arm64-v8a client=5763116d29de twidget=6c0228c33f71 widget-sandbox=e4601ae1873e nova=a0d05eaabffd",
+    "armeabi-v7a client=5763116d29de twidget=6c0228c33f71 widget-sandbox=e4601ae1873e nova=a0d05eaabffd",
+    "x86 client=5763116d29de twidget=6c0228c33f71 widget-sandbox=e4601ae1873e nova=a0d05eaabffd",
+    "x86_64 client=5763116d29de twidget=6c0228c33f71 widget-sandbox=e4601ae1873e nova=a0d05eaabffd"
+  ],
+  "resolved_older_twidget_commit": "6c0228c33f71651f721d8b5ae02978909ed4f3af",
+  "current_twidget_gitlink": "fc24c4ebaf8cbdf4ffb4efa9b5ef2fbe504c11f4",
+  "unresolved_client_build_commit_prefix": "5763116d29de",
+  "recorded_environment": {
+    "host_os": "Darwin arm64",
+    "ndk": "27.2.12479018",
+    "clang": "18.0.3",
+    "cmake": "3.22.1",
+    "rust_env_record": "1.98.0",
+    "rust_bundle_commit_record": "1.99.1",
+    "source_date_epoch": "1"
+  },
+  "note": "Upstream historical recorded metadata, not our CI build proof. Existing static archive blobs unchanged; twidget archive record older than current gitlink, client prefix unresolved; source correspondence remains review item."
+}

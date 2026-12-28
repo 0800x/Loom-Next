@@ -1,0 +1,657 @@
+[
+  {
+    "package": "core-models",
+    "version": "0.0.7",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "c5fb80f37530ee9b2df9501ae5ff8cb4a973a4bd",
+    "pathInVcs": "crates/utils/core-models",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/c5fb80f37530ee9b2df9501ae5ff8cb4a973a4bd/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/c5fb80f37530ee9b2df9501ae5ff8cb4a973a4bd/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "hax-lib",
+    "version": "0.3.7",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/hacspec/hax",
+    "vcsCommit": "d8b5b3d3b666fee8943a351445d2b680105e8ea3",
+    "pathInVcs": "hax-lib",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/hacspec/hax/d8b5b3d3b666fee8943a351445d2b680105e8ea3/LICENSE",
+        "sha256": "9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725.txt"
+      }
+    ]
+  },
+  {
+    "package": "hax-lib-macros-types",
+    "version": "0.3.7",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/hacspec/hax",
+    "vcsCommit": "d8b5b3d3b666fee8943a351445d2b680105e8ea3",
+    "pathInVcs": "hax-lib/macros/types",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/hacspec/hax/d8b5b3d3b666fee8943a351445d2b680105e8ea3/LICENSE",
+        "sha256": "9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/9a50bad5a51e0ad726ea3a7f4b7b758e1b4d1784e6abefe1367f5bf01e972725.txt"
+      }
+    ]
+  },
+  {
+    "package": "hpke-rs",
+    "version": "0.8.0",
+    "declaredLicense": "MPL-2.0",
+    "repository": "https://github.com/celabshq/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/protocols/hpke",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "hpke-rs-crypto",
+    "version": "0.8.0",
+    "declaredLicense": "MPL-2.0",
+    "repository": "https://github.com/celabshq/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/protocols/hpke/traits",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "hpke-rs-libcrux",
+    "version": "0.8.0",
+    "declaredLicense": "MPL-2.0",
+    "repository": "https://github.com/celabshq/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/protocols/hpke/libcrux_provider",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "hpke-rs-rust-crypto",
+    "version": "0.8.0",
+    "declaredLicense": "MPL-2.0",
+    "repository": "https://github.com/celabshq/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/protocols/hpke/rust_crypto_provider",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/celabshq/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-aead",
+    "version": "0.0.10",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/primitives/aead",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-aes",
+    "version": "0.0.10",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/aes",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-chacha20poly1305",
+    "version": "0.0.10",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/chacha20poly1305",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-curve25519",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/curve25519",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-ecdh",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "libcrux-ecdh",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-hacl-rs",
+    "version": "0.0.6",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/utils/hacl-rs",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-hkdf",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/hkdf",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-hmac",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/hmac",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-hmac-drbg",
+    "version": "0.0.2",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/hmac-drbg",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-intrinsics",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/utils/intrinsics",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-kem",
+    "version": "0.0.10",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "libcrux-kem",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-macros",
+    "version": "0.0.4",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/utils/macros",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-ml-kem",
+    "version": "0.0.11",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "libcrux-ml-kem",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-p256",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/p256",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-platform",
+    "version": "0.0.4",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/sys/platform",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-poly1305",
+    "version": "0.0.7",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/poly1305",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-secrets",
+    "version": "0.0.7",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/utils/secrets",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-sha2",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/sha2",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-sha3",
+    "version": "0.0.11",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "crates/algorithms/sha3",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "libcrux-traits",
+    "version": "0.0.9",
+    "declaredLicense": "Apache-2.0",
+    "repository": "https://github.com/cryspen/libcrux",
+    "vcsCommit": "42d68bd49b244b09bd02626c6ffa95e54dc64f91",
+    "pathInVcs": "traits",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564.txt"
+      },
+      {
+        "sourcePath": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/42d68bd49b244b09bd02626c6ffa95e54dc64f91/LICENSE-MIT",
+        "sha256": "e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/e40d41f94826514279cc7648088180e19621f7acd281dd394a0534d535da51fd.txt"
+      }
+    ]
+  },
+  {
+    "package": "openmls",
+    "version": "0.9.0",
+    "declaredLicense": "MIT",
+    "repository": "https://github.com/openmls/openmls",
+    "vcsCommit": "3a3e35de3feeca8f6605143c464d5452ae584d43",
+    "pathInVcs": "openmls",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/openmls/openmls/3a3e35de3feeca8f6605143c464d5452ae584d43/LICENSE",
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt"
+      }
+    ]
+  },
+  {
+    "package": "openmls_memory_storage",
+    "version": "0.6.0",
+    "declaredLicense": "MIT",
+    "repository": "https://github.com/openmls/openmls/tree/main/memory_storage",
+    "vcsCommit": "3a3e35de3feeca8f6605143c464d5452ae584d43",
+    "pathInVcs": "memory_storage",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/openmls/openmls/3a3e35de3feeca8f6605143c464d5452ae584d43/LICENSE",
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt"
+      }
+    ]
+  },
+  {
+    "package": "openmls_serialization_helpers",
+    "version": "0.1.0",
+    "declaredLicense": "MIT",
+    "repository": "https://github.com/openmls/openmls/tree/main/serialization_helpers",
+    "vcsCommit": "3a3e35de3feeca8f6605143c464d5452ae584d43",
+    "pathInVcs": "serialization_helpers",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/openmls/openmls/3a3e35de3feeca8f6605143c464d5452ae584d43/LICENSE",
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt"
+      }
+    ]
+  },
+  {
+    "package": "openmls_traits",
+    "version": "0.6.0",
+    "declaredLicense": "MIT",
+    "repository": "https://github.com/openmls/openmls/tree/main/traits",
+    "vcsCommit": "3a3e35de3feeca8f6605143c464d5452ae584d43",
+    "pathInVcs": "traits",
+    "notices": [
+      {
+        "sourcePath": "LICENSE",
+        "url": "https://raw.githubusercontent.com/openmls/openmls/3a3e35de3feeca8f6605143c464d5452ae584d43/LICENSE",
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+        "preservedPath": "third_party/provenance-notices/mls-upstream/43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d.txt"
+      }
+    ]
+  },
+  {
+    "package": "r-efi",
+    "version": "6.0.0",
+    "declaredLicense": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+    "repository": "https://github.com/r-efi/r-efi",
+    "vcsCommit": "7e1b0322d31d625f81a5656096330934f9cd835d",
+    "pathInVcs": "",
+    "notices": []
+  }
+]

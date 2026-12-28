@@ -1,0 +1,1007 @@
+{
+  "scope": "source-only current audit, not APK closure",
+  "source_pin": "3f0bd17f00f566846e10fcdc97e891b4ddc480a2",
+  "telegram_fork_baseline": "4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7",
+  "loom_original_pins": [
+    "0cc390fb33183b5c303e112efc2277dc07cd3a54",
+    "f8e6fe326bc33d8ec6da04e8b7a6225cd6849825"
+  ],
+  "tree_entry_count": 10494,
+  "baseline_tree_entry_count": 9479,
+  "tree_truncated": false,
+  "immutable_review_sources": {
+    "LICENSE": {
+      "git_blob_or_gitlink": "d159169d1050894d3ea3b98e1c965c4058208fe1",
+      "mode": "100644",
+      "bytes": 18092,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/mtproto-engine": {
+      "git_blob_or_gitlink": "0ba93d87ea300178ad8d2c0f6acdf636163d0000",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libavcodec.a": {
+      "git_blob_or_gitlink": "473cb7d076a2744f2d6e53c6dc93ba90b954d0f3",
+      "mode": "100644",
+      "bytes": 4306088,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libavformat.a": {
+      "git_blob_or_gitlink": "9dd29c76f88da7bfa399f3d1cd953f056dba557b",
+      "mode": "100644",
+      "bytes": 1255686,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libavutil.a": {
+      "git_blob_or_gitlink": "d73b96320a064a5b80965150371a5728d44a2057",
+      "mode": "100644",
+      "bytes": 1196844,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libcrypto.a": {
+      "git_blob_or_gitlink": "b37074b520b3a61ad0a755795261b51b1600c439",
+      "mode": "100644",
+      "bytes": 4774466,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libdav1d.a": {
+      "git_blob_or_gitlink": "fe36793c3f63af005269bca5672a426f750086c3",
+      "mode": "100644",
+      "bytes": 1284266,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libopenh264.a": {
+      "git_blob_or_gitlink": "9cf42f58cd152ee42814e56c9252bda54a6fdae1",
+      "mode": "100644",
+      "bytes": 1704872,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libopus.a": {
+      "git_blob_or_gitlink": "d02bc77d6658d816ce91979d97cc71191d18bdb2",
+      "mode": "100644",
+      "bytes": 873116,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libsqlite.a": {
+      "git_blob_or_gitlink": "d75832496f2549db9abbbf789efce7abdaf8ab7a",
+      "mode": "100644",
+      "bytes": 2267772,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libssl.a": {
+      "git_blob_or_gitlink": "0edbfb0be89808cae592886758e0c5f19ee49451",
+      "mode": "100644",
+      "bytes": 1686272,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libswresample.a": {
+      "git_blob_or_gitlink": "73ee2e539074c365f2c0d27397a0115529667763",
+      "mode": "100644",
+      "bytes": 157040,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libswscale.a": {
+      "git_blob_or_gitlink": "d330e4d06a2bbcdd03c38dec937d4e6df49ff27f",
+      "mode": "100644",
+      "bytes": 1610614,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libtde2e.a": {
+      "git_blob_or_gitlink": "bac69993f43a741b55044f1a6c3e2b197cf82809",
+      "mode": "100644",
+      "bytes": 2161738,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libtdutils.a": {
+      "git_blob_or_gitlink": "256cf4b17ccb13620455ed449b54c0cd8f8a8c56",
+      "mode": "100644",
+      "bytes": 2223736,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libtgrust.a": {
+      "git_blob_or_gitlink": "f05414968ef9070f2a9f272eb58105298b2c8739",
+      "mode": "100644",
+      "bytes": 12998780,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libtwidget_rust.a": {
+      "git_blob_or_gitlink": "f3251b7a65ba2f5a0b34d4e6edcfce4235d16ae1",
+      "mode": "100644",
+      "bytes": 25289530,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/arm64-v8a/libvpx.a": {
+      "git_blob_or_gitlink": "ea0b948c12304e4b2af10cca6291e5f3c975088a",
+      "mode": "100644",
+      "bytes": 2247974,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libavcodec.a": {
+      "git_blob_or_gitlink": "86886b303abdfa683d229c565f4351a1b1139c7e",
+      "mode": "100644",
+      "bytes": 3381656,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libavformat.a": {
+      "git_blob_or_gitlink": "28582978d613cdd51e1d7d73db6a03de9794ac21",
+      "mode": "100644",
+      "bytes": 989702,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libavutil.a": {
+      "git_blob_or_gitlink": "9990dfb485c13edb66e3fbf7060aec3e19c54f38",
+      "mode": "100644",
+      "bytes": 976242,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libcrypto.a": {
+      "git_blob_or_gitlink": "ba2cbe30d5b6f817c3bdbe0ae8bf0e58d284aa79",
+      "mode": "100644",
+      "bytes": 3851388,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libdav1d.a": {
+      "git_blob_or_gitlink": "06f3508ff5beb2a25827ff2756bfe594e702cf8d",
+      "mode": "100644",
+      "bytes": 1085986,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libopenh264.a": {
+      "git_blob_or_gitlink": "ab90cb366b19874660fff6dc96bd47b913fec3b8",
+      "mode": "100644",
+      "bytes": 1519570,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libopus.a": {
+      "git_blob_or_gitlink": "c49b17ff91d0ba8602396a46fbf6776d3e81f09a",
+      "mode": "100644",
+      "bytes": 714584,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libsqlite.a": {
+      "git_blob_or_gitlink": "5c6ca0f99025048b2b7694bc791f520a5a9e28a4",
+      "mode": "100644",
+      "bytes": 1439916,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libssl.a": {
+      "git_blob_or_gitlink": "dbc752730aefe695555ff153e9b5e13c2e94cb53",
+      "mode": "100644",
+      "bytes": 1391752,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libswresample.a": {
+      "git_blob_or_gitlink": "55c06d8965c6ed70a733991dc017aab358502a4a",
+      "mode": "100644",
+      "bytes": 134648,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libswscale.a": {
+      "git_blob_or_gitlink": "aa00829692717eb80ffaa5c52ddef48df7e2da05",
+      "mode": "100644",
+      "bytes": 1140244,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libtde2e.a": {
+      "git_blob_or_gitlink": "7bc82a9d8df71f9ccc98be9ec2dfd434c8a89b44",
+      "mode": "100644",
+      "bytes": 2021700,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libtdutils.a": {
+      "git_blob_or_gitlink": "cef50fd4be5b7b3b28f6e287c32e1c3eff0b13a2",
+      "mode": "100644",
+      "bytes": 1786452,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libtgrust.a": {
+      "git_blob_or_gitlink": "987aed386e6aa4c6314530ada863d80660d8ec80",
+      "mode": "100644",
+      "bytes": 11064040,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libtwidget_rust.a": {
+      "git_blob_or_gitlink": "155da6d8a544ebafa40c1c3f7e51acea717ca219",
+      "mode": "100644",
+      "bytes": 22041764,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/armeabi-v7a/libvpx.a": {
+      "git_blob_or_gitlink": "283391f8b695f3553bc1716ed0677ae6562f8d76",
+      "mode": "100644",
+      "bytes": 2386138,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libavcodec.a": {
+      "git_blob_or_gitlink": "b9d50cd1b179f30a9fc78c3f7dd00db8ae2809c3",
+      "mode": "100644",
+      "bytes": 2707322,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libavformat.a": {
+      "git_blob_or_gitlink": "b382731f44a8492c7362cf148f94042aab42c1ec",
+      "mode": "100644",
+      "bytes": 854426,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libavutil.a": {
+      "git_blob_or_gitlink": "8b917ccba843bd14c2b3e78dc194625b2b44c062",
+      "mode": "100644",
+      "bytes": 823662,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libcrypto.a": {
+      "git_blob_or_gitlink": "0cfff84b49edf7ce1c39d1f0cdfd3b2cf82dbb15",
+      "mode": "100644",
+      "bytes": 3558554,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libdav1d.a": {
+      "git_blob_or_gitlink": "14a1d0b7b17ffe05f1c88437b9d19c54fe067ba4",
+      "mode": "100644",
+      "bytes": 1518402,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libopenh264.a": {
+      "git_blob_or_gitlink": "f03ddbc69f684d6bbc41ea36d2cb5f6d2f787192",
+      "mode": "100644",
+      "bytes": 1703282,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libopus.a": {
+      "git_blob_or_gitlink": "d1ba719264f053f9c9f2d58e3ed5bd035d5b3e0f",
+      "mode": "100644",
+      "bytes": 819364,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libsqlite.a": {
+      "git_blob_or_gitlink": "4570d289ca78523e3fa7a22dd07fb842cb15afaf",
+      "mode": "100644",
+      "bytes": 1275788,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libssl.a": {
+      "git_blob_or_gitlink": "a0303e2a70c2bf478ac5f9aede8cf71a10678119",
+      "mode": "100644",
+      "bytes": 1308658,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libswresample.a": {
+      "git_blob_or_gitlink": "4561003ce4eb1d59dfafcbb544fb78aa24293c41",
+      "mode": "100644",
+      "bytes": 111268,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libswscale.a": {
+      "git_blob_or_gitlink": "ff4fda081e2fa8d12e5a08f1b8cb7ce3c184ce86",
+      "mode": "100644",
+      "bytes": 1022396,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libtde2e.a": {
+      "git_blob_or_gitlink": "123a7fd08dc8bb558e294681df4eb02a07f2b637",
+      "mode": "100644",
+      "bytes": 1675300,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libtdutils.a": {
+      "git_blob_or_gitlink": "2c7d9df3da41c4484dc95fa96d815c83565b2797",
+      "mode": "100644",
+      "bytes": 1596086,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libtgrust.a": {
+      "git_blob_or_gitlink": "e62b280b06be9ea2ec24c85511447d3586906d90",
+      "mode": "100644",
+      "bytes": 10946400,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libtwidget_rust.a": {
+      "git_blob_or_gitlink": "c6e3a727a51949e8a81114f0e89727364e8648a0",
+      "mode": "100644",
+      "bytes": 30717796,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86/libvpx.a": {
+      "git_blob_or_gitlink": "bcaba727cd1fb129477c9330333d6de01be69196",
+      "mode": "100644",
+      "bytes": 2746642,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libavcodec.a": {
+      "git_blob_or_gitlink": "8b99d90157ed18403df4dc90e2e7e61e0e84aadf",
+      "mode": "100644",
+      "bytes": 3298550,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libavformat.a": {
+      "git_blob_or_gitlink": "9cc87cc745804642065d346202b9eab753562876",
+      "mode": "100644",
+      "bytes": 1052294,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libavutil.a": {
+      "git_blob_or_gitlink": "60f3560e898eb95e8d0a83fcf5be4dbc93540d09",
+      "mode": "100644",
+      "bytes": 996754,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libcrypto.a": {
+      "git_blob_or_gitlink": "f5356525757bd1ba867125b57e7ec02b1110e1f4",
+      "mode": "100644",
+      "bytes": 4975392,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libdav1d.a": {
+      "git_blob_or_gitlink": "e55241ae3f0b8ea1dfab3772b39ab703ea3f40c0",
+      "mode": "100644",
+      "bytes": 3250130,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libopenh264.a": {
+      "git_blob_or_gitlink": "080d1d5bdec6fd4badb36a499c065f8e69d80839",
+      "mode": "100644",
+      "bytes": 1926040,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libopus.a": {
+      "git_blob_or_gitlink": "35394ae5d2f3457cfc9f05b28c67599e65414b09",
+      "mode": "100644",
+      "bytes": 972944,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libsqlite.a": {
+      "git_blob_or_gitlink": "7a234a9789c0f31dd3f9e6b733790094cd963847",
+      "mode": "100644",
+      "bytes": 1711700,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libssl.a": {
+      "git_blob_or_gitlink": "00e07400ccdc6e4f21e6edec00f10b475b05f975",
+      "mode": "100644",
+      "bytes": 1651186,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libswresample.a": {
+      "git_blob_or_gitlink": "d1e4fa032fd5533c7f825f94bce385219091ebeb",
+      "mode": "100644",
+      "bytes": 134336,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libswscale.a": {
+      "git_blob_or_gitlink": "9eccb4a5ae225cb5e2d3f045f40566acfc688e79",
+      "mode": "100644",
+      "bytes": 1200336,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libtde2e.a": {
+      "git_blob_or_gitlink": "6d2df5810c462e2698c3ff8660b0f3b26c0d0fd4",
+      "mode": "100644",
+      "bytes": 2048242,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libtdutils.a": {
+      "git_blob_or_gitlink": "2afb3bf1ad7403ca303caead82aa9effa2d98396",
+      "mode": "100644",
+      "bytes": 2156766,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libtgrust.a": {
+      "git_blob_or_gitlink": "bee331ffd8c73448491ed0b36a9deacb469e03f1",
+      "mode": "100644",
+      "bytes": 13010892,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libtwidget_rust.a": {
+      "git_blob_or_gitlink": "3c6077c040c923d70dd83aa75d064087e8345e77",
+      "mode": "100644",
+      "bytes": 27163668,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/prebuild/lib/x86_64/libvpx.a": {
+      "git_blob_or_gitlink": "cbb3c3b48605ffbb23a61aa69e6df3216ba9c0b2",
+      "mode": "100644",
+      "bytes": 3054202,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/td": {
+      "git_blob_or_gitlink": "022d60202e446ad1287b9fb68e687c8a0760788b",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/tgcalls": {
+      "git_blob_or_gitlink": "acbf59f0b6108af3afff0d64c7125ac25a27884a",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/absl": {
+      "git_blob_or_gitlink": "d9b93ccc244c39cb02fc9a3413dbeeed0ac95e70",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/boost-regex": {
+      "git_blob_or_gitlink": "4cbcd3078e6ae10d05124379623a1bf03fcb9350",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/boringssl": {
+      "git_blob_or_gitlink": "3dc4b63808921e914a3fb1fa61869abc3938781b",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/dav1d": {
+      "git_blob_or_gitlink": "6c7bee685677fd997a431302be4fea8ea4017606",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/ffmpeg": {
+      "git_blob_or_gitlink": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/libprisma": {
+      "git_blob_or_gitlink": "94640c63c20eacdf70e37e23198d9ab53c802ebd",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/libsrtp": {
+      "git_blob_or_gitlink": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/libvpx": {
+      "git_blob_or_gitlink": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/libyuv": {
+      "git_blob_or_gitlink": "1e2e3a35993609da1d89ac170b907719d555f4b3",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/openh264": {
+      "git_blob_or_gitlink": "1bca62311e447fd9c39fc93de2c4b96cd5ce971c",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/pffft/LICENSE": {
+      "git_blob_or_gitlink": "ea8623f35cbc2853e32a3335b5632cac9a4078ef",
+      "mode": "100644",
+      "bytes": 1919,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/rnnoise/COPYING": {
+      "git_blob_or_gitlink": "01ea4b1a2ac025fd9daa73a031b06c01fc57ed81",
+      "mode": "100644",
+      "bytes": 1581,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/sframe": {
+      "git_blob_or_gitlink": "6a37f061f4eda0c6594c91ecf99b5ff498c8c124",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/sqlite": {
+      "git_blob_or_gitlink": "57520227c95396ce39ba6ecaac8d475b78dd3964",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/xiph/ogg": {
+      "git_blob_or_gitlink": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/xiph/opus": {
+      "git_blob_or_gitlink": "22244de5a79bd1d6d623c32e72bf1954b56235be",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/third_party/xiph/opusfile": {
+      "git_blob_or_gitlink": "a55c164e9891a9326188b7d4d216ec9a88373739",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/tinyasr": {
+      "git_blob_or_gitlink": "70dc7786290e6481693242ab9f296b6e446576e1",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/tinylid": {
+      "git_blob_or_gitlink": "5fea3f090665ecec763589a5b1c5af43595e3e6d",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/tlottie": {
+      "git_blob_or_gitlink": "59164037c284f877c75b9b791d2cdd098b4352a9",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/twidget/nova-safe": {
+      "git_blob_or_gitlink": "a0d05eaabffd719627c9e7304604d60af04acb32",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/twidget/twidget": {
+      "git_blob_or_gitlink": "fc24c4ebaf8cbdf4ffb4efa9b5ef2fbe504c11f4",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/twidget/widget-sandbox": {
+      "git_blob_or_gitlink": "e4601ae1873e5421d46eb4020124241531460adf",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/voip/rnnoise/COPYING": {
+      "git_blob_or_gitlink": "01ea4b1a2ac025fd9daa73a031b06c01fc57ed81",
+      "mode": "100644",
+      "bytes": 1581,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/voip/third_party/jni_zero/LICENSE": {
+      "git_blob_or_gitlink": "3e34df65794d8467d50b4690fb42fee83d3c2579",
+      "mode": "100644",
+      "bytes": 1458,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/voip/third_party/libevent/LICENSE": {
+      "git_blob_or_gitlink": "cabd9fc7bfbcd2cd1104de4c385687394662b2d1",
+      "mode": "100644",
+      "bytes": 2343,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/voip/webrtc": {
+      "git_blob_or_gitlink": "f52456fd658c01de0551d23a44ebfffe0f35c128",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/jni/wallet-engine": {
+      "git_blob_or_gitlink": "5c65e47cb8d68727c20d89382d0bc51292486b9a",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj/libs/libgsaverification-client.aar": {
+      "git_blob_or_gitlink": "7b7f6745a166e3aae1b00bab762c72b1924f50c1",
+      "mode": "100644",
+      "bytes": 75730,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/gram.ttf": {
+      "git_blob_or_gitlink": "4121e9a259e88d9bcb3bd6e1db9edb6e1035070c",
+      "mode": "100644",
+      "bytes": 27480,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/mw_bold.ttf": {
+      "git_blob_or_gitlink": "004a5e916f09d0064bfc4fd179aa87ac9455f729",
+      "mode": "100644",
+      "bytes": 126644,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/mw_bolditalic.ttf": {
+      "git_blob_or_gitlink": "42ecf9faf8689439b1baf8cf15b693392128d7a0",
+      "mode": "100644",
+      "bytes": 150564,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/num.otf": {
+      "git_blob_or_gitlink": "4bc5b12e7a263b7965002ee81300df6f4d9e1deb",
+      "mode": "100644",
+      "bytes": 3992,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rcondensedbold.ttf": {
+      "git_blob_or_gitlink": "ca4a1221f15af53adacb6419dd629b844b347aae",
+      "mode": "100644",
+      "bytes": 127548,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rextrabold.ttf": {
+      "git_blob_or_gitlink": "7667a95db90334acee783d1f89bb36d25807f3e8",
+      "mode": "100644",
+      "bytes": 112772,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/ritalic.ttf": {
+      "git_blob_or_gitlink": "fa346190f4e0eb29a4537da9723679d45f9372b7",
+      "mode": "100644",
+      "bytes": 295296,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rmedium.ttf": {
+      "git_blob_or_gitlink": "aba251d159c783048b352d17f6581d406f2a6ddb",
+      "mode": "100644",
+      "bytes": 274864,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rmediumitalic.ttf": {
+      "git_blob_or_gitlink": "433b80f82971b1aa8330d75768773674b05498fd",
+      "mode": "100644",
+      "bytes": 297244,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rmono.ttf": {
+      "git_blob_or_gitlink": "59c0a2210086b7b7c63ed62d136b4c10f90bb17b",
+      "mode": "100644",
+      "bytes": 71864,
+      "baseline_same": true
+    },
+    "TMessagesProj/src/main/assets/fonts/rmono_var.ttf": {
+      "git_blob_or_gitlink": "3a2d704bbb2a8fb301c5bf57a4003b06801fcfa3",
+      "mode": "100644",
+      "bytes": 181388,
+      "baseline_same": true
+    },
+    "TMessagesProj_Modules/jlatexmath": {
+      "git_blob_or_gitlink": "7f5bf74af829081093b01155dbdd85acd2ee7c90",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "TMessagesProj_Modules/media": {
+      "git_blob_or_gitlink": "393837e1b6f2591d0fa943c176fefeb5952955ad",
+      "mode": "160000",
+      "bytes": null,
+      "baseline_same": true
+    },
+    "gradle/wrapper/gradle-wrapper.jar": {
+      "git_blob_or_gitlink": "51cbd2a6f8121b2ce12daf979b128058fb9672ee",
+      "mode": "100644",
+      "bytes": 49154,
+      "baseline_same": true
+    },
+    "loom-android/dtn-aware/reference-original/LICENSE": {
+      "git_blob_or_gitlink": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7",
+      "mode": "100644",
+      "bytes": 35149,
+      "baseline_same": false
+    },
+    "native/loom_mls/COPYRIGHT": {
+      "git_blob_or_gitlink": "2eb8bde52f241cdbe3e545d52a042dce072cb2c7",
+      "mode": "100644",
+      "bytes": 192,
+      "baseline_same": false
+    },
+    "native/loom_mls/LICENSE-GPL-3.0": {
+      "git_blob_or_gitlink": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7",
+      "mode": "100644",
+      "bytes": 35149,
+      "baseline_same": false
+    },
+    "third_party/hax-lib-macros/LICENSE": {
+      "git_blob_or_gitlink": "9b7b24ebdade5b7d4ce74e476d62dbbee593f65b",
+      "mode": "100644",
+      "bytes": 10756,
+      "baseline_same": false
+    },
+    "third_party/hpke-rs-libcrux/LICENSE": {
+      "git_blob_or_gitlink": "b9000b9bdcba593e73aa283f9a7a7b4cc16e3d26",
+      "mode": "100644",
+      "bytes": 10756,
+      "baseline_same": false
+    },
+    "third_party/hpke-rs-libcrux/LICENSE-MIT": {
+      "git_blob_or_gitlink": "e37060b8f11a166b0368a5144814fc081fbb3779",
+      "mode": "100644",
+      "bytes": 1064,
+      "baseline_same": false
+    },
+    "third_party/openmls-basic-credential/LICENSE": {
+      "git_blob_or_gitlink": "9e96e69bb46c902b5f3733407a2e7c6d57c27cc5",
+      "mode": "100644",
+      "bytes": 1072,
+      "baseline_same": false
+    },
+    "third_party/openmls-rust-crypto/LICENSE": {
+      "git_blob_or_gitlink": "1f2a3262d0b84159455c08a64dc086027f43824c",
+      "mode": "100644",
+      "bytes": 1058,
+      "baseline_same": false
+    }
+  },
+  "original_mls_blob_manifest": [
+    {
+      "path": "native/loom_mls/.gitignore",
+      "original_git_blob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+      "current_git_blob": "b83d22266ac8aa2f8df2edef68082c789727841d",
+      "same": true
+    },
+    {
+      "path": "native/loom_mls/Cargo.lock",
+      "original_git_blob": "dd2b98bc452c2dbd88dc05fb0edd45e703430735",
+      "current_git_blob": "dd2b98bc452c2dbd88dc05fb0edd45e703430735",
+      "same": true
+    },
+    {
+      "path": "native/loom_mls/Cargo.toml",
+      "original_git_blob": "7528e24bf552ba77c42ecde68965923d779ddd6b",
+      "current_git_blob": "7528e24bf552ba77c42ecde68965923d779ddd6b",
+      "same": true
+    },
+    {
+      "path": "native/loom_mls/src/ffi.rs",
+      "original_git_blob": "3085a4b9700b6501e4e95b005b42a1958a4f94a5",
+      "current_git_blob": "3085a4b9700b6501e4e95b005b42a1958a4f94a5",
+      "same": true
+    },
+    {
+      "path": "native/loom_mls/src/lib.rs",
+      "original_git_blob": "c21ee78f787f96806d6fe65743c4c147d79674fa",
+      "current_git_blob": "c21ee78f787f96806d6fe65743c4c147d79674fa",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/.cargo_vcs_info.json",
+      "original_git_blob": "3ad910f224078a9ea8684a531ac7590e1a078150",
+      "current_git_blob": "3ad910f224078a9ea8684a531ac7590e1a078150",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/Cargo.toml",
+      "original_git_blob": "8ce90ec1b2bb6517b78c5bdb75664e121b291712",
+      "current_git_blob": "8ce90ec1b2bb6517b78c5bdb75664e121b291712",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/Cargo.toml.orig",
+      "original_git_blob": "b95c1c5e5771c3f3b8a2d6406033245a2a030078",
+      "current_git_blob": "b95c1c5e5771c3f3b8a2d6406033245a2a030078",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/LICENSE",
+      "original_git_blob": "9b7b24ebdade5b7d4ce74e476d62dbbee593f65b",
+      "current_git_blob": "9b7b24ebdade5b7d4ce74e476d62dbbee593f65b",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/LOOM-PATCH.md",
+      "original_git_blob": "19a3839c493970c6b1388ad14a6965c038e1db54",
+      "current_git_blob": "19a3839c493970c6b1388ad14a6965c038e1db54",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/README.md",
+      "original_git_blob": "d44b928566df0eb64677eaf1e388e9a0d926423a",
+      "current_git_blob": "d44b928566df0eb64677eaf1e388e9a0d926423a",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/dummy.rs",
+      "original_git_blob": "d868308f722699cbcd662b432a60ba3a261c626e",
+      "current_git_blob": "d868308f722699cbcd662b432a60ba3a261c626e",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/hax_paths.rs",
+      "original_git_blob": "9f32b7dc84ec949362d83aa4083a39f974a734a3",
+      "current_git_blob": "9f32b7dc84ec949362d83aa4083a39f974a734a3",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/impl_fn_decoration.rs",
+      "original_git_blob": "2eb3970a37f5ae24b226144fc27a7b6521b36f38",
+      "current_git_blob": "2eb3970a37f5ae24b226144fc27a7b6521b36f38",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/implementation.rs",
+      "original_git_blob": "177d524be5196262a81246ece004b31b4544d3bc",
+      "current_git_blob": "177d524be5196262a81246ece004b31b4544d3bc",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/lib.rs",
+      "original_git_blob": "b2ba60f1ddade1bdbe8ec42510e5a02b76d11901",
+      "current_git_blob": "b2ba60f1ddade1bdbe8ec42510e5a02b76d11901",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/quote.rs",
+      "original_git_blob": "5b89adf9cf159c7ffb30dd62786267a446088fba",
+      "current_git_blob": "5b89adf9cf159c7ffb30dd62786267a446088fba",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/rewrite_self.rs",
+      "original_git_blob": "8d24cede3a3705e7655e7595e6127f7a8a40da6a",
+      "current_git_blob": "8d24cede3a3705e7655e7595e6127f7a8a40da6a",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/syn_ext.rs",
+      "original_git_blob": "690fdabef4094b1fa04b1bb4322711fa4d8b21ec",
+      "current_git_blob": "690fdabef4094b1fa04b1bb4322711fa4d8b21ec",
+      "same": true
+    },
+    {
+      "path": "third_party/hax-lib-macros/src/utils.rs",
+      "original_git_blob": "3791243cda9d90f294f2ff041e96765d60e99dd0",
+      "current_git_blob": "3791243cda9d90f294f2ff041e96765d60e99dd0",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/.gitignore",
+      "original_git_blob": "e9e21997b1aca0707f8749ea13c09aec66c899d2",
+      "current_git_blob": "e9e21997b1aca0707f8749ea13c09aec66c899d2",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/CHANGELOG.md",
+      "original_git_blob": "1ac6ed122ac877093ca74ff152be6e92e2fa61c4",
+      "current_git_blob": "1ac6ed122ac877093ca74ff152be6e92e2fa61c4",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/Cargo.toml",
+      "original_git_blob": "2137fe196b3b88dd71419d4cff2ffddf2b9ad8b7",
+      "current_git_blob": "2137fe196b3b88dd71419d4cff2ffddf2b9ad8b7",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/Cargo.toml.orig",
+      "original_git_blob": "18ef6cca5d9009797e99b60926b76f564e7a270b",
+      "current_git_blob": "18ef6cca5d9009797e99b60926b76f564e7a270b",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/LICENSE",
+      "original_git_blob": "b9000b9bdcba593e73aa283f9a7a7b4cc16e3d26",
+      "current_git_blob": "b9000b9bdcba593e73aa283f9a7a7b4cc16e3d26",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/LICENSE-MIT",
+      "original_git_blob": "e37060b8f11a166b0368a5144814fc081fbb3779",
+      "current_git_blob": "e37060b8f11a166b0368a5144814fc081fbb3779",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/LOOM-PATCH.md",
+      "original_git_blob": "2d5abaffb0c63872fc137ae0bdac488d1c538c36",
+      "current_git_blob": "2d5abaffb0c63872fc137ae0bdac488d1c538c36",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/Readme.md",
+      "original_git_blob": "d1444ec8322b5a538ee891a8730d0d7b1498684b",
+      "current_git_blob": "d1444ec8322b5a538ee891a8730d0d7b1498684b",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/benches/bench_hkdf.rs",
+      "original_git_blob": "741fc1ba72114122ce97c74fa04b107caa3f582a",
+      "current_git_blob": "741fc1ba72114122ce97c74fa04b107caa3f582a",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/benches/bench_p256.rs",
+      "original_git_blob": "e67961ea199f7965cb084a06ade56cbd629d6983",
+      "current_git_blob": "e67961ea199f7965cb084a06ade56cbd629d6983",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/benches/bench_x25519.rs",
+      "original_git_blob": "e94e6f6881ad24582aaf6aa138d7b716d8e6cee4",
+      "current_git_blob": "e94e6f6881ad24582aaf6aa138d7b716d8e6cee4",
+      "same": true
+    },
+    {
+      "path": "third_party/hpke-rs-libcrux/src/lib.rs",
+      "original_git_blob": "ecc7a9cbeb8a2a45eee8fe465e09886dc4fe92a9",
+      "current_git_blob": "ecc7a9cbeb8a2a45eee8fe465e09886dc4fe92a9",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/CHANGELOG.md",
+      "original_git_blob": "67a23aebcce4ddc11d58bb7e7754c6a75326a8eb",
+      "current_git_blob": "67a23aebcce4ddc11d58bb7e7754c6a75326a8eb",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/Cargo.toml",
+      "original_git_blob": "922f8092836825d5ceab7d5ace36b1f808b70de5",
+      "current_git_blob": "922f8092836825d5ceab7d5ace36b1f808b70de5",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/LICENSE",
+      "original_git_blob": "9e96e69bb46c902b5f3733407a2e7c6d57c27cc5",
+      "current_git_blob": "9e96e69bb46c902b5f3733407a2e7c6d57c27cc5",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/PROVENANCE.md",
+      "original_git_blob": "a8dda8e6df8cc1ea244a461b2f2871f7c98e92be",
+      "current_git_blob": "a8dda8e6df8cc1ea244a461b2f2871f7c98e92be",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/README.md",
+      "original_git_blob": "3d747c288a61ae5cce83219a4d59d9a995319b48",
+      "current_git_blob": "3d747c288a61ae5cce83219a4d59d9a995319b48",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-basic-credential/src/lib.rs",
+      "original_git_blob": "a209398c3482f0a9cf47cab7426a80cb5b193f75",
+      "current_git_blob": "a209398c3482f0a9cf47cab7426a80cb5b193f75",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/Cargo.toml",
+      "original_git_blob": "b6076a91c5a94703d1dd2b38a41da2ff159638ea",
+      "current_git_blob": "b6076a91c5a94703d1dd2b38a41da2ff159638ea",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/LICENSE",
+      "original_git_blob": "1f2a3262d0b84159455c08a64dc086027f43824c",
+      "current_git_blob": "1f2a3262d0b84159455c08a64dc086027f43824c",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/PROVENANCE.md",
+      "original_git_blob": "6858b1cb8c9e73982723e0f1528024202aab05a4",
+      "current_git_blob": "6858b1cb8c9e73982723e0f1528024202aab05a4",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/README.md",
+      "original_git_blob": "f23eb1c3d4eb373f2716611831a8c57acbe352e9",
+      "current_git_blob": "f23eb1c3d4eb373f2716611831a8c57acbe352e9",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/src/ff1.rs",
+      "original_git_blob": "d7c02247137498170f81e75a8e6a2b8e6de9fcf8",
+      "current_git_blob": "d7c02247137498170f81e75a8e6a2b8e6de9fcf8",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/src/hmac.rs",
+      "original_git_blob": "d9c854ca3aaa0a6c4c9677718e486f37ffe2fd95",
+      "current_git_blob": "d9c854ca3aaa0a6c4c9677718e486f37ffe2fd95",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/src/lib.rs",
+      "original_git_blob": "d929a24c6ec66aae93a555af013d278735488625",
+      "current_git_blob": "d929a24c6ec66aae93a555af013d278735488625",
+      "same": true
+    },
+    {
+      "path": "third_party/openmls-rust-crypto/src/provider.rs",
+      "original_git_blob": "5ecf510517cd457cf53fae3a976ca1a0794d6e7c",
+      "current_git_blob": "5ecf510517cd457cf53fae3a976ca1a0794d6e7c",
+      "same": true
+    }
+  ],
+  "cargo_lock_sha256": "543914498c4288a96af72ceaa43bb2f1908210edbbc96916d05ce139d8d0f814"
+}

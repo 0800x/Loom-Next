@@ -1,0 +1,197 @@
+[
+  {
+    "component": "webrtc-prefixed",
+    "repo": "webrtc-sdk/android",
+    "attempts": [
+      {
+        "ref": "v150.7871.10",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/webrtc-prefixed/LICENSE",
+        "url": "https://raw.githubusercontent.com/webrtc-sdk/android/bb65bd8b5e8289b86cbbb322c9825d682caed918/LICENSE",
+        "sha256": "e6b282fe6c0fb353928923470457f31b44cbab203effd60c0cde4a5bb96c8aec"
+      }
+    ],
+    "resolved_ref": "v150.7871.10",
+    "commit": "bb65bd8b5e8289b86cbbb322c9825d682caed918",
+    "publisher_native_build": {
+      "wrapper_release": "https://github.com/webrtc-sdk/android/releases/tag/v150.7871.10",
+      "build_release": "https://github.com/webrtc-sdk/webrtc-build/releases/tag/m150.7871.10",
+      "webRTC_source_commit": "45da21b2e48019b9b7c4ef158e73aad7cfb7793e",
+      "release_prefixed_aar_sha256": "9c5b1f94c74297dbaa092786f4e92aa2b50784ed712b533014a2733b66a85e4f",
+      "note": "Official release body explicitly maps native commit; full transitive DEPS and compiled third-party notice closure still unresolved."
+    }
+  },
+  {
+    "component": "livekit-android",
+    "repo": "livekit/client-sdk-android",
+    "attempts": [
+      {
+        "ref": "v2.32.0",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/livekit-android/LICENSE",
+        "url": "https://raw.githubusercontent.com/livekit/client-sdk-android/bee577403934effc30326bc25a16ba57b8774c1e/LICENSE",
+        "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+      },
+      {
+        "path": "third_party/provenance-notices/maven-upstream/livekit-android/NOTICE",
+        "url": "https://raw.githubusercontent.com/livekit/client-sdk-android/bee577403934effc30326bc25a16ba57b8774c1e/NOTICE",
+        "sha256": "dae3375b7a34fa5e154f989e88942fda5919eabba5d6f6e70ae88854cd3ae984"
+      }
+    ],
+    "resolved_ref": "v2.32.0",
+    "commit": "bee577403934effc30326bc25a16ba57b8774c1e"
+  },
+  {
+    "component": "livekit-ffi",
+    "repo": "livekit/rust-sdks",
+    "attempts": [
+      {
+        "ref": "livekit-ffi-v0.13.2",
+        "status": "422"
+      },
+      {
+        "ref": "ffi-v0.13.2",
+        "status": "422"
+      },
+      {
+        "ref": "v0.13.2",
+        "status": "422"
+      },
+      {
+        "ref": "0.13.2",
+        "status": "422"
+      },
+      {
+        "ref": "livekit-ffi/0.13.2",
+        "status": "422"
+      },
+      {
+        "ref": "livekit-ffi/v0.13.2 (encoded git ref)",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/livekit-ffi/LICENSE",
+        "url": "https://raw.githubusercontent.com/livekit/rust-sdks/7f3ddc08bda60e318d4acdd1625b0723ac6c009f/LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      {
+        "path": "third_party/provenance-notices/maven-upstream/livekit-ffi/NOTICE",
+        "url": "https://raw.githubusercontent.com/livekit/rust-sdks/7f3ddc08bda60e318d4acdd1625b0723ac6c009f/NOTICE",
+        "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac"
+      }
+    ],
+    "resolved_ref": "livekit-ffi/v0.13.2",
+    "commit": "7f3ddc08bda60e318d4acdd1625b0723ac6c009f",
+    "source_version_evidence": {
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/7f3ddc08bda60e318d4acdd1625b0723ac6c009f/livekit-ffi/Cargo.toml",
+      "version": "0.13.2",
+      "lock_sha256": "fe63aacd518ba6a2604b051f507ec901cd098197222fa4d1b53d3f54fe68780a",
+      "status": "exact release-tag source, Maven native build correspondence not yet independently byte verified"
+    }
+  },
+  {
+    "component": "java-websocket",
+    "repo": "TooTallNate/Java-WebSocket",
+    "attempts": [
+      {
+        "ref": "v1.6.0",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/java-websocket/LICENSE",
+        "url": "https://raw.githubusercontent.com/TooTallNate/Java-WebSocket/da3cf2a777aed862f2f5b5cf060cae7969958667/LICENSE",
+        "sha256": "15101a7cbdaa7f1c161424b760e907e7832e4a1e7f05d03373ca91fbffdb95ee"
+      }
+    ],
+    "resolved_ref": "v1.6.0",
+    "commit": "da3cf2a777aed862f2f5b5cf060cae7969958667"
+  },
+  {
+    "component": "nv-websocket",
+    "repo": "TakahikoKawasaki/nv-websocket-client",
+    "attempts": [
+      {
+        "ref": "nv-websocket-client-2.14",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/nv-websocket/LICENSE",
+        "url": "https://raw.githubusercontent.com/TakahikoKawasaki/nv-websocket-client/3168d4e1f034450b41278f5f73f2c9faeaa5beef/LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
+    ],
+    "resolved_ref": "nv-websocket-client-2.14",
+    "commit": "3168d4e1f034450b41278f5f73f2c9faeaa5beef"
+  },
+  {
+    "component": "slf4j",
+    "repo": "qos-ch/slf4j",
+    "attempts": [
+      {
+        "ref": "v_2.0.13",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/slf4j/LICENSE.txt",
+        "url": "https://raw.githubusercontent.com/qos-ch/slf4j/5ffbc67def52bbb1c9b954676d25f436746d174e/LICENSE.txt",
+        "sha256": "6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73"
+      }
+    ],
+    "resolved_ref": "v_2.0.13",
+    "commit": "5ffbc67def52bbb1c9b954676d25f436746d174e"
+  },
+  {
+    "component": "bcprov",
+    "repo": "bcgit/bc-java",
+    "attempts": [
+      {
+        "ref": "r1rv87",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/bcprov/LICENSE.md",
+        "url": "https://raw.githubusercontent.com/bcgit/bc-java/dd1e61c26066d0793d3f348bf6b4d9b73b701e77/LICENSE.md",
+        "sha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd"
+      }
+    ],
+    "resolved_ref": "r1rv87",
+    "commit": "dd1e61c26066d0793d3f348bf6b4d9b73b701e77"
+  },
+  {
+    "component": "audioswitch",
+    "repo": "davidliu/audioswitch",
+    "attempts": [
+      {
+        "ref": "039a35aefab7747c557242fa216c9ea11743b604",
+        "status": "200"
+      }
+    ],
+    "notices": [
+      {
+        "path": "third_party/provenance-notices/maven-upstream/audioswitch/LICENSE.txt",
+        "url": "https://raw.githubusercontent.com/davidliu/audioswitch/039a35aefab7747c557242fa216c9ea11743b604/LICENSE.txt",
+        "sha256": "213239ce0c5363e0e8e08bbb9ed64a0e8622f66f54953f5b5605c299c4f20f49"
+      }
+    ],
+    "resolved_ref": "039a35aefab7747c557242fa216c9ea11743b604",
+    "commit": "039a35aefab7747c557242fa216c9ea11743b604"
+  }
+]

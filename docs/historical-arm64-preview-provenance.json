@@ -1,0 +1,31 @@
+{
+  "description": "Historical privately delivered preview only, not current 3f0b or release",
+  "filename": "Loom-Next-0.0.1-alpha-telegram-preview-arm64-v8a.apk",
+  "bytes": 74594118,
+  "sha256": "3b8bf1174420122a4440f62b7a3edbf276baee9c732c5102fedb316b102a7e88",
+  "native_libraries": [
+    {
+      "path": "lib/arm64-v8a/libdatastore_shared_counter.so",
+      "bytes": 7112,
+      "sha256": "d3e48717c9aa147e0ab21063ba0e8e0211cabf8bf40b222640829519edbf58e1"
+    },
+    {
+      "path": "lib/arm64-v8a/liblanguage_id_l2c_jni.so",
+      "bytes": 1019552,
+      "sha256": "b93e65a48200df45dbbfc82e17560ae689b1b462ab4ecdce5fd2c093802e1a94"
+    },
+    {
+      "path": "lib/arm64-v8a/libtmessages.49.so",
+      "bytes": 47199720,
+      "sha256": "530d88ab20a9098ebe70c0dd701301672bf45c46a3779ef936a9f3309e29a1f6"
+    },
+    {
+      "path": "lib/arm64-v8a/libtwidget.so",
+      "bytes": 11524368,
+      "sha256": "747161c7a80361e0c9817b7cc89944e72a3e3d6dc8bceb8251524ac68495d5ee"
+    }
+  ],
+  "archive_notice_like_paths": [
+    "META-INF/androidx/annotation/annotation/LICENSE.txt"
+  ]
+}

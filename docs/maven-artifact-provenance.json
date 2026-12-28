@@ -1,0 +1,357 @@
+[
+  {
+    "gav": "io.github.webrtc-sdk:android-prefixed:150.7871.10",
+    "artifact_filename": "webrtc-prefixed-150.7871.10.aar",
+    "bytes": 23203353,
+    "sha256": "7f397209478d71e922b8d7458449899bf1e205ac11dead655d5807468878cd55",
+    "embedded_notice_paths": [],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "1e00ad933c66e2d83763d421bf4b6b400c731f7ae144379a0225ca382cda4a50",
+    "declared_licenses": [
+      {
+        "name": "The 3-Clause BSD License",
+        "url": "https://opensource.org/license/bsd-3-clause/",
+        "distribution": "repo"
+      }
+    ],
+    "direct_pom_dependencies": [],
+    "source_archive_sha256": "18dc05a4d201cdf4c7580d59ded2ae92f44926f45a8eb55ae2574209100acf6a",
+    "source_archive_entries": 1,
+    "source_archive_native_source_entries": 0,
+    "native_abi_entries": [
+      {
+        "path": "jni/arm64-v8a/liblkjingle_peerconnection_so.so",
+        "bytes": 12331984,
+        "sha256": "2bd85451ed6ef800ed05483c35bc24c1241388101abe98b0655cc76af0e59d80",
+        "ELF_PT_LOAD_alignments": [
+          "0x4000"
+        ]
+      },
+      {
+        "path": "jni/armeabi-v7a/liblkjingle_peerconnection_so.so",
+        "bytes": 6829164,
+        "sha256": "af368ed374771e8d3d4a021fe99b3153d8623deaf901ea41a86106cd4474264a"
+      },
+      {
+        "path": "jni/x86/liblkjingle_peerconnection_so.so",
+        "bytes": 12853864,
+        "sha256": "3cc50ac31f3a225e2152a793ea5e978cc403ed5c5af4235aa0a62af55af1a1a8"
+      },
+      {
+        "path": "jni/x86_64/liblkjingle_peerconnection_so.so",
+        "bytes": 16210640,
+        "sha256": "736651f6897b4dd88c874f79ccc6d9cc3fbbbb7f53b0a3c19575649b2a8d8652",
+        "ELF_PT_LOAD_alignments": [
+          "0x4000"
+        ]
+      }
+    ]
+  },
+  {
+    "gav": "io.livekit:livekit-android:2.32.0",
+    "artifact_filename": "livekit-android-2.32.0.aar",
+    "bytes": 3109932,
+    "sha256": "716cc74675800ed288a12a52e456c0773e8676a4c44cb56bd2aef29ccc178a76",
+    "embedded_notice_paths": [],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "8785e12f7426ed758c7b3136535e053f511b2556038fc5b793b09803fa093a58",
+    "declared_licenses": [
+      {
+        "name": "The Apache Software License, Version 2.0",
+        "url": "http://www.apache.org/licenses/LICENSE-2.0.txt",
+        "distribution": "repo"
+      }
+    ],
+    "direct_pom_dependencies": [
+      {
+        "groupId": "io.github.webrtc-sdk",
+        "artifactId": "android-prefixed",
+        "version": "150.7871.10",
+        "scope": "compile"
+      },
+      {
+        "groupId": "com.squareup.okhttp3",
+        "artifactId": "okhttp",
+        "version": "4.12.0",
+        "scope": "compile"
+      },
+      {
+        "groupId": "com.github.davidliu",
+        "artifactId": "audioswitch",
+        "version": "039a35aefab7747c557242fa216c9ea11743b604",
+        "scope": "compile"
+      },
+      {
+        "groupId": "com.vdurmont",
+        "artifactId": "semver4j",
+        "version": "3.1.0",
+        "scope": "compile"
+      },
+      {
+        "groupId": "org.jetbrains.kotlin",
+        "artifactId": "kotlin-stdlib-jdk7",
+        "version": "1.9.25",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "org.jetbrains.kotlinx",
+        "artifactId": "kotlinx-coroutines-android",
+        "version": "1.6.0",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "org.jetbrains.kotlinx",
+        "artifactId": "kotlinx-serialization-json",
+        "version": "1.5.0",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "io.livekit",
+        "artifactId": "livekit-ffi-android",
+        "version": "0.13.2",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "com.auth0.android",
+        "artifactId": "jwtdecode",
+        "version": "2.0.2",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "androidx.annotation",
+        "artifactId": "annotation",
+        "version": "1.7.1",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "androidx.core",
+        "artifactId": "core",
+        "version": "1.13.1",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "com.google.protobuf",
+        "artifactId": "protobuf-javalite",
+        "version": "3.25.9",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "javax.sip",
+        "artifactId": "android-jain-sip-ri",
+        "version": "1.3.0-91",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "com.google.dagger",
+        "artifactId": "dagger",
+        "version": "2.46",
+        "scope": "runtime"
+      }
+    ],
+    "source_archive_sha256": "5a22fc78d4e9dbf4a39cc42c7f31f30d4a0c13014c818337a33428af98e1f3ce",
+    "source_archive_entries": 330,
+    "source_archive_native_source_entries": 0
+  },
+  {
+    "gav": "io.livekit:livekit-ffi-android:0.13.2",
+    "artifact_filename": "livekit-ffi-android-0.13.2.aar",
+    "bytes": 3345556,
+    "sha256": "609596d670d175819bdcdb4874f3281885f39b1512765399f142e68026a5b0fb",
+    "embedded_notice_paths": [],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "41d733063ede78116793efbadcbabc7c46b8b55b2fdc68bfa0771646f8c40ed9",
+    "declared_licenses": [
+      {
+        "name": "The Apache Software License, Version 2.0",
+        "url": "http://www.apache.org/licenses/LICENSE-2.0.txt",
+        "distribution": "repo"
+      }
+    ],
+    "direct_pom_dependencies": [
+      {
+        "groupId": "org.jetbrains.kotlin",
+        "artifactId": "kotlin-stdlib",
+        "version": "1.9.22",
+        "scope": "compile"
+      },
+      {
+        "groupId": "androidx.annotation",
+        "artifactId": "annotation",
+        "version": "1.9.0",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "net.java.dev.jna",
+        "artifactId": "jna",
+        "version": "5.19.1",
+        "type": "aar",
+        "scope": "runtime"
+      },
+      {
+        "groupId": "org.jetbrains.kotlinx",
+        "artifactId": "kotlinx-coroutines-core",
+        "version": "1.8.1",
+        "scope": "runtime"
+      }
+    ],
+    "source_archive_sha256": "bf71181d937c9c2876ac70c9e17569cdc437c827c0e3ea3ddf0c478b50068a48",
+    "source_archive_entries": 13,
+    "source_archive_native_source_entries": 0,
+    "native_abi_entries": [
+      {
+        "path": "jni/arm64-v8a/liblivekit_ffi.so",
+        "bytes": 1593576,
+        "sha256": "2aab55e59fe6d604baa5c52058f844240366e170418843248a4404705ee318fb",
+        "ELF_PT_LOAD_alignments": [
+          "0x4000"
+        ]
+      },
+      {
+        "path": "jni/armeabi-v7a/liblivekit_ffi.so",
+        "bytes": 1202164,
+        "sha256": "21c1c1c73d97eaad115af3a766720d471c9e0cb8de22941ff47e026e5518cd6b"
+      },
+      {
+        "path": "jni/x86_64/liblivekit_ffi.so",
+        "bytes": 1976216,
+        "sha256": "542ac60989da965cc4714243a72605c78376d63d8921c7e72693768a00e811c9",
+        "ELF_PT_LOAD_alignments": [
+          "0x4000"
+        ]
+      }
+    ]
+  },
+  {
+    "gav": "org.java-websocket:Java-WebSocket:1.6.0",
+    "artifact_filename": "Java-WebSocket-1.6.0.jar",
+    "bytes": 140686,
+    "sha256": "eae29213e4f16515639c28957200f011b3967fffcada1962cf0255d24919c22f",
+    "embedded_notice_paths": [],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "a8e84d553c34d793e2ea7e4a54b073f44ddb0bb442f4dd6fad0cecd755d1ceac",
+    "declared_licenses": [
+      {
+        "name": "MIT License",
+        "url": "https://github.com/TooTallNate/Java-WebSocket/blob/master/LICENSE"
+      }
+    ],
+    "direct_pom_dependencies": [
+      {
+        "groupId": "org.slf4j",
+        "artifactId": "slf4j-api",
+        "version": "${slf4j.version}"
+      },
+      {
+        "groupId": "org.slf4j",
+        "artifactId": "slf4j-simple",
+        "version": "${slf4j.version}",
+        "scope": "test"
+      },
+      {
+        "groupId": "junit",
+        "artifactId": "junit",
+        "version": "${junit.version}",
+        "scope": "test"
+      },
+      {
+        "groupId": "org.slf4j",
+        "artifactId": "slf4j-api"
+      },
+      {
+        "groupId": "org.slf4j",
+        "artifactId": "slf4j-simple",
+        "scope": "test"
+      },
+      {
+        "groupId": "junit",
+        "artifactId": "junit",
+        "scope": "test"
+      }
+    ],
+    "source_archive_sha256": "0c64cd898770928467810e8ab4eeb6b99b76b40affda402faa6995f2def4eeef",
+    "source_archive_entries": 99,
+    "source_archive_native_source_entries": 0
+  },
+  {
+    "gav": "com.neovisionaries:nv-websocket-client:2.14",
+    "artifact_filename": "nv-websocket-client-2.14.jar",
+    "bytes": 125171,
+    "sha256": "eed0fb6f5ef5db17d087039f1e829cfe827363b2863265258a96f0ed323313b7",
+    "embedded_notice_paths": [],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "571b4b81691210af47d34b57ed4c3f2df0797e42f5e4a56d79035f475970d009",
+    "declared_licenses": [
+      {
+        "name": "The Apache Software License, Version 2.0",
+        "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      }
+    ],
+    "direct_pom_dependencies": [
+      {
+        "groupId": "junit",
+        "artifactId": "junit",
+        "version": "4.13.1",
+        "scope": "test"
+      }
+    ],
+    "source_archive_sha256": "f2e8a34792b427481f4f9b263b83cd18f3b886f382b05f4ec4936c157908c831",
+    "source_archive_entries": 64,
+    "source_archive_native_source_entries": 0
+  },
+  {
+    "gav": "org.slf4j:slf4j-api:2.0.13",
+    "artifact_filename": "slf4j-api-2.0.13.jar",
+    "bytes": 68605,
+    "sha256": "e7c2a48e8515ba1f49fa637d57b4e2f590b3f5bd97407ac699c3aa5efb1204a9",
+    "embedded_notice_paths": [
+      "META-INF/LICENSE.txt"
+    ],
+    "preserved_embedded_notices": [
+      {
+        "path": "third_party/provenance-notices/maven-embedded/4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc.txt",
+        "sha256": "4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc",
+        "original_entry": "META-INF/LICENSE.txt"
+      }
+    ],
+    "pom_sha256": "51805cfda80ca2ac82041b906d9865d39e9823e358a0eeb62379dfed475c1571",
+    "declared_licenses": [],
+    "direct_pom_dependencies": []
+  },
+  {
+    "gav": "org.slf4j:slf4j-nop:2.0.13",
+    "artifact_filename": "slf4j-nop-2.0.13.jar",
+    "bytes": 4940,
+    "sha256": "8962a107b4a8bdf80b6c17e470cd3614ad3329643833ff5cf0c60c7dce9deaac",
+    "embedded_notice_paths": [
+      "META-INF/LICENSE.txt"
+    ],
+    "preserved_embedded_notices": [
+      {
+        "path": "third_party/provenance-notices/maven-embedded/4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc.txt",
+        "sha256": "4e7f90c86ab51278228bce153122f1d8df30149d13ce9ef524c8444a84c32dcc",
+        "original_entry": "META-INF/LICENSE.txt"
+      }
+    ]
+  },
+  {
+    "gav": "org.bouncycastle:bcprov-jdk15to18:1.87",
+    "artifact_filename": "bcprov-jdk15to18-1.87.jar",
+    "bytes": 7293155,
+    "sha256": "0f1ae1e90adbdf1804f53c5bd3b5e43085ae367c0bd82f1035911a810d9e796d",
+    "embedded_notice_paths": [
+      "org/bouncycastle/LICENSE.class",
+      "org/bouncycastle/asn1/x509/NoticeReference.class",
+      "org/bouncycastle/asn1/x509/UserNotice.class"
+    ],
+    "preserved_embedded_notices": [],
+    "pom_sha256": "5ca1abcf34ffe10825332d10fbf466b1ce93ba0311ea9db952fdf26085e1601b",
+    "declared_licenses": [
+      {
+        "name": "Bouncy Castle Licence",
+        "url": "https://www.bouncycastle.org/licence.html",
+        "distribution": "repo"
+      }
+    ],
+    "direct_pom_dependencies": []
+  }
+]
