@@ -556,7 +556,23 @@ public class LoomTelegramEndToEndTest {
                 });
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());
                 fill(org.telegram.messenger.R.string.LoomContactSearchHint,remote.address);
-                visible(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Cells.TextCell.class),withContentDescription(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(org.telegram.messenger.R.string.LoomContactLookupTitle,remote.address)))).perform(click());
+                final java.util.concurrent.atomic.AtomicReference<View> contactsHeader=new java.util.concurrent.atomic.AtomicReference<>();
+                app.onActivity(a->{
+                    BaseFragment active=a.getActionBarLayout().getLastFragment();
+                    assertEquals(ContactsActivity.class,active.getClass());
+                    contactsHeader.set(active.getActionBar());
+                });
+                ViewInteraction lookupRow=visible(org.hamcrest.Matchers.allOf(isAssignableFrom(org.telegram.ui.Cells.TextCell.class),withContentDescription(InstrumentationRegistry.getInstrumentation().getTargetContext().getString(org.telegram.messenger.R.string.LoomContactLookupTitle,remote.address))));
+                lookupRow.check((row,error)->{
+                    if(error!=null)throw error;
+                    View header=contactsHeader.get();
+                    assertNotNull(header);assertTrue(header.isShown());assertTrue(row.isShown());
+                    android.graphics.Rect headerBounds=new android.graphics.Rect(),rowBounds=new android.graphics.Rect();
+                    assertTrue(header.getGlobalVisibleRect(headerBounds));assertTrue(row.getGlobalVisibleRect(rowBounds));
+                    assertTrue("Actual Loom lookup row must lie below the genuine ActionBar, not under its glass overlay",
+                            rowBounds.top>=headerBounds.bottom);
+                });
+                lookupRow.perform(click());
                 visible(withText(containsString(remoteKey.fingerprint)));dialogPositive(R.string.loom_chat_pin_peer).perform(click());
                 fragment(app,ChatActivity.class);
                 app.onActivity(a->{BaseFragment f=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);

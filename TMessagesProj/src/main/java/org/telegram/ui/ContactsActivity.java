@@ -1652,7 +1652,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     protected RecyclerListView getListViewForSimpleGlass() {
-        return listView;
+        // Loom uses the real, non-overlay ActionBar in the navigation container.
+        // Returning the native list here moves the header over it and adds
+        // upstream glass overscan even when useSimpleActionBar() is false.
+        return isLoomTransport() ? null : listView;
     }
 
     @Override
