@@ -1,0 +1,67 @@
+name: Loom Next authenticated public profile avatar
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/ProfileApi.java'
+      - 'loom-android/session-core/src/main/java/io/loom/next/session/ChatApi.java'
+      - 'loom-android/session-core/host-test/io/loom/next/session/*ProfileAvatar*'
+      - 'loom-android/app/src/test/java/io/loom/next/session/ProfileApiValidationTest.java'
+      - 'loom-android/device-auth/**'
+      - 'loom-android/node-identity/**'
+      - 'loom-android/node-transport/**'
+      - 'scripts/verify-profile-avatar.sh'
+      - 'scripts/staging-profile-avatar-proxy.mjs'
+      - 'scripts/with-staging-node.sh'
+      - '.github/workflows/loom-next-profile-avatar.yml'
+permissions:
+  contents: read
+jobs:
+  original-node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pin: ['0cc390fb33183b5c303e112efc2277dc07cd3a54','f8e6fe326bc33d8ec6da04e8b7a6225cd6849825']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 0800x/Loom
+          ref: ${{ matrix.pin }}
+          path: original-loom
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Pinned original Node dependencies
+        working-directory: original-loom/services/loom_server
+        run: npm ci
+      - name: Actual Android session-core source compile (no new UI)
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          ./gradlew -p loom-android/dtn-legacy-harness :session-core:assembleDebug --no-daemon --stacktrace
+      - name: Real public avatar, pinned local peer, and uncertain write
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/verify-profile-avatar.sh original-loom | tee profile-avatar.log
+          grep -Fx 'OK (6 tests)' profile-avatar.log
+          grep -Fx 'ACTUAL_PUBLIC_AVATAR_PINNED_PEER_UNCERTAIN_WRITE_PASS' profile-avatar.log
+          grep -Fx 'OK (1 test)' profile-avatar.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-avatar-${{ matrix.pin }}-${{ github.sha }}
+          path: profile-avatar.log
+          if-no-files-found: warn
+          retention-days: 14

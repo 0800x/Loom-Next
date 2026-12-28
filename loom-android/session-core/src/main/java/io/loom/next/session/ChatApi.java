@@ -163,6 +163,19 @@ public final class ChatApi implements AutoCloseable {
         JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,PROFILE_RESPONSE);
         return parsePeer(response,address,true);
     }
+    /** Explicit public-avatar presentation lookup for an already confirmed SAME
+     * home peer. Never called by routine discovery/ordinary chat sync, never
+     * uses remote addresses or reads avatar data before exact root/Node pin check.
+     * Return null for the original directory's absent optional avatar field. */
+    JSONObject requestPinnedLocalPeerAvatar(String address,String pinnedIdentity,String pinnedKey,String pinnedNode)throws IOException,JSONException {
+        if(!node.nodeId.equals(pinnedNode)||!localAddress(address,node.authority)||session.address.equals(address))throw new SecurityException("Only confirmed local peer avatars supported");
+        JSONObject response=request("POST","/api/v1/users/resolve",new JSONObject().put("address",address),200,PROFILE_RESPONSE);
+        Peer verified=parsePeer(response,address,true);requirePeer(verified);verified.requirePin(pinnedIdentity,pinnedKey,pinnedNode);
+        if(verified.federated)throw new SecurityException("Federated avatars not supported");
+        if(!response.has("avatar"))return null;
+        Object raw=response.get("avatar");if(!(raw instanceof JSONObject))throw new IOException("Malformed public avatar");
+        return new JSONObject(raw.toString());
+    }
     /** Only direct text uses this explicit federation-aware directory. All legacy resolvePeer
      * callers remain local-only (groups/calls/media/other modules cannot silently opt in). The
      * pinned home Node verifies original signed remote discovery/profile and strips the remote
