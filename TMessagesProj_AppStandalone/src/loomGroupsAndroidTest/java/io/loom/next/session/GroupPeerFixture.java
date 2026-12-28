@@ -59,11 +59,26 @@ public final class GroupPeerFixture implements AutoCloseable, LoomGroupCoordinat
         assertEquals(nativeAddress,d.address);assertEquals(nativeFingerprint,d.identityFingerprint);assertEquals(expectedDevice,d.deviceFingerprint);
         coordinator.confirmDevice(d.token);action(LoomGroupCoordinator.Action.DEVICE_CONFIRM,LoomGroupCoordinator.Status.READY);
     }
-    public LoomGroupCoordinator.GroupRef awaitWelcome()throws Exception{
+    public void assertNoGroupBeforeCreation()throws Exception{
+        catalogues.clear();
+        coordinator.refreshCatalogue();
+        List<LoomGroupCoordinator.GroupRow> rows=await(catalogues,r->true);
+        assertTrue("Fresh authenticated peer must not have a pre-existing group",rows.isEmpty());
+    }
+    public LoomGroupCoordinator.GroupRef awaitWelcome(String expectedGroupKey)throws Exception{
+        catalogues.clear();
         coordinator.refreshCatalogue();
         List<LoomGroupCoordinator.GroupRow> rows=await(catalogues,r->r.size()==1&&r.get(0).group!=null);
         LoomGroupCoordinator.GroupRow row=rows.get(0);
-        assertEquals(LoomGroupCoordinator.Status.WAITING_WELCOME,row.status);assertFalse(row.canSend);
+        assertEquals("Native and remote must open the same actual MLS group",expectedGroupKey,row.group.key());
+        // Catalogue sync may already have verified and durably accepted the native
+        // Welcome. Before that happens an unknown group must remain non-sendable.
+        if(row.status==LoomGroupCoordinator.Status.WAITING_WELCOME){
+            assertFalse(row.canSend);assertEquals(LoomGroupCoordinator.Role.NONE,row.role);
+        }else{
+            assertEquals(LoomGroupCoordinator.Status.READY,row.status);
+            assertTrue(row.canSend);assertEquals(LoomGroupCoordinator.Role.MEMBER,row.role);
+        }
         coordinator.open(row.group);
         await(conversations,c->c.group.equals(row.group)&&c.ready);
         return row.group;
@@ -97,7 +112,7 @@ public final class GroupPeerFixture implements AutoCloseable, LoomGroupCoordinat
         while(System.nanoTime()<end){T v=q.poll(250,TimeUnit.MILLISECONDS);if(v!=null&&predicate.test(v))return v;}
         throw new AssertionError("Expected actual remote MLS coordinator result missing");
     }
-    @Override public void catalogue(List<LoomGroupCoordinator.GroupRow> r,LoomGroupCoordinator.Status s){catalogues.add(r);}
+    @Override public void catalogue(List<LoomGroupCoordinator.GroupRow> r,LoomGroupCoordinator.Status s){if(s==LoomGroupCoordinator.Status.READY)catalogues.add(r);}
     @Override public void conversation(LoomGroupCoordinator.GroupRef g,List<LoomGroupCoordinator.MessageRow> r,boolean c,LoomGroupCoordinator.Status s){conversations.add(new Conversation(g,r,c));}
     @Override public void deviceChoices(String a,List<LoomGroupCoordinator.DeviceChoice> r,LoomGroupCoordinator.Status s){if(s==LoomGroupCoordinator.Status.READY)choices.add(r);}
     @Override public void action(LoomGroupCoordinator.ActionResult r){actions.add(r);}

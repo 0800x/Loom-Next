@@ -94,7 +94,9 @@ public final class NodeActivity extends ComponentActivity {
                     if(!DiscoveryVerifier.matchesPin(n,old))throw new SecurityException("Node pin mismatch");
                     authorize(n);return;
                 }
-                ui(()->new AlertDialog.Builder(this).setTitle(R.string.confirm_pin)
+                ui(()->{
+                    view.setAwaitingConfirmation();
+                    new AlertDialog.Builder(this).setTitle(R.string.confirm_pin)
                     .setMessage(getString(R.string.compare_fingerprint)+"\n\n"+n.authority+"\n"+n.fingerprint)
                     .setPositiveButton(R.string.trust_node,(d,w)->{
                         String existing=pins.getString(n.authority,null);
@@ -103,7 +105,8 @@ public final class NodeActivity extends ComponentActivity {
                         view.setBusy(true);worker.submit(()->{try{authorize(n);}catch(Exception e){failure(e);}});
                     })
                     .setNegativeButton(android.R.string.cancel,(d,w)->view.setBusy(false))
-                    .setOnCancelListener(d->view.setBusy(false)).show());
+                    .setOnCancelListener(d->view.setBusy(false)).show();
+                });
             }catch(Exception e){failure(e);}
         });
     }
@@ -199,14 +202,15 @@ public final class NodeActivity extends ComponentActivity {
                 .setNegativeButton(android.R.string.cancel,null).create();
         dialog.setOnDismissListener(d->{
             recovery.getText().clear();
-            if(!submitted[0]){Arrays.fill(password,'\0');worker.submit(()->{try{refreshState();}catch(Exception e){operationFailed();}});}
+            if(!submitted[0]){Arrays.fill(password,'\0');if(alive()){view.setBusy(true);worker.submit(()->{try{refreshState();}catch(Exception e){operationFailed();}});}}
         });
+        view.setAwaitingConfirmation();
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String phrase=recovery.getText().toString().trim().toLowerCase(Locale.ROOT);
             if(phrase.split("\\s+").length!=24){recovery.setError(getString(R.string.loom_recovery_hint));return;}
-            submitted[0]=true;dialog.dismiss();
+            submitted[0]=true;view.setBusy(true);dialog.dismiss();
             worker.submit(()->{
                 try{
                     if(register)target.register(username,displayName,password,DEVICE_NAME,phrase);

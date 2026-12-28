@@ -151,6 +151,13 @@ public final class LoomOnboardingView extends ScrollView {
         if(usernameLocked)username.setEnabled(false);
         if(!value) spinner.invalidate();
     }
+    /** A verified network operation is now waiting for an explicit human
+     * decision. Keep every underlying action locked, but do not animate an
+     * indeterminate spinner when no network work is running. */
+    public void setAwaitingConfirmation() {
+        setBusy(true);
+        spinner.setVisibility(GONE);
+    }
     /** UI is not a security boundary: controller MUST enforce the same checks at submission.
       * Call only after pin confirmation, fresh signed nonce verification and local key custody. */
     public void showAccountAfterVerifiedChallenge(boolean freshChallengeVerified, boolean custodyReady) {

@@ -152,7 +152,7 @@ public final class LoomTelegramGroupEndToEndTest {
                 admission.node(endpoint);admission.pressContinue();admission.trust(n.fingerprint);admission.chooseCreate();
                 admission.credentials(nativeName,"CI native group","disposable-group-ci-password-42");admission.submitCreate();admission.backupLater(false);
                 fragment(app,DialogsActivity.class);
-                peer.confirmNative(nativeAddress);stage("group-native-enrolled");
+                peer.confirmNative(nativeAddress);peer.assertNoGroupBeforeCreation();stage("group-native-enrolled");
                 visible(allOf(withContentDescription(org.telegram.messenger.R.string.NewMessageTitle),isAssignableFrom(org.telegram.ui.Components.FragmentFloatingButton.class))).perform(click());
                 fragment(app,ContactsActivity.class);
                 visible(withContentDescription(org.telegram.messenger.R.string.SearchContacts)).perform(click());
@@ -175,8 +175,9 @@ public final class LoomTelegramGroupEndToEndTest {
                 fill(org.telegram.messenger.R.string.LoomGroupTitle,title);
                 waitFor(withText(org.telegram.messenger.R.string.LoomGroupCreate),true).perform(click());
                 fragment(app,ChatActivity.class);
-                app.onActivity(a->{BaseFragment top=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivity c=(ChatActivity)top;assertTrue(c.loomConversationId().startsWith("mls:"));assertNotNull(c.getLoomMessageList());assertEquals(ChatActivityEnterView.class,c.getLoomComposer().getClass());});
-                LoomGroupCoordinator.GroupRef group=peer.awaitWelcome();stage("group-actual-welcome");
+                String[] actualGroupKey=new String[1];
+                app.onActivity(a->{BaseFragment top=a.actionBarLayout.getFragmentStack().get(a.actionBarLayout.getFragmentStack().size()-1);ChatActivity c=(ChatActivity)top;assertTrue(c.loomConversationId().startsWith("mls:"));actualGroupKey[0]=c.loomConversationId();assertNotNull(c.getLoomMessageList());assertEquals(ChatActivityEnterView.class,c.getLoomComposer().getClass());});
+                LoomGroupCoordinator.GroupRef group=peer.awaitWelcome(actualGroupKey[0]);stage("group-actual-welcome");
                 waitFor(allOf(isAssignableFrom(org.telegram.ui.Components.EditTextCaption.class),isDescendantOfA(isAssignableFrom(ChatActivityEnterView.class))),true).perform(replaceText(first),closeSoftKeyboard());
                 waitFor(withContentDescription(org.telegram.messenger.R.string.Send),true).perform(click());
                 peer.awaitIncoming(group,first,nativeAddress);stage("group-remote-text");
